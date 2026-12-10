@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useState } from "react";
 import "./Dashboard.css";
 
 const Icon = ({ name, size = 20 }) => {
@@ -27,6 +27,7 @@ const Icon = ({ name, size = 20 }) => {
 
 const money = (n) => `${Number(n).toFixed(2)} USDT`;
 const shortAddress = (address) => address ? `${address.slice(0, 6)}...${address.slice(-4)}` : "Not connected";
+const formatPHDate = (value) => value ? new Date(value).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: true }) + " IST" : "—";
 
 export default function Dashboard({ onLogout }) {
   const [page, setPage] = useState("Home");
@@ -34,6 +35,15 @@ export default function Dashboard({ onLogout }) {
   const [pinConfirmOpen, setPinConfirmOpen] = useState(false);
   const [pinMessage, setPinMessage] = useState("");
   const [pinRecords, setPinRecords] = useState([]);
+  const [phRequests, setPhRequests] = useState(() => [
+    { id: "PH-DEMO-1002", pinId: "PG-DEMO-1002", status: "Approved", amount: 100, address: "0x1111111111111111111111111111111111111111", requestedAt: "2026-12-09T08:35:00+05:30", approvedAt: "2026-12-09T11:20:00+05:30", demo: true },
+    { id: "PH-DEMO-1001", pinId: "PG-DEMO-1001", status: "Approved", amount: 100, address: "0x2222222222222222222222222222222222222222", requestedAt: "2026-12-08T14:10:00+05:30", approvedAt: "2026-12-08T16:45:00+05:30", demo: true },
+    { id: "PH-DEMO-1003", pinId: "PG-DEMO-1003", status: "Pending Approval", amount: 100, address: "", requestedAt: "2026-12-10T10:15:00+05:30", approvedAt: null, demo: true }
+  ]);
+  const [phSendRequest, setPhSendRequest] = useState(null);
+  const [phMessage, setPhMessage] = useState("");
+  const [phFilter, setPhFilter] = useState("All");
+  const [copiedPH, setCopiedPH] = useState("");
   const [pinCountToday, setPinCountToday] = useState(() => {
     try { const saved = JSON.parse(localStorage.getItem("pg-pin-daily") || "{}"); return saved.date === new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }) ? Number(saved.count || 0) : 0; } catch { return 0; }
   });
@@ -79,7 +89,17 @@ export default function Dashboard({ onLogout }) {
       status: "Pending payment",
       createdAt
     }));
+    const newPHRequests = newPins.map((pin) => ({
+      id: `PH-${pin.id}`,
+      pinId: pin.id,
+      status: "Not Requested",
+      amount: 100,
+      address: "",
+      requestedAt: null,
+      approvedAt: null
+    }));
     setPinRecords((current) => [...newPins, ...current]);
+    setPhRequests((current) => [...newPHRequests, ...current]);
     const nextCount = pinCountToday + pinQuantity;
     setPinCountToday(nextCount);
     try { localStorage.setItem("pg-pin-daily", JSON.stringify({ date: istDateKey, count: nextCount })); } catch {}
@@ -87,6 +107,45 @@ export default function Dashboard({ onLogout }) {
     setPinMessage(`${pinQuantity} demo PIN${pinQuantity > 1 ? "s" : ""} added to your PIN list. Payment is not processed yet.`);
     setPinQuantity(1);
   };
+  const requestPH = (requestId) => {
+    setPhRequests((current) => current.map((request) => request.id === requestId
+      ? { ...request, status: "Pending Approval", requestedAt: new Date().toISOString(), approvedAt: null }
+      : request));
+    setPhMessage("Your PH request has been submitted for admin approval.");
+  };
+
+  const copyPHAddress = async (request) => {
+    try {
+      await navigator.clipboard.writeText(request.address);
+      setCopiedPH(request.id);
+      window.setTimeout(() => setCopiedPH(""), 1600);
+    } catch {
+      setPhMessage("Clipboard access is unavailable in this browser.");
+    }
+  };
+
+  const phCounts = {
+    all: phRequests.length,
+    pending: phRequests.filter((item) => item.status === "Pending Approval").length,
+    approved: phRequests.filter((item) => item.status === "Approved").length,
+    completed: phRequests.filter((item) => item.status === "Payment Sent").length
+  };
+  const visiblePHRequests = phRequests.filter((request) => {
+    if (phFilter === "Pending") return request.status === "Pending Approval";
+    if (phFilter === "Approved") return request.status === "Approved";
+    if (phFilter === "Completed") return request.status === "Payment Sent";
+    return true;
+  });
+
+  const confirmDemoPHSend = () => {
+    if (!phSendRequest) return;
+    setPhRequests((current) => current.map((request) => request.id === phSendRequest.id
+      ? { ...request, status: "Payment Sent", sentAt: new Date().toISOString(), txHash: "DEMO-TX-" + Date.now().toString(36).toUpperCase() }
+      : request));
+    setPhSendRequest(null);
+    setPhMessage("Demo payment marked as sent. No USDT was transferred.");
+  };
+
   const nav = [
     { label: "Home", icon: "home" },
     { label: "My Team", icon: "users" },
@@ -210,6 +269,103 @@ export default function Dashboard({ onLogout }) {
               <DetailCard title="GH DETAILS" value="No GH requests" description="Incoming-help records will appear here." status="No activity"/>
             </div>
           </section>
+          <section className="pg-section-block pg-special-ph">
+            <div className="pg-ph-heading">
+              <div className="pg-ph-heading-copy">
+                <span className="pg-ph-heading-icon"><Icon name="shield" size={23}/></span>
+                <div>
+                  <p className="pg-eyebrow">SPECIAL PH CENTRE</p>
+                  <h2>My PH Requests</h2>
+                  <p className="pg-subheading">Every purchased PIN gives you one individual PH request.</p>
+                </div>
+              </div>
+              <span className="pg-demo-tag">{phRequests.length} TOTAL REQUESTS</span>
+            </div>
+
+            <div className="pg-ph-stats">
+              <div className="pg-ph-stat"><span>Total PINs / Requests</span><strong>{phCounts.all}</strong></div>
+              <div className="pg-ph-stat is-pending"><span>Pending approval</span><strong>{phCounts.pending}</strong></div>
+              <div className="pg-ph-stat is-approved"><span>Approved</span><strong>{phCounts.approved}</strong></div>
+              <div className="pg-ph-stat is-complete"><span>Payment completed</span><strong>{phCounts.completed}</strong></div>
+            </div>
+
+            <div className="pg-ph-toolbar">
+              <div>
+                <h3>Request history</h3>
+                <p>Submit each request separately. Payment details appear after admin approval.</p>
+              </div>
+              <span className="pg-ph-scroll-hint"><Icon name="arrow" size={14}/> Scroll to view all</span>
+            </div>
+
+            <div className="pg-ph-filters" role="group" aria-label="Filter PH requests">
+              {["All", "Pending", "Approved", "Completed"].map((filter) => (
+                <button key={filter} type="button" className={phFilter === filter ? "pg-ph-filter is-active" : "pg-ph-filter"} onClick={() => setPhFilter(filter)}>
+                  {filter}<span>{filter === "All" ? phCounts.all : filter === "Pending" ? phCounts.pending : filter === "Approved" ? phCounts.approved : phCounts.completed}</span>
+                </button>
+              ))}
+            </div>
+
+            <div className="pg-ph-list" aria-live="polite">
+              {visiblePHRequests.length ? visiblePHRequests.map((request, index) => (
+                <article className={`pg-ph-request-card status-${request.status === "Payment Sent" ? "complete" : request.status === "Approved" ? "approved" : request.status === "Pending Approval" ? "pending" : "new"}`} key={request.id}>
+                  <div className="pg-ph-request-main">
+                    <div className="pg-ph-number">{String(index + 1).padStart(2, "0")}</div>
+                    <div className="pg-ph-request-title">
+                      <span>PH REQUEST</span>
+                      <strong>{request.pinId}</strong>
+                      <small>Request ID: {request.id}{request.demo ? " · DEMO" : ""}</small>
+                    </div>
+                    <span className={`pg-ph-status status-${request.status === "Payment Sent" ? "complete" : request.status === "Approved" ? "approved" : request.status === "Pending Approval" ? "pending" : "new"}`}>
+                      <i/>{request.status === "Not Requested" ? "Not requested" : request.status === "Pending Approval" ? "Pending approval" : request.status === "Payment Sent" ? "Completed" : "Approved"}
+                    </span>
+                  </div>
+
+                  <div className="pg-ph-timestamps">
+                    <span><b>Requested</b>{formatPHDate(request.requestedAt)}</span>
+                    <span><b>Approved</b>{formatPHDate(request.approvedAt)}</span>
+                  </div>
+
+                  {request.status === "Not Requested" && (
+                    <div className="pg-ph-action-row">
+                      <p>Your PIN is eligible. Submit this PH request for admin review.</p>
+                      <button className="pg-ph-request-button" type="button" onClick={() => requestPH(request.id)}><Icon name="arrow" size={16}/> Request PH</button>
+                    </div>
+                  )}
+                  {request.status === "Pending Approval" && (
+                    <div className="pg-ph-pending-note"><span className="pg-ph-spinner"/><div><strong>Waiting for admin approval</strong><p>Your request has been submitted. The recipient address and payment amount will appear here once approved.</p></div></div>
+                  )}
+                  {request.status === "Approved" && (
+                    <div className="pg-ph-payment-details">
+                      <div className="pg-ph-detail-block"><span>PAYMENT AMOUNT</span><strong className="pg-ph-amount">{money(request.amount || 100)}</strong></div>
+                      <div className="pg-ph-detail-block pg-ph-address-block"><span>RECIPIENT PH ADDRESS</span><div><strong title={request.address}>{request.address || "Address pending from admin"}</strong>{request.address && <button type="button" className="pg-ph-copy-button" onClick={() => copyPHAddress(request)} aria-label="Copy PH address"><Icon name="copy" size={15}/>{copiedPH === request.id ? "Copied" : "Copy"}</button>}</div></div>
+                      <button className="pg-ph-send-button" type="button" disabled={!request.address} onClick={() => setPhSendRequest(request)}><Icon name="arrow" size={16}/> Send USDT</button>
+                    </div>
+                  )}
+                  {request.status === "Payment Sent" && (
+                    <div className="pg-ph-complete-note"><Icon name="check" size={18}/><div><strong>Payment marked as sent</strong><small>Transaction reference: {request.txHash || "Pending transaction record"}</small><small>Sent: {formatPHDate(request.sentAt)}</small></div></div>
+                  )}
+                </article>
+              )) : (
+                <div className="pg-empty-state"><span><Icon name="shield" size={25}/></span><b>{phRequests.length ? "No requests in this category" : "No PH requests yet"}</b><p>{phRequests.length ? "Choose another filter to view your PH activity." : "Purchase PINs in the PIN Shop. One PH request will be created for every PIN."}</p></div>
+              )}
+            </div>
+            {phMessage && <p className="pg-wallet-message" role="status">{phMessage}</p>}
+            <p className="pg-notice"><Icon name="shield" size={17}/> Demo preview: the two approved requests use sample addresses. “Approve &amp; Send” marks a demo payment as completed only; it does not transfer real USDT. Live transfers require wallet integration, the verified BEP20 USDT contract and backend validation.</p>
+          </section>
+          {phSendRequest && <div className="pg-modal-backdrop" onClick={() => setPhSendRequest(null)}>
+            <div className="pg-pin-modal pg-ph-wallet-modal" role="dialog" aria-modal="true" aria-labelledby="pg-ph-send-title" onClick={(e) => e.stopPropagation()}>
+              <button type="button" className="pg-ph-modal-close" onClick={() => setPhSendRequest(null)} aria-label="Close payment confirmation"><Icon name="close" size={18}/></button>
+              <div className="pg-ph-modal-token">₮</div>
+              <p className="pg-eyebrow">WALLET CONFIRMATION</p>
+              <h2 id="pg-ph-send-title">Review USDT transfer</h2>
+              <p className="pg-ph-modal-intro">Confirm the payment details before approving the transaction in your connected wallet.</p>
+              <div className="pg-ph-modal-amount"><span>You are sending</span><strong>{money(phSendRequest.amount || 100)}</strong></div>
+              <div className="pg-modal-line"><span>To address</span><strong>{shortAddress(phSendRequest.address)}</strong></div>
+              <div className="pg-modal-line"><span>Network</span><strong>BEP20 · BNB Smart Chain</strong></div>
+              <p className="pg-pin-modal-note">Preview only: this button records a simulated completion. It does not open MetaMask or transfer real USDT. A verified USDT token contract and backend transaction validation are required before production use.</p>
+              <div className="pg-modal-actions"><button className="pg-secondary-button" onClick={() => setPhSendRequest(null)}>Cancel</button><button className="pg-gold-button" onClick={confirmDemoPHSend}>Approve &amp; Send</button></div>
+            </div>
+          </div>}
           <section className="pg-referral-card"><div><p className="pg-eyebrow">YOUR INVITATION LINK</p><h2>Share your referral</h2><p>Use this sample link to preview the referral experience.</p></div><div className="pg-referral-copy"><span>demo.example/ref/USER1024</span><button onClick={copyReferral}><Icon name="copy" size={16}/>{copied ? "Copied" : "Copy link"}</button></div></section>
         </>}
 
