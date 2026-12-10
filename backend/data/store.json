@@ -1,0 +1,12 @@
+{
+  "users": [],
+  "phRequests": [],
+  "pinPurchases": [],
+  "transactions": [],
+  "settings": {
+    "pinPrice": 5,
+    "dailyPinLimit": 10,
+    "phAmount": 100,
+    "collectiveRewardWithdrawalMinimum": 20
+  }
+}
