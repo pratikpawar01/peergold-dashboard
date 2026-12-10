@@ -1,102 +1,157 @@
-/* PEERGOLD — Dark Gold theme overrides
-   Add this file AFTER your existing styles.css import in App.jsx.
-   It intentionally overrides appearance only; it does not change form logic. */
 
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Poppins:wght@400;500;600;700;800&display=swap');
+/* =================================
+   MODERN CENTERED AUTHENTICATION
+   PEERGOLD — DARK GOLD
+================================= */
 
-:root {
-  --pg-gold: #D4AF37;
-  --pg-gold-bright: #F4D36A;
-  --pg-gold-soft: #F8E7A2;
-  --pg-black: #080808;
-  --pg-charcoal: #1F1F28;
-  --pg-card: #2A2A33;
-  --pg-card-soft: #211D25;
-  --pg-text: #FFFFFF;
-  --pg-muted: #B4B4B8;
-  --pg-green: #22C55E;
-  --pg-red: #EF4444;
-  --pg-blue: #3882F6;
-  --pg-purple: #8B5CF6;
-  --pg-warning: #F59E0B;
-  --pg-border: rgba(212,175,55,.58);
-  --pg-shadow: 0 14px 38px rgba(0,0,0,.38);
-  font-family: 'Inter', sans-serif;
-}
-
-html, body, #root {
-  min-height: 100%;
-  background: var(--pg-black);
-}
-body {
-  margin: 0;
-  color: var(--pg-text);
-  font-family: 'Inter', sans-serif;
-}
-button, input, select, textarea { font: inherit; }
-button { cursor: pointer; }
-::selection { background: rgba(212,175,55,.35); color: #fff; }
-
-/* Existing registration / sign-in screen */
 .page-shell {
-  min-height: 100vh;
-  color: var(--pg-text) !important;
+  min-height: 100vh !important;
+  width: 100% !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  grid-template-columns: none !important;
+  padding: 32px 18px !important;
   background:
-    radial-gradient(ellipse at 12% 0%, rgba(212,175,55,.12), transparent 32%),
-    radial-gradient(ellipse at 90% 100%, rgba(139,92,246,.10), transparent 35%),
-    var(--pg-black) !important;
-  font-family: 'Inter', sans-serif !important;
+    radial-gradient(
+      ellipse at 50% 0%,
+      rgba(212,175,55,.10),
+      transparent 55%
+    ),
+    #080808 !important;
 }
-.page-shell h1, .page-shell h2, .page-shell h3,
-.page-shell .brand span, .page-shell .intro-copy h1 {
+
+/* Remove left promotional section */
+.page-shell .intro-panel {
+  display: none !important;
+}
+
+/* Centre the registration area */
+.page-shell .form-panel {
+  width: 100% !important;
+  min-width: 0 !important;
+  display: flex !important;
+  justify-content: center !important;
+  align-items: center !important;
+  padding: 0 !important;
+}
+
+/* Modern form card */
+.page-shell .form-card {
+  width: 100% !important;
+  max-width: 460px !important;
+  margin: 0 auto !important;
+  padding: 38px 34px !important;
+  background: linear-gradient(145deg, #202027, #141419) !important;
+  color: #FFFFFF !important;
+  border: 1px solid rgba(212,175,55,.35) !important;
+  border-radius: 22px !important;
+  box-shadow: 0 24px 70px rgba(0,0,0,.55) !important;
+}
+
+/* Headings */
+.page-shell .form-heading h1,
+.page-shell .form-heading h2 {
+  color: #FFFFFF !important;
   font-family: 'Poppins', sans-serif !important;
+  font-weight: 700 !important;
+  letter-spacing: -.5px;
 }
-.page-shell .intro-panel,
-.page-shell .form-panel,
-.page-shell .form-card,
-.page-shell form {
-  color: var(--pg-text);
+
+.page-shell .form-heading p {
+  color: #B4B4B8 !important;
 }
-.page-shell .brand-mark {
-  color: var(--pg-gold-bright) !important;
+
+/* Sign Up / Sign In switch */
+.page-shell .mode-switch {
+  background: #111116 !important;
+  border: 1px solid rgba(212,175,55,.18) !important;
+  border-radius: 12px !important;
+  padding: 5px !important;
 }
+
+.page-shell .mode {
+  border-radius: 9px !important;
+  color: #B4B4B8 !important;
+}
+
+.page-shell .mode.active {
+  background: linear-gradient(135deg,#F4D36A,#D4AF37) !important;
+  color: #17120A !important;
+  font-weight: 700 !important;
+}
+
+/* Input fields */
 .page-shell input,
 .page-shell select,
 .page-shell textarea {
-  color: var(--pg-text) !important;
-  background: #15151B !important;
-  border: 1px solid rgba(212,175,55,.36) !important;
-  border-radius: 12px !important;
+  width: 100% !important;
+  min-height: 48px !important;
+  background: #111116 !important;
+  color: #FFFFFF !important;
+  border: 1px solid #393943 !important;
+  border-radius: 11px !important;
+  padding: 12px 14px !important;
+  transition: border-color .2s ease, box-shadow .2s ease !important;
 }
-.page-shell input::placeholder,
-.page-shell textarea::placeholder { color: #888892 !important; }
+
 .page-shell input:focus,
 .page-shell select:focus,
 .page-shell textarea:focus {
-  outline: 2px solid rgba(244,211,106,.22) !important;
-  border-color: var(--pg-gold-bright) !important;
-  box-shadow: 0 0 0 4px rgba(212,175,55,.10) !important;
+  border-color: #D4AF37 !important;
+  box-shadow: 0 0 0 3px rgba(212,175,55,.12) !important;
+  outline: none !important;
 }
-.page-shell button[type="submit"],
-.page-shell .primary-button,
-.page-shell .submit-button {
-  color: #17120A !important;
-  background: linear-gradient(135deg, #F4D36A, #D4AF37 58%, #A77B16) !important;
-  border: 1px solid #F8E7A2 !important;
-  border-radius: 12px !important;
-  font-weight: 800 !important;
-  box-shadow: 0 7px 22px rgba(212,175,55,.18) !important;
-}
-.page-shell a { color: var(--pg-gold-bright) !important; }
-.page-shell label, .page-shell p { color: inherit; }
-.page-shell .message, .page-shell [role="alert"] { color: #F4D36A; }
 
-/* General shared card / surface treatment */
-.page-shell .benefit,
-.page-shell .benefit-card,
-.page-shell .feature-card {
-  background: linear-gradient(145deg, #24232B, #121216) !important;
-  border: 1px solid var(--pg-border) !important;
-  border-radius: 16px !important;
-  box-shadow: var(--pg-shadow) !important;
+/* Labels and supporting text */
+.page-shell label {
+  color: #E5E5E7 !important;
+  font-weight: 500 !important;
+}
+
+.page-shell input::placeholder {
+  color: #777780 !important;
+}
+
+/* Main action button */
+.page-shell .submit-button,
+.page-shell button[type="submit"],
+.page-shell .primary-button {
+  min-height: 49px !important;
+  width: 100% !important;
+  border-radius: 11px !important;
+  background: linear-gradient(135deg,#F4D36A,#D4AF37 65%,#A77B16) !important;
+  color: #17120A !important;
+  font-weight: 700 !important;
+  border: none !important;
+  box-shadow: 0 8px 24px rgba(212,175,55,.16) !important;
+  transition: transform .2s ease, box-shadow .2s ease !important;
+}
+
+.page-shell .submit-button:hover,
+.page-shell button[type="submit"]:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 12px 28px rgba(212,175,55,.25) !important;
+}
+
+/* Links and messages */
+.page-shell a {
+  color: #F4D36A !important;
+}
+
+.page-shell .form-message,
+.page-shell .message {
+  color: #F4D36A !important;
+}
+
+/* Mobile responsiveness */
+@media (max-width: 600px) {
+  .page-shell {
+    padding: 18px 14px !important;
+  }
+
+  .page-shell .form-card {
+    padding: 28px 21px !important;
+    border-radius: 18px !important;
+  }
 }
