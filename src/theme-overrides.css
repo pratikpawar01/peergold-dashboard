@@ -1,0 +1,102 @@
+/* PEERGOLD — Dark Gold theme overrides
+   Add this file AFTER your existing styles.css import in App.jsx.
+   It intentionally overrides appearance only; it does not change form logic. */
+
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Poppins:wght@400;500;600;700;800&display=swap');
+
+:root {
+  --pg-gold: #D4AF37;
+  --pg-gold-bright: #F4D36A;
+  --pg-gold-soft: #F8E7A2;
+  --pg-black: #080808;
+  --pg-charcoal: #1F1F28;
+  --pg-card: #2A2A33;
+  --pg-card-soft: #211D25;
+  --pg-text: #FFFFFF;
+  --pg-muted: #B4B4B8;
+  --pg-green: #22C55E;
+  --pg-red: #EF4444;
+  --pg-blue: #3882F6;
+  --pg-purple: #8B5CF6;
+  --pg-warning: #F59E0B;
+  --pg-border: rgba(212,175,55,.58);
+  --pg-shadow: 0 14px 38px rgba(0,0,0,.38);
+  font-family: 'Inter', sans-serif;
+}
+
+html, body, #root {
+  min-height: 100%;
+  background: var(--pg-black);
+}
+body {
+  margin: 0;
+  color: var(--pg-text);
+  font-family: 'Inter', sans-serif;
+}
+button, input, select, textarea { font: inherit; }
+button { cursor: pointer; }
+::selection { background: rgba(212,175,55,.35); color: #fff; }
+
+/* Existing registration / sign-in screen */
+.page-shell {
+  min-height: 100vh;
+  color: var(--pg-text) !important;
+  background:
+    radial-gradient(ellipse at 12% 0%, rgba(212,175,55,.12), transparent 32%),
+    radial-gradient(ellipse at 90% 100%, rgba(139,92,246,.10), transparent 35%),
+    var(--pg-black) !important;
+  font-family: 'Inter', sans-serif !important;
+}
+.page-shell h1, .page-shell h2, .page-shell h3,
+.page-shell .brand span, .page-shell .intro-copy h1 {
+  font-family: 'Poppins', sans-serif !important;
+}
+.page-shell .intro-panel,
+.page-shell .form-panel,
+.page-shell .form-card,
+.page-shell form {
+  color: var(--pg-text);
+}
+.page-shell .brand-mark {
+  color: var(--pg-gold-bright) !important;
+}
+.page-shell input,
+.page-shell select,
+.page-shell textarea {
+  color: var(--pg-text) !important;
+  background: #15151B !important;
+  border: 1px solid rgba(212,175,55,.36) !important;
+  border-radius: 12px !important;
+}
+.page-shell input::placeholder,
+.page-shell textarea::placeholder { color: #888892 !important; }
+.page-shell input:focus,
+.page-shell select:focus,
+.page-shell textarea:focus {
+  outline: 2px solid rgba(244,211,106,.22) !important;
+  border-color: var(--pg-gold-bright) !important;
+  box-shadow: 0 0 0 4px rgba(212,175,55,.10) !important;
+}
+.page-shell button[type="submit"],
+.page-shell .primary-button,
+.page-shell .submit-button {
+  color: #17120A !important;
+  background: linear-gradient(135deg, #F4D36A, #D4AF37 58%, #A77B16) !important;
+  border: 1px solid #F8E7A2 !important;
+  border-radius: 12px !important;
+  font-weight: 800 !important;
+  box-shadow: 0 7px 22px rgba(212,175,55,.18) !important;
+}
+.page-shell a { color: var(--pg-gold-bright) !important; }
+.page-shell label, .page-shell p { color: inherit; }
+.page-shell .message, .page-shell [role="alert"] { color: #F4D36A; }
+
+/* General shared card / surface treatment */
+.page-shell .benefit,
+.page-shell .benefit-card,
+.page-shell .feature-card {
+  background: linear-gradient(145deg, #24232B, #121216) !important;
+  border: 1px solid var(--pg-border) !important;
+  border-radius: 16px !important;
+  box-shadow: var(--pg-shadow) !important;
+}
