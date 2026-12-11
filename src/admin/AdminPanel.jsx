@@ -1,8 +1,8 @@
+import { API } from "../lib/api";
 import React, { useEffect, useMemo, useState } from "react";
 import { Activity, ArrowDownRight, ArrowUpRight, Bell, CheckCircle2, ChevronDown, CircleDollarSign, Clock3, LayoutDashboard, LogOut, Menu, Search, ShieldCheck, Users, Wallet, X, Ban, UserCheck } from "lucide-react";
 import "./AdminPanel.css";
 
-const API = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
 const DEMO_EMAIL = "admin@peergold.test";
 const DEMO_PASSWORD = "admin123";
 
