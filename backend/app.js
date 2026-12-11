@@ -1,78 +1,53 @@
-
-require("dotenv").config();
+require("dotenv").config({ path: require("path").join(__dirname, ".env") });
 
 const express = require("express");
 const cors = require("cors");
 const helmet = require("helmet");
-
+const { pool, ensureSchema } = require("./db");
 const authRoutes = require("./routes/auth");
 const adminRoutes = require("./routes/admin");
-const { readStore } = require("./store");
+const { requireAuth } = require("./auth");
 
 const app = express();
-
+app.disable("x-powered-by");
 app.use(helmet());
-
 app.use(cors({
-  origin: true,
+  origin: process.env.CORS_ORIGIN ? process.env.CORS_ORIGIN.split(",").map((item) => item.trim()) : true,
   methods: ["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
-  allowedHeaders: ["Content-Type", "Authorization", "x-simulated-user-id"]
+  allowedHeaders: ["Content-Type", "Authorization"],
 }));
-
 app.use(express.json({ limit: "1mb" }));
 
-// Main backend status
-app.get("/", (_req, res) => {
-  res.json({
-    success: true,
-    message: "PEERGOLD backend is running."
-  });
-});
-
-// Health check
-app.get("/api/health", (_req, res) => {
-  res.json({
-    success: true,
-    status: "Healthy",
-    mode: process.env.APP_MODE || "development"
-  });
-});
-
-// Authentication routes
-app.use("/api/auth", authRoutes);
-
-// Admin routes
-app.use("/api/admin", adminRoutes);
-
-// Member profile
-app.get("/api/member/me", (req, res) => {
-  const id = req.header("x-simulated-user-id");
-
-  const user = readStore().users.find(
-    (item) => item.id === id
-  );
-
-  if (!user) {
-    return res.status(404).json({
-      success: false,
-      message: "Simulated member not found."
-    });
+app.get("/", (_req, res) => res.json({ success: true, message: "PEERGOLD backend is running." }));
+app.get("/api/health", async (_req, res) => {
+  try {
+    await pool.query("SELECT 1");
+    res.json({ success: true, status: "Healthy", database: "Connected", mode: process.env.APP_MODE || "development" });
+  } catch (error) {
+    console.error("Database health check failed:", error.message);
+    res.status(503).json({ success: false, status: "Degraded", database: "Disconnected", message: "Database connection failed." });
   }
-
-  res.json({
-    success: true,
-    user
-  });
+});
+app.use("/api/auth", authRoutes);
+app.use("/api/admin", adminRoutes);
+app.get("/api/member/me", requireAuth, async (req, res, next) => {
+  try {
+    await ensureSchema();
+    const result = await pool.query("SELECT id, full_name, email, referral_code, sponsor_code, status, role, created_at FROM members WHERE id = $1", [req.auth.sub]);
+    if (!result.rowCount) return res.status(404).json({ success: false, message: "Member not found." });
+    const row = result.rows[0];
+    if (row.status !== "active") return res.status(403).json({ success: false, message: "This account is blocked." });
+    res.json({ success: true, user: { id: row.id, fullName: row.full_name, email: row.email, referralCode: row.referral_code, sponsorCode: row.sponsor_code, status: row.status, role: row.role, createdAt: row.created_at } });
+  } catch (error) { next(error); }
 });
 
-// Error handler
+app.use((req, res) => res.status(404).json({ success: false, message: "API route not found." }));
 app.use((err, _req, res, _next) => {
   console.error("PEERGOLD API Error:", err);
-
-  res.status(500).json({
-    success: false,
-    message: "Internal server error."
-  });
+  if (err.code === "ECONNREFUSED" || err.code === "ETIMEDOUT" || err.code === "ENOTFOUND") {
+    return res.status(503).json({ success: false, message: "Database is temporarily unavailable." });
+  }
+  res.status(err.status || 500).json({ success: false, message: err.status ? err.message : "Internal server error." });
 });
 
 module.exports = app;

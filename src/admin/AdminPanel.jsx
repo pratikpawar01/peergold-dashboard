@@ -5,10 +5,16 @@ import "./AdminPanel.css";
 
 const DEMO_EMAIL = "admin@peergold.test";
 const DEMO_PASSWORD = "admin123";
+const adminHeaders = () => {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem("pg-admin-session") || "null");
+    return saved?.token ? { Authorization: `Bearer ${saved.token}` } : {};
+  } catch { return {}; }
+};
 
 export default function AdminPanel() {
   const [admin, setAdmin] = useState(() => {
-    try { return JSON.parse(sessionStorage.getItem("pg-admin-session") || "null"); } catch { return null; }
+    try { const saved = JSON.parse(sessionStorage.getItem("pg-admin-session") || "null"); return saved?.token ? saved : null; } catch { return null; }
   });
   const [email, setEmail] = useState(DEMO_EMAIL);
   const [password, setPassword] = useState(DEMO_PASSWORD);
@@ -23,17 +29,21 @@ export default function AdminPanel() {
   async function loadData() {
     setLoading(true);
     try {
-      const [overviewRes, membersRes, phRes] = await Promise.all([
-        fetch(`${API}/admin/overview`),
-        fetch(`${API}/admin/members`),
-        fetch(`${API}/admin/ph-requests`)
+      const [overviewRes, memberRes, phRes] = await Promise.all([
+        fetch(`${API}/admin/overview`, { headers: adminHeaders() }),
+        fetch(`${API}/admin/members`, { headers: adminHeaders() }),
+        fetch(`${API}/admin/ph-requests`, { headers: adminHeaders() })
       ]);
-      const [overview, memberData, phData] = await Promise.all([overviewRes.json(), membersRes.json(), phRes.json()]);
+      if (![overviewRes, memberRes, phRes].every((response) => response.ok)) {
+        const failed = [overviewRes, memberRes, phRes].find((response) => !response.ok);
+        throw new Error(`Admin API request failed (${failed.status}). Check the backend deployment and admin session.`);
+      }
+      const [overview, memberData, phData] = await Promise.all([overviewRes.json(), memberRes.json(), phRes.json()]);
       if (overview.success) setStats(overview.stats);
       if (memberData.success) setMembers(memberData.members);
       if (phData.success) setRequests(phData.requests);
     } catch (e) {
-      setError("Backend unavailable. Start the PEERGOLD backend on port 5000.");
+      setError(e?.message || "Backend unavailable. Check the API connection.");
     } finally { setLoading(false); }
   }
 
@@ -48,16 +58,17 @@ export default function AdminPanel() {
         body: JSON.stringify({ email, password })
       });
       const data = await response.json();
-      if (!response.ok || !data.success) { setError(data.message || "Admin sign in failed."); return; }
-      sessionStorage.setItem("pg-admin-session", JSON.stringify(data.admin));
-      setAdmin(data.admin);
+      if (!response.ok || !data.success || !data.token) { setError(data.message || "Admin sign in failed."); return; }
+      const adminSession = { ...data.admin, token: data.token };
+      sessionStorage.setItem("pg-admin-session", JSON.stringify(adminSession));
+      setAdmin(adminSession);
     } catch { setError("Cannot connect to backend. Start it first."); }
   }
 
   async function updateMemberStatus(member, status) {
     try {
       const response = await fetch(`${API}/admin/members/${member.id}/status`, {
-        method: "PATCH", headers: { "Content-Type": "application/json" },
+        method: "PATCH", headers: { "Content-Type": "application/json", ...adminHeaders() },
         body: JSON.stringify({ status })
       });
       const data = await response.json();
@@ -113,7 +124,7 @@ export default function AdminPanel() {
           const ItemIcon = item.icon;
           return <button key={item.name} className={page === item.name ? "active" : ""} onClick={() => setPage(item.name)}><ItemIcon size={18}/>{item.name}{item.name === "PH Requests" && requests.length > 0 && <em>{requests.length}</em>}</button>;
         })}</nav>
-        <div className="pg-admin-sidebar-bottom"><div className="pg-admin-status"><i/> Simulator backend online</div><button onClick={logout}><LogOut size={17}/> Sign out</button></div>
+        <div className="pg-admin-sidebar-bottom"><div className="pg-admin-status"><i/> Neon database connected</div><button onClick={logout}><LogOut size={17}/> Sign out</button></div>
       </aside>
 
       <main className="pg-admin-main">
@@ -137,7 +148,7 @@ export default function AdminPanel() {
               <MemberTable members={(stats?.recentMembers || []).slice(0,5)} compact onToggle={updateMemberStatus}/></div>
             <div className="pg-admin-panel pg-admin-quick"><div className="pg-admin-panel-head"><div><h3>Platform Snapshot</h3><p>Current development environment</p></div></div>
               <div className="pg-admin-snapshot"><span>System mode</span><b className="pg-admin-green">SIMULATION</b></div>
-              <div className="pg-admin-snapshot"><span>Data storage</span><b>Local JSON store</b></div>
+              <div className="pg-admin-snapshot"><span>Data storage</span><b>Neon PostgreSQL</b></div>
               <div className="pg-admin-snapshot"><span>Pending withdrawals</span><b>{stats?.pendingWithdrawals ?? 0}</b></div>
               <div className="pg-admin-snapshot"><span>Blocked members</span><b>{stats?.blockedMembers ?? 0}</b></div>
               <div className="pg-admin-note"><ShieldCheck size={17}/> No real funds or blockchain transfers are processed in this environment.</div>

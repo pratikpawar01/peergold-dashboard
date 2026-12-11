@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import Dashboard from "./dashboard/Dashboard";
 import AdminPanel from "./admin/AdminPanel";
+import { API, readMemberSession, saveMemberSession, clearMemberSession } from "./lib/api";
 import {
   ArrowRight,
   Eye,
@@ -14,18 +15,6 @@ import {
   Sparkles,
 } from "lucide-react";
 
-// FRONTEND SIMULATION ONLY.
-// No API, backend authentication, OTP, email verification, or database is used.
-const SIMULATED_SESSION_KEY = "peergold-simulated-user";
-
-function readSimulatedSession() {
-  try {
-    const saved = localStorage.getItem(SIMULATED_SESSION_KEY);
-    return saved ? JSON.parse(saved) : null;
-  } catch {
-    return null;
-  }
-}
 
 export default function App() {
   const [mode, setMode] = useState("signup");
@@ -36,12 +25,14 @@ export default function App() {
     email: "",
     password: "",
     confirmPassword: "",
-    referral: "",
+    referral: new URLSearchParams(window.location.search).get("ref") || "",
     terms: false,
   });
   const [message, setMessage] = useState("");
   const [messageType, setMessageType] = useState("error");
-  const [isLoggedIn, setIsLoggedIn] = useState(() => Boolean(readSimulatedSession()));
+  const [session, setSession] = useState(() => readMemberSession());
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const isLoggedIn = Boolean(session?.token && session?.user);
 
   const isSignup = mode === "signup";
 
@@ -62,66 +53,49 @@ export default function App() {
     setShowConfirm(false);
   }
 
-  function handleSubmit(event) {
+  async function handleSubmit(event) {
     event.preventDefault();
     setMessage("");
 
     const email = form.email.trim().toLowerCase();
     const password = form.password;
-
-    // Simulation accepts test values; it does not verify a real email or password.
-    if (!email || !password) {
-      showFeedback("Enter any test email and password to continue.");
-      return;
-    }
+    if (!email || !password) return showFeedback("Enter your email and password.");
 
     if (isSignup) {
-      const fullName = form.fullName.trim();
-      if (!fullName) {
-        showFeedback("Enter a name for your simulated account.");
-        return;
-      }
-
-      if (form.password !== form.confirmPassword) {
-        showFeedback("The passwords do not match.");
-        return;
-      }
-
-      if (!form.terms) {
-        showFeedback("Please tick the agreement checkbox to continue.");
-        return;
-      }
-
-      const simulatedUser = {
-        fullName,
-        email,
-        referralCode: form.referral.trim(),
-        accountMode: "SIMULATION",
-      };
-
-      localStorage.setItem(SIMULATED_SESSION_KEY, JSON.stringify(simulatedUser));
-      setMessage("Simulation account created. Opening your dashboard...");
-      setMessageType("success");
-      setIsLoggedIn(true);
-      return;
+      if (form.fullName.trim().length < 2) return showFeedback("Enter your full name.");
+      if (password !== form.confirmPassword) return showFeedback("The passwords do not match.");
+      if (password.length < 8) return showFeedback("Password must contain at least 8 characters.");
+      if (!form.terms) return showFeedback("Please accept the Terms & Conditions to continue.");
     }
 
-    const simulatedUser = {
-      fullName: email.split("@")[0] || "PEERGOLD Member",
-      email,
-      referralCode: "",
-      accountMode: "SIMULATION",
-    };
-
-    localStorage.setItem(SIMULATED_SESSION_KEY, JSON.stringify(simulatedUser));
-    setMessage("Simulation sign-in successful.");
-    setMessageType("success");
-    setIsLoggedIn(true);
+    setIsSubmitting(true);
+    try {
+      const response = await fetch(`${API}/auth/${isSignup ? "register" : "login"}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(isSignup
+          ? { fullName: form.fullName.trim(), email, password, referralCode: form.referral.trim() }
+          : { email, password }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data.success || !data.token || !data.user) {
+        showFeedback(data.message || `Unable to ${isSignup ? "create account" : "sign in"} (${response.status}).`);
+        return;
+      }
+      const nextSession = { token: data.token, user: data.user };
+      saveMemberSession(nextSession);
+      setSession(nextSession);
+      showFeedback(data.message || (isSignup ? "Account created successfully." : "Sign in successful."), "success");
+    } catch (error) {
+      showFeedback(error?.message || "Cannot connect to PEERGOLD backend. Please try again.");
+    } finally {
+      setIsSubmitting(false);
+    }
   }
 
   function handleLogout() {
-    localStorage.removeItem(SIMULATED_SESSION_KEY);
-    setIsLoggedIn(false);
+    clearMemberSession();
+    setSession(null);
     setForm({
       fullName: "",
       email: "",
@@ -140,7 +114,7 @@ if (window.location.pathname.startsWith("/admin")) {
 }
 
 if (isLoggedIn) {
-  return <Dashboard onLogout={handleLogout} />;
+  return <Dashboard user={session.user} onLogout={handleLogout} />;
 }
 
   return (
@@ -156,23 +130,23 @@ if (isLoggedIn) {
           <h1>{isSignup ? <>Join our <em>platform.</em></> : <>Welcome <em>back.</em></>}</h1>
           <p className="intro-description">
             {isSignup
-              ? "Create a simulated account and explore the PEERGOLD dashboard."
-              : "Use any test credentials to enter the simulated dashboard."}
+              ? "Create your PEERGOLD member account."
+              : "Sign in with the email and password registered to your account."}
           </p>
         </div>
 
         <div className="benefits">
           <div className="benefit">
             <span><Zap size={19} /></span>
-            <div><b>Quick and simple</b><small>Enter test details and continue</small></div>
+            <div><b>Quick and simple</b><small>Register your member account</small></div>
           </div>
           <div className="benefit">
             <span><UsersRound size={19} /></span>
-            <div><b>Explore your community</b><small>Test the member dashboard experience</small></div>
+            <div><b>Explore your community</b><small>Access your member dashboard</small></div>
           </div>
           <div className="benefit">
             <span><ShieldCheck size={19} /></span>
-            <div><b>Development simulator</b><small>No real account or payment is created</small></div>
+            <div><b>Connected member account</b><small>Account details are stored securely</small></div>
           </div>
         </div>
 
@@ -205,12 +179,12 @@ if (isLoggedIn) {
           </div>
 
           <div className="form-heading">
-            <p className="eyebrow">{isSignup ? "SIMULATOR REGISTRATION" : "SIMULATOR ACCESS"}</p>
+            <p className="eyebrow">{isSignup ? "MEMBER REGISTRATION" : "MEMBER ACCESS"}</p>
             <h2>{isSignup ? "Get started" : "Sign in"}</h2>
             <p>
               {isSignup
-                ? "Use any test details. No email or OTP confirmation is required."
-                : "Enter any email and password to open the dashboard."}
+                ? "Create an account using your details. Email verification is not enabled yet."
+                : "Use your registered email and password to sign in."}
             </p>
           </div>
 
@@ -223,7 +197,7 @@ if (isLoggedIn) {
                   <input
                     id="fullName"
                     type="text"
-                    placeholder="Enter any test name"
+                    placeholder="Enter your full name"
                     autoComplete="name"
                     value={form.fullName}
                     onChange={(e) => update("fullName", e.target.value)}
@@ -238,7 +212,7 @@ if (isLoggedIn) {
               <input
                 id="email"
                 type="text"
-                placeholder="Enter any test email"
+                placeholder="name@example.com"
                 autoComplete="email"
                 value={form.email}
                 onChange={(e) => update("email", e.target.value)}
@@ -251,7 +225,7 @@ if (isLoggedIn) {
               <input
                 id="password"
                 type={showPassword ? "text" : "password"}
-                placeholder="Enter any test password"
+                placeholder="At least 8 characters"
                 autoComplete={isSignup ? "new-password" : "current-password"}
                 value={form.password}
                 onChange={(e) => update("password", e.target.value)}
@@ -297,7 +271,7 @@ if (isLoggedIn) {
                   <input
                     id="referral"
                     type="text"
-                    placeholder="Enter any test referral code"
+                    placeholder="Enter sponsor referral code"
                     value={form.referral}
                     onChange={(e) => update("referral", e.target.value)}
                   />
@@ -321,21 +295,21 @@ if (isLoggedIn) {
               </div>
             )}
 
-            <button className="submit-button" type="submit">
-              {isSignup ? "Create simulation account" : "Enter dashboard"}
+            <button className="submit-button" type="submit" disabled={isSubmitting}>
+              {isSubmitting ? "Please wait..." : isSignup ? "Create account" : "Sign in"}
               <ArrowRight size={18} />
             </button>
           </form>
 
           <div className="bottom-switch">
-            <span>{isSignup ? "Already explored the simulator?" : "New to the simulator?"}</span>
+            <span>{isSignup ? "Already have an account?" : "New to PEERGOLD?"}</span>
             <button type="button" onClick={() => switchMode(isSignup ? "signin" : "signup")}>
               {isSignup ? "Sign in" : "Create account"}
             </button>
           </div>
 
           <div className="secure-note">
-            <ShieldCheck size={14} /> Development simulation only — no real authentication
+            <ShieldCheck size={14} /> Secure API connection · Payments are not enabled
           </div>
         </div>
         <p className="copyright">© 2026 PEERGOLD. All rights reserved.</p>

@@ -29,7 +29,7 @@ const money = (n) => `${Number(n).toFixed(2)} USDT`;
 const shortAddress = (address) => address ? `${address.slice(0, 6)}...${address.slice(-4)}` : "Not connected";
 const formatPHDate = (value) => value ? new Date(value).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: true }) + " IST" : "—";
 
-export default function Dashboard({ onLogout }) {
+export default function Dashboard({ user, onLogout }) {
   const [page, setPage] = useState("Home");
   const [pinQuantity, setPinQuantity] = useState(1);
   const [pinConfirmOpen, setPinConfirmOpen] = useState(false);
@@ -182,7 +182,7 @@ export default function Dashboard({ onLogout }) {
 
   const copyReferral = async () => {
     try {
-      await navigator.clipboard.writeText("https://demo.example/ref/USER1024");
+      await navigator.clipboard.writeText(`${window.location.origin}/?ref=${encodeURIComponent(user?.referralCode || "")}`);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1800);
     } catch {
@@ -245,8 +245,8 @@ export default function Dashboard({ onLogout }) {
 
       <main className="pg-main">
         <div className="pg-welcome-row">
-          <div><p className="pg-eyebrow">MEMBER OVERVIEW</p><h1>{page === "Home" ? "Welcome back, Alex" : page}</h1><p className="pg-subheading">Here’s your account snapshot for today.</p></div>
-          <div className="pg-member-chip"><span/> DEMO ACCOUNT</div>
+          <div><p className="pg-eyebrow">MEMBER OVERVIEW</p><h1>{page === "Home" ? `Welcome back, ${user?.fullName || "Member"}` : page}</h1><p className="pg-subheading">Here’s your account snapshot for today.</p></div>
+          <div className="pg-member-chip"><span/> MEMBER ACCOUNT</div>
         </div>
 
         {page === "Home" && <>
@@ -366,7 +366,7 @@ export default function Dashboard({ onLogout }) {
               <div className="pg-modal-actions"><button className="pg-secondary-button" onClick={() => setPhSendRequest(null)}>Cancel</button><button className="pg-gold-button" onClick={confirmDemoPHSend}>Approve &amp; Send</button></div>
             </div>
           </div>}
-          <section className="pg-referral-card"><div><p className="pg-eyebrow">YOUR INVITATION LINK</p><h2>Share your referral</h2><p>Use this sample link to preview the referral experience.</p></div><div className="pg-referral-copy"><span>demo.example/ref/USER1024</span><button onClick={copyReferral}><Icon name="copy" size={16}/>{copied ? "Copied" : "Copy link"}</button></div></section>
+          <section className="pg-referral-card"><div><p className="pg-eyebrow">YOUR INVITATION LINK</p><h2>Share your referral</h2><p>Share your referral code to invite a new member.</p></div><div className="pg-referral-copy"><span>{`${window.location.host}/?ref=${user?.referralCode || ""}`}</span><button onClick={copyReferral}><Icon name="copy" size={16}/>{copied ? "Copied" : "Copy link"}</button></div></section>
         </>}
 
         {page === "My Team" && <section className="pg-page-panel">
@@ -406,7 +406,7 @@ export default function Dashboard({ onLogout }) {
           {pinConfirmOpen && <div className="pg-modal-backdrop" onClick={() => setPinConfirmOpen(false)}><div className="pg-pin-modal" role="dialog" aria-modal="true" aria-labelledby="pg-pin-confirm-title" onClick={e=>e.stopPropagation()}><p className="pg-eyebrow">ORDER SUMMARY</p><h2 id="pg-pin-confirm-title">Confirm PIN purchase</h2><div className="pg-modal-line"><span>Quantity</span><strong>{pinQuantity} PIN{pinQuantity>1?"s":""}</strong></div><div className="pg-modal-line"><span>Price per PIN</span><strong>5.00 USDT</strong></div><div className="pg-modal-line pg-modal-total"><span>Total</span><strong>{money(pinTotal)}</strong></div><p className="pg-pin-modal-note">The collection wallet address and on-chain payment verification will be connected during backend work. This preview does not send USDT or activate PINs.</p><div className="pg-modal-actions"><button className="pg-secondary-button" onClick={()=>setPinConfirmOpen(false)}>Cancel</button><button className="pg-gold-button" onClick={buyDemoPins}>Add demo PIN record</button></div></div></div>}
         </section>}
 
-        {page === "Profile" && <section className="pg-page-panel"><p className="pg-eyebrow">ACCOUNT INFORMATION</p><h2>My profile</h2><div className="pg-profile-avatar">A</div><h3 className="pg-profile-name">Alex Member</h3><p className="pg-profile-email">alex@example.test</p><div className="pg-profile-fields">{[["User ID","USER1024"],["Sponsor ID","SPONSOR001"],["Referral ID","REF1024"],["Email","alex@example.test"],["Registered wallet address",walletConnected ? walletAddress : "Not connected"],["Joined since","09 Dec 2026"]].map(([k,v])=><div className="pg-profile-field" key={k}><span>{k}</span><strong>{v}</strong></div>)}</div><p className="pg-notice"><Icon name="shield" size={17}/> Sample profile details for this interface preview.</p></section>}
+        {page === "Profile" && <section className="pg-page-panel"><p className="pg-eyebrow">ACCOUNT INFORMATION</p><h2>My profile</h2><div className="pg-profile-avatar">{(user?.fullName || "M").slice(0,1).toUpperCase()}</div><h3 className="pg-profile-name">{user?.fullName || "Member"}</h3><p className="pg-profile-email">{user?.email || "—"}</p><div className="pg-profile-fields">{[["User ID",user?.id || "—"],["Sponsor ID",user?.sponsorCode || "—"],["Referral ID",user?.referralCode || "—"],["Email",user?.email || "—"],["Registered wallet address",walletConnected ? walletAddress : "Not connected"],["Joined since",user?.createdAt ? new Date(user.createdAt).toLocaleDateString("en-IN") : "—"]].map(([k,v])=><div className="pg-profile-field" key={k}><span>{k}</span><strong>{v}</strong></div>)}</div><p className="pg-notice"><Icon name="shield" size={17}/> Account details are loaded from your registered member profile. Wallet details are still local to this demo.</p></section>}
 
         {page === "Wallet" && <section className="pg-page-panel">
           <p className="pg-eyebrow">WALLET CENTRE</p><h2>My wallet</h2>

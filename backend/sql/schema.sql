@@ -1,0 +1,59 @@
+-- PEERGOLD persistent simulator schema (PostgreSQL / Neon)
+CREATE TABLE IF NOT EXISTS members (
+  id UUID PRIMARY KEY,
+  full_name VARCHAR(120) NOT NULL,
+  email VARCHAR(254) NOT NULL UNIQUE,
+  password_hash TEXT NOT NULL,
+  referral_code VARCHAR(32) NOT NULL UNIQUE,
+  sponsor_code VARCHAR(32) NOT NULL DEFAULT '',
+  status VARCHAR(20) NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'blocked')),
+  role VARCHAR(20) NOT NULL DEFAULT 'member',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS members_created_at_idx ON members (created_at DESC);
+CREATE INDEX IF NOT EXISTS members_sponsor_code_idx ON members (sponsor_code);
+
+CREATE TABLE IF NOT EXISTS ph_requests (
+  id VARCHAR(80) PRIMARY KEY,
+  member_id UUID REFERENCES members(id) ON DELETE SET NULL,
+  member_name VARCHAR(120) NOT NULL DEFAULT 'Member',
+  amount NUMERIC(18, 6) NOT NULL DEFAULT 0,
+  status VARCHAR(40) NOT NULL DEFAULT 'Pending Approval',
+  address TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  approved_at TIMESTAMPTZ,
+  metadata JSONB NOT NULL DEFAULT '{}'::jsonb
+);
+CREATE INDEX IF NOT EXISTS ph_requests_created_at_idx ON ph_requests (created_at DESC);
+
+CREATE TABLE IF NOT EXISTS pin_purchases (
+  id VARCHAR(80) PRIMARY KEY,
+  member_id UUID REFERENCES members(id) ON DELETE SET NULL,
+  quantity INTEGER NOT NULL DEFAULT 1 CHECK (quantity > 0),
+  amount NUMERIC(18, 6) NOT NULL DEFAULT 0,
+  status VARCHAR(40) NOT NULL DEFAULT 'Pending payment',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  metadata JSONB NOT NULL DEFAULT '{}'::jsonb
+);
+
+CREATE TABLE IF NOT EXISTS transactions (
+  id VARCHAR(80) PRIMARY KEY,
+  member_id UUID REFERENCES members(id) ON DELETE SET NULL,
+  type VARCHAR(40) NOT NULL,
+  amount NUMERIC(18, 6) NOT NULL DEFAULT 0,
+  status VARCHAR(40) NOT NULL DEFAULT 'Pending',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  metadata JSONB NOT NULL DEFAULT '{}'::jsonb
+);
+
+CREATE TABLE IF NOT EXISTS app_settings (
+  key VARCHAR(80) PRIMARY KEY,
+  value JSONB NOT NULL
+);
+INSERT INTO app_settings (key, value) VALUES
+  ('pinPrice', '5'::jsonb),
+  ('dailyPinLimit', '10'::jsonb),
+  ('phAmount', '100'::jsonb),
+  ('collectiveRewardWithdrawalMinimum', '20'::jsonb)
+ON CONFLICT (key) DO NOTHING;
