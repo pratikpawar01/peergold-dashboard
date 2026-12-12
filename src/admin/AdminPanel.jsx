@@ -3,6 +3,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { Activity, ArrowDownRight, ArrowUpRight, Bell, CheckCircle2, ChevronDown, CircleDollarSign, Clock3, LayoutDashboard, LogOut, Menu, Search, ShieldCheck, Users, Wallet, X, Ban, UserCheck } from "lucide-react";
 import "./AdminPanel.css";
 
+const IS_DEV = import.meta.env.DEV;
 const DEMO_EMAIL = "admin@peergold.test";
 const DEMO_PASSWORD = "admin123";
 const adminHeaders = () => {
@@ -16,8 +17,8 @@ export default function AdminPanel() {
   const [admin, setAdmin] = useState(() => {
     try { const saved = JSON.parse(sessionStorage.getItem("pg-admin-session") || "null"); return saved?.token ? saved : null; } catch { return null; }
   });
-  const [email, setEmail] = useState(DEMO_EMAIL);
-  const [password, setPassword] = useState(DEMO_PASSWORD);
+  const [email, setEmail] = useState(IS_DEV ? DEMO_EMAIL : "");
+  const [password, setPassword] = useState(IS_DEV ? DEMO_PASSWORD : "");
   const [error, setError] = useState("");
   const [page, setPage] = useState("Overview");
   const [stats, setStats] = useState(null);
@@ -57,12 +58,21 @@ export default function AdminPanel() {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email, password })
       });
-      const data = await response.json();
-      if (!response.ok || !data.success || !data.token) { setError(data.message || "Admin sign in failed."); return; }
+      const responseText = await response.text();
+      let data = {};
+      try { data = responseText ? JSON.parse(responseText) : {}; } catch {
+        throw new Error(`Admin API returned a non-JSON response (HTTP ${response.status}). This usually means the Vercel API route was not reached.`);
+      }
+      if (!response.ok || !data.success || !data.token) {
+        setError(data.message || `Admin sign in failed (HTTP ${response.status}).`);
+        return;
+      }
       const adminSession = { ...data.admin, token: data.token };
       sessionStorage.setItem("pg-admin-session", JSON.stringify(adminSession));
       setAdmin(adminSession);
-    } catch { setError("Cannot connect to backend. Start it first."); }
+    } catch (loginError) {
+      setError(loginError?.message || "Unable to reach the admin API. Check the deployed /api/admin/login route.");
+    }
   }
 
   async function updateMemberStatus(member, status) {
@@ -94,14 +104,14 @@ export default function AdminPanel() {
         <div className="pg-admin-logo"><ShieldCheck size={25}/></div>
         <p className="pg-admin-kicker">PEERGOLD CONTROL CENTRE</p>
         <h1>Admin Portal</h1>
-        <p className="pg-admin-muted">Sign in to manage the development simulator.</p>
+        <p className="pg-admin-muted">{IS_DEV ? "Sign in to manage the development simulator." : "Sign in with your authorized production administrator credentials."}</p>
         <label>Email address</label>
         <input value={email} onChange={e => setEmail(e.target.value)} type="email" required/>
         <label>Password</label>
         <input value={password} onChange={e => setPassword(e.target.value)} type="password" required/>
         {error && <div className="pg-admin-error">{error}</div>}
         <button className="pg-admin-primary" type="submit">Enter Admin Panel <ArrowUpRight size={17}/></button>
-        <div className="pg-admin-demo"><b>Development demo access</b><span>{DEMO_EMAIL}</span><span>{DEMO_PASSWORD}</span></div>
+        {IS_DEV && <div className="pg-admin-demo"><b>Development demo access</b><span>{DEMO_EMAIL}</span><span>{DEMO_PASSWORD}</span></div>}
         <a className="pg-admin-back" href="/">← Back to Member Portal</a>
       </form>
     </main>

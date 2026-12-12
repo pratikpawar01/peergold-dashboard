@@ -1,19 +1,54 @@
 const express = require("express");
+const crypto = require("crypto");
 const { pool, ensureSchema } = require("../db");
 const { createToken, requireAuth, requireAdmin } = require("../auth");
 
 const router = express.Router();
 
+function safeEqual(left, right) {
+  // Hash both values first so timingSafeEqual always receives fixed-length buffers.
+  const a = crypto.createHash("sha256").update(String(left || "")).digest();
+  const b = crypto.createHash("sha256").update(String(right || "")).digest();
+  return crypto.timingSafeEqual(a, b);
+}
+
 router.post("/login", async (req, res, next) => {
   try {
-    if (process.env.APP_MODE !== "development") return res.status(403).json({ success: false, message: "Demo admin login is disabled." });
-    const { email, password } = req.body || {};
-    if (email !== (process.env.DEMO_ADMIN_EMAIL || "admin@peergold.test") || password !== (process.env.DEMO_ADMIN_PASSWORD || "admin123")) {
-      return res.status(401).json({ success: false, message: "Demo admin credentials are not configured or are incorrect." });
+    const email = String(req.body?.email || "").trim().toLowerCase();
+    const password = String(req.body?.password || "");
+
+    if (!email || !password) {
+      return res.status(400).json({ success: false, message: "Enter your admin email and password." });
     }
-    const admin = { id: "peergold-demo-admin", name: "PEERGOLD Admin", email, role: "admin" };
-    res.json({ success: true, admin, token: createToken(admin) });
-  } catch (error) { next(error); }
+
+    let admin;
+    if (process.env.APP_MODE === "development") {
+      const demoEmail = String(process.env.DEMO_ADMIN_EMAIL || "admin@peergold.test").trim().toLowerCase();
+      const demoPassword = process.env.DEMO_ADMIN_PASSWORD || "admin123";
+      if (email !== demoEmail || !safeEqual(password, demoPassword)) {
+        return res.status(401).json({ success: false, message: "Incorrect development admin credentials." });
+      }
+      admin = { id: "peergold-demo-admin", name: "PEERGOLD Admin", email, role: "admin" };
+    } else {
+      // Production admin credentials are server-only Vercel environment variables.
+      const productionEmail = String(process.env.ADMIN_EMAIL || "").trim().toLowerCase();
+      const productionPassword = process.env.ADMIN_PASSWORD || "";
+      if (!productionEmail || productionPassword.length < 16) {
+        return res.status(503).json({
+          success: false,
+          message: "Production admin is not configured. Set ADMIN_EMAIL and a strong ADMIN_PASSWORD in Vercel, then redeploy."
+        });
+      }
+      if (email !== productionEmail || !safeEqual(password, productionPassword)) {
+        return res.status(401).json({ success: false, message: "Incorrect admin email or password." });
+      }
+      admin = { id: "peergold-production-admin", name: "PEERGOLD Admin", email, role: "admin" };
+    }
+
+    return res.json({ success: true, admin, token: createToken(admin) });
+  } catch (error) {
+    next(error);
+  }
 });
 
 router.use(requireAuth, requireAdmin);
