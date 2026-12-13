@@ -1,4 +1,14 @@
-require("dotenv").config({ path: require("path").join(__dirname, ".env") });
+require("dotenv").config({
+  path: require("path").join(__dirname, ".env"),
+  // In local development, make backend/.env authoritative over stale shell values.
+  // In production, keep platform-provided environment variables authoritative.
+  override: process.env.NODE_ENV !== "production"
+});
+
+// Normalize whitespace and report only the length (never print the secret).
+const otpPepper = String(process.env.OTP_PEPPER || "").trim();
+if (otpPepper) process.env.OTP_PEPPER = otpPepper;
+console.log(`[OTP CONFIG] OTP_PEPPER length: ${otpPepper.length}`);
 
 const express = require("express");
 const cors = require("cors");

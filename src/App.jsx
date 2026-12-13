@@ -32,6 +32,8 @@ export default function App() {
   const [messageType, setMessageType] = useState("error");
   const [session, setSession] = useState(() => readMemberSession());
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [otpChallenge, setOtpChallenge] = useState(null);
+  const [otpCode, setOtpCode] = useState("");
   const isLoggedIn = Boolean(session?.token && session?.user);
 
   const isSignup = mode === "signup";
@@ -78,6 +80,12 @@ export default function App() {
           : { email, password }),
       });
       const data = await response.json().catch(() => ({}));
+      if (isSignup && response.ok && data.success && data.pendingVerification && data.challengeId) {
+        setOtpChallenge({ id: data.challengeId, email, message: data.message });
+        setOtpCode("");
+        showFeedback(data.message || "Verification code sent. Check your email.", "success");
+        return;
+      }
       if (!response.ok || !data.success || !data.token || !data.user) {
         showFeedback(data.message || `Unable to ${isSignup ? "create account" : "sign in"} (${response.status}).`);
         return;
@@ -92,6 +100,58 @@ export default function App() {
       setIsSubmitting(false);
     }
   }
+
+  
+async function handleVerifyRegistration(event) {
+  event.preventDefault();
+
+  if (!otpChallenge || !/^\d{6}$/.test(otpCode.trim())) {
+    return showFeedback("Enter the six-digit verification code.");
+  }
+
+  setIsSubmitting(true);
+
+  try {
+    const response = await fetch(`${API}/auth/verify-registration`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        challengeId: otpChallenge.id,
+        code: otpCode.trim(),
+      }),
+    });
+
+    const data = await response.json().catch(() => ({}));
+
+    if (!response.ok || !data.success || !data.token || !data.user) {
+      showFeedback(
+        data.message || `Verification failed (${response.status}).`
+      );
+      return;
+    }
+
+    const nextSession = {
+      token: data.token,
+      user: data.user,
+    };
+
+    saveMemberSession(nextSession);
+    setSession(nextSession);
+    setOtpChallenge(null);
+    setOtpCode("");
+
+    showFeedback("Email verified. Your account is active.", "success");
+
+  } catch (error) {
+    showFeedback(
+      error?.message || "Could not verify the code. Please try again."
+    );
+  } finally {
+    setIsSubmitting(false);
+  }
+}
 
   function handleLogout() {
     clearMemberSession();
@@ -183,12 +243,21 @@ if (isLoggedIn) {
             <h2>{isSignup ? "Get started" : "Sign in"}</h2>
             <p>
               {isSignup
-                ? "Create an account using your details. Email verification is not enabled yet."
+                ? "Create an account using your details. We will send a verification code to your email before activating your account."
                 : "Use your registered email and password to sign in."}
             </p>
           </div>
 
-          <form onSubmit={handleSubmit} noValidate>
+          {otpChallenge ? (
+            <form onSubmit={handleVerifyRegistration} noValidate>
+              <p className="field-label">Verification code sent for {otpChallenge.email}</p>
+              <label className="field-label" htmlFor="registrationOtp">Six-digit email OTP</label>
+              <div className="input-wrap"><ShieldCheck size={18}/><input id="registrationOtp" inputMode="numeric" autoComplete="one-time-code" maxLength={6} placeholder="Enter 6-digit code" value={otpCode} onChange={e=>setOtpCode(e.target.value.replace(/\D/g,"").slice(0,6))}/></div>
+              {message && <div className="form-message" role="status" data-message-type={messageType}>{message}</div>}
+              <button className="submit-button" type="submit" disabled={isSubmitting}>{isSubmitting ? "Verifying..." : "Verify email & activate account"}<ArrowRight size={18}/></button>
+              <button className="bottom-switch" type="button" onClick={()=>{setOtpChallenge(null);setOtpCode("");setMessage("");}}>Back to registration</button>
+            </form>
+          ) : <form onSubmit={handleSubmit} noValidate>
             {isSignup && (
               <>
                 <label className="field-label" htmlFor="fullName">Full name</label>
@@ -299,14 +368,14 @@ if (isLoggedIn) {
               {isSubmitting ? "Please wait..." : isSignup ? "Create account" : "Sign in"}
               <ArrowRight size={18} />
             </button>
-          </form>
+          </form>}
 
-          <div className="bottom-switch">
+          {!otpChallenge && <div className="bottom-switch">
             <span>{isSignup ? "Already have an account?" : "New to PEERGOLD?"}</span>
             <button type="button" onClick={() => switchMode(isSignup ? "signin" : "signup")}>
               {isSignup ? "Sign in" : "Create account"}
             </button>
-          </div>
+          </div>}
 
           <div className="secure-note">
             <ShieldCheck size={14} /> Secure API connection · Payments are not enabled

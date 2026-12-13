@@ -1,6 +1,6 @@
 import { API } from "../lib/api";
 import React, { useEffect, useMemo, useState } from "react";
-import { Activity, ArrowDownRight, ArrowUpRight, Bell, CheckCircle2, ChevronDown, CircleDollarSign, Clock3, LayoutDashboard, LogOut, Menu, Search, ShieldCheck, Users, Wallet, X, Ban, UserCheck } from "lucide-react";
+import { Activity, ArrowDownRight, ArrowUpRight, Bell, CheckCircle2, ChevronDown, CircleDollarSign, Clock3, LayoutDashboard, LogOut, Menu, Search, ShieldCheck, Users, Wallet, X, Ban, UserCheck, Landmark, Settings, UserPlus } from "lucide-react";
 import "./AdminPanel.css";
 
 const IS_DEV = import.meta.env.DEV;
@@ -26,29 +26,47 @@ export default function AdminPanel() {
   const [requests, setRequests] = useState([]);
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(false);
+  const [treasury, setTreasury] = useState(null);
 
   async function loadData() {
     setLoading(true);
     try {
-      const [overviewRes, memberRes, phRes] = await Promise.all([
-        fetch(`${API}/admin/overview`, { headers: adminHeaders() }),
-        fetch(`${API}/admin/members`, { headers: adminHeaders() }),
-        fetch(`${API}/admin/ph-requests`, { headers: adminHeaders() })
-      ]);
-      if (![overviewRes, memberRes, phRes].every((response) => response.ok)) {
-        const failed = [overviewRes, memberRes, phRes].find((response) => !response.ok);
-        throw new Error(`Admin API request failed (${failed.status}). Check the backend deployment and admin session.`);
+      const master = admin?.role === "master_admin" || admin?.role === "admin";
+      const departments = admin?.departments || [];
+      const tasks = [];
+      if (master || departments.includes("reports")) tasks.push(["overview", `${API}/admin/overview`]);
+      if (master || departments.includes("members")) tasks.push(["members", `${API}/admin/members`]);
+      if (master || departments.includes("ph_requests")) tasks.push(["ph", `${API}/admin/ph-requests`]);
+      const results = await Promise.all(tasks.map(async ([key,url]) => {
+        const response = await fetch(url, { headers: adminHeaders() });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok || !data.success) throw new Error(data.message || `Admin API request failed (${response.status}).`);
+        return [key,data];
+      }));
+      for (const [key,data] of results) {
+        if (key === "overview") setStats(data.stats);
+        if (key === "members") setMembers(data.members);
+        if (key === "ph") setRequests(data.requests);
       }
-      const [overview, memberData, phData] = await Promise.all([overviewRes.json(), memberRes.json(), phRes.json()]);
-      if (overview.success) setStats(overview.stats);
-      if (memberData.success) setMembers(memberData.members);
-      if (phData.success) setRequests(phData.requests);
     } catch (e) {
       setError(e?.message || "Backend unavailable. Check the API connection.");
     } finally { setLoading(false); }
   }
 
-  useEffect(() => { if (admin) loadData(); }, [admin]);
+  useEffect(() => {
+    if (!admin) return;
+    loadData();
+    if (admin.role !== "master_admin" && admin.role !== "admin") {
+      const order = [["reports","Overview"],["members","Members"],["pin_management","PIN Management"],["ph_requests","PH Requests"],["treasury","Treasury"],["system_settings","System Settings"]];
+      const first = order.find(([key]) => admin.departments?.includes(key));
+      if (first) setPage(first[1]);
+    }
+  }, [admin]);
+  useEffect(() => {
+    if (admin && (admin.role === "master_admin" || admin.role === "admin" || admin.departments?.includes("treasury"))) {
+      fetch(`${API}/admin/treasury`, { headers: adminHeaders() }).then(r => r.json()).then(d => { if (d.success) setTreasury(d.treasury); }).catch(() => {});
+    }
+  }, [admin]);
 
   async function handleLogin(event) {
     event.preventDefault();
@@ -117,13 +135,16 @@ export default function AdminPanel() {
     </main>
   );
 
-  const navItems = [
-    { name: "Overview", icon: LayoutDashboard },
-    { name: "Members", icon: Users },
-    { name: "PIN Management", icon: ShieldCheck },
-    { name: "PH Requests", icon: Activity },
-    { name: "Wallet & Finance", icon: Wallet }
+  const allNavItems = [
+    { name: "Overview", icon: LayoutDashboard, department: "reports" },
+    { name: "Members", icon: Users, department: "members" },
+    { name: "PIN Management", icon: ShieldCheck, department: "pin_management" },
+    { name: "PH Requests", icon: Activity, department: "ph_requests" },
+    { name: "Treasury", icon: Landmark, department: "treasury" },
+    { name: "Admin Roles Workspace", icon: UserPlus, department: "admin_roles", masterOnly: true },
+    { name: "System Settings", icon: Settings, department: "system_settings" }
   ];
+  const navItems = allNavItems.filter(item => admin.role === "master_admin" || admin.role === "admin" || admin.departments?.includes(item.department));
 
   return (
     <div className="pg-admin-shell">
@@ -140,7 +161,7 @@ export default function AdminPanel() {
       <main className="pg-admin-main">
         <header className="pg-admin-topbar">
           <div><span className="pg-admin-mobile-brand">PEERGOLD / </span><b>{page}</b><small>Manage your platform operations</small></div>
-          <div className="pg-admin-top-right"><span className="pg-admin-mode">DEVELOPMENT MODE</span><button className="pg-admin-icon"><Bell size={18}/></button><div className="pg-admin-avatar">PA</div><div className="pg-admin-admin-name"><b>Platform Admin</b><small>Super administrator (demo)</small></div><button className="pg-admin-icon" onClick={logout}><LogOut size={17}/></button></div>
+          <div className="pg-admin-top-right"><span className="pg-admin-mode">DEVELOPMENT MODE</span><button className="pg-admin-icon"><Bell size={18}/></button><div className="pg-admin-avatar">PA</div><div className="pg-admin-admin-name"><b>{admin.name || "Administrator"}</b><small>{admin.role === "master_admin" || admin.role === "admin" ? "Master administrator" : "Department administrator"}</small></div><button className="pg-admin-icon" onClick={logout}><LogOut size={17}/></button></div>
         </header>
 
         {error && <div className="pg-admin-alert">{error}<button onClick={() => setError("")}><X size={15}/></button></div>}
@@ -170,7 +191,9 @@ export default function AdminPanel() {
 
         {page === "PIN Management" && <EmptyModule title="PIN Management" subtitle="PIN inventory and purchase monitoring" detail="The member PIN purchase flow will be connected to this admin module in the next integration stage."/>}
         {page === "PH Requests" && <section className="pg-admin-panel pg-admin-full-panel"><div className="pg-admin-panel-head"><div><p className="pg-admin-kicker">PAYMENT HANDLING</p><h2>PH Requests</h2><p>Review member PH requests and their approval status.</p></div><span className="pg-admin-count">{requests.length} requests</span></div>{requests.length === 0 ? <EmptyState text="No PH requests have reached the backend yet. We'll connect the member PH workflow next."/> : <div className="pg-admin-table-wrap"><table><thead><tr><th>Request ID</th><th>Member</th><th>Amount</th><th>Status</th><th>Requested</th></tr></thead><tbody>{requests.map(r => <tr key={r.id}><td>{r.id}</td><td>{r.memberName || "Member"}</td><td>{Number(r.amount || 0).toFixed(2)} USDT</td><td><span className="pg-admin-pill">{r.status}</span></td><td>{r.createdAt ? new Date(r.createdAt).toLocaleString() : "—"}</td></tr>)}</tbody></table></div>}</section>}
-        {page === "Wallet & Finance" && <EmptyModule title="Wallet & Finance" subtitle="Financial operations and transaction oversight" detail="The ledger, collective rewards and withdrawal approval controls will be added after PIN and PH workflows are connected."/>}
+        {page === "Treasury" && <TreasuryWorkspace treasury={treasury} onRefresh={() => fetch(`${API}/admin/treasury`, { headers: adminHeaders() }).then(r => r.json()).then(d => d.success && setTreasury(d.treasury))}/>}
+        {page === "Admin Roles Workspace" && <AdminRolesWorkspace/>}
+        {page === "System Settings" && <EmptyModule title="System Settings" subtitle="Platform configuration and operational controls" detail="System-wide settings will be connected here in a controlled, auditable way."/>}
         <footer className="pg-admin-footer">PEERGOLD Admin Console <span>Development simulator · Not for real financial operations</span></footer>
       </main>
     </div>
@@ -186,3 +209,65 @@ function MemberTable({ members, onToggle, compact = false }) {
 }
 function EmptyModule({ title, subtitle, detail }) { return <section className="pg-admin-panel pg-admin-empty-module"><div className="pg-admin-empty-icon"><CircleDollarSign size={28}/></div><p className="pg-admin-kicker">MODULE IN DEVELOPMENT</p><h2>{title}</h2><p>{subtitle}</p><div className="pg-admin-note">{detail}</div></section>; }
 function EmptyState({ text }) { return <div className="pg-admin-empty-state">{text}</div>; }
+
+
+const DEPARTMENT_OPTIONS = [
+  ["members","Members"],["pin_management","PIN Management"],["ph_requests","PH Requests"],
+  ["treasury","Treasury"],["reports","Reports & Analytics"],["system_settings","System Settings"]
+];
+function AdminRolesWorkspace() {
+  const [admins,setAdmins]=useState([]);
+  const [editing,setEditing]=useState(null);
+  const [name,setName]=useState("");
+  const [email,setEmail]=useState("");
+  const [password,setPassword]=useState("");
+  const [departments,setDepartments]=useState([]);
+  const [status,setStatus]=useState("active");
+  const [error,setError]=useState("");
+  const [notice,setNotice]=useState("");
+  const [busy,setBusy]=useState(false);
+  const headers=()=>({...adminHeaders(),"Content-Type":"application/json"});
+  async function load(){const r=await fetch(`${API}/admin/roles`,{headers:adminHeaders()});const d=await r.json();if(!r.ok||!d.success)throw new Error(d.message||"Could not load admins.");setAdmins(d.admins);}
+  useEffect(()=>{load().catch(e=>setError(e.message));},[]);
+  function startEdit(a){setEditing(a);setName(a.name);setEmail(a.email);setPassword("");setDepartments(a.departments||[]);setStatus(a.status);}
+  function reset(){setEditing(null);setName("");setEmail("");setPassword("");setDepartments([]);setStatus("active");}
+  function toggle(d){setDepartments(old=>old.includes(d)?old.filter(x=>x!==d):[...old,d]);}
+  async function save(e){
+    e.preventDefault();setBusy(true);setError("");setNotice("");
+    try{
+      const url=editing?`${API}/admin/roles/${editing.id}`:`${API}/admin/roles`;
+      const r=await fetch(url,{method:editing?"PUT":"POST",headers:headers(),body:JSON.stringify({name,email,password,departments,status})});
+      const d=await r.json();if(!r.ok||!d.success)throw new Error(d.message||"Could not save admin.");
+      setNotice(editing?"Admin permissions updated.":"Department admin created.");reset();await load();
+    }catch(err){setError(err.message);}finally{setBusy(false);}
+  }
+  return <section className="pg-admin-panel pg-admin-full-panel">
+    <div className="pg-admin-panel-head"><div><p className="pg-admin-kicker">ACCESS CONTROL</p><h2>Admin Roles Workspace</h2><p>Create department admins and manage multiple department permissions per account.</p></div><span className="pg-admin-count">{admins.length} admins</span></div>
+    {error&&<div className="pg-admin-alert">{error}</div>}{notice&&<div className="pg-admin-note">{notice}</div>}
+    <form onSubmit={save} className="pg-admin-role-form">
+      <div className="pg-admin-role-grid">
+        <label>Admin name<input value={name} onChange={e=>setName(e.target.value)} required minLength={2}/></label>
+        <label>Email address<input value={email} onChange={e=>setEmail(e.target.value)} type="email" required disabled={!!editing}/></label>
+        {!editing&&<label>Temporary password<input value={password} onChange={e=>setPassword(e.target.value)} type="password" minLength={12} required placeholder="At least 12 characters"/></label>}
+        {editing&&<label>Account status<select value={status} onChange={e=>setStatus(e.target.value)}><option value="active">Active</option><option value="disabled">Disabled</option></select></label>}
+      </div>
+      <b className="pg-admin-role-label">Assign departments</b>
+      <div className="pg-admin-department-grid">{DEPARTMENT_OPTIONS.map(([key,label])=><label key={key}><input type="checkbox" checked={departments.includes(key)} onChange={()=>toggle(key)}/>{label}</label>)}</div>
+      <div className="pg-admin-role-actions"><button className="pg-admin-primary" type="submit" disabled={busy||!departments.length}>{busy?"Saving...":editing?"Save Changes":"Create Department Admin"}</button>{editing&&<button type="button" className="pg-admin-outline" onClick={reset}>Cancel</button>}</div>
+    </form>
+    <div className="pg-admin-table-wrap"><table><thead><tr><th>Admin</th><th>Departments</th><th>Status</th><th>Action</th></tr></thead><tbody>{admins.map(a=><tr key={a.id}><td><b>{a.name}</b><br/><small>{a.email}</small></td><td>{(a.departments||[]).map(d=>d.replaceAll("_"," ")).join(", ")}</td><td><span className={`pg-admin-pill ${a.status==="active"?"green":"red"}`}>{a.status}</span></td><td><button className="pg-admin-action" onClick={()=>startEdit(a)}>Edit access</button></td></tr>)}</tbody></table></div>
+    <p className="pg-admin-note">Passwords are stored as secure hashes and cannot be viewed after creation. To change a password, use a separate password-reset workflow.</p>
+  </section>;
+}
+function TreasuryWorkspace({treasury,onRefresh}) {
+  return <section className="pg-admin-panel pg-admin-full-panel">
+    <div className="pg-admin-panel-head"><div><p className="pg-admin-kicker">FINANCIAL CONTROL</p><h2>Treasury</h2><p>Monitor recorded inflows, outflows and reserved transactions.</p></div><button className="pg-admin-outline" onClick={onRefresh}>Refresh</button></div>
+    <div className="pg-admin-stat-grid">
+      <Stat icon={ArrowDownRight} label="Total Inflow" value={`${Number(treasury?.totalInflow||0).toFixed(2)} USDT`} note="Completed recorded deposits"/>
+      <Stat icon={ArrowUpRight} label="Total Outflow" value={`${Number(treasury?.totalOutflow||0).toFixed(2)} USDT`} note="Completed recorded withdrawals"/>
+      <Stat icon={CircleDollarSign} label="Reserved Funds" value={`${Number(treasury?.reserved||0).toFixed(2)} USDT`} note="Pending / reserved transactions" accent/>
+    </div>
+    <div className="pg-admin-note"><ShieldCheck size={17}/>{treasury?.notice||"Treasury figures are based on recorded transaction rows. Available balance must not be inferred until a reconciled ledger is implemented."}</div>
+    <p className="pg-admin-empty-state">Deposit and withdrawal transaction tables, approvals and reconciliation controls will be connected as their backend ledger workflows are implemented.</p>
+  </section>;
+}

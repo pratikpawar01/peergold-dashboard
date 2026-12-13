@@ -30,7 +30,7 @@ function requireAuth(req, res, next) {
 }
 
 function requireAdmin(req, res, next) {
-  if (req.auth?.role !== "admin") return res.status(403).json({ success: false, message: "Administrator access required." });
+  if (!["admin", "master_admin", "department_admin"].includes(req.auth?.role)) return res.status(403).json({ success: false, message: "Administrator access required." });
   next();
 }
 

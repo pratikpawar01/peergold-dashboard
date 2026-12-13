@@ -57,3 +57,36 @@ INSERT INTO app_settings (key, value) VALUES
   ('phAmount', '100'::jsonb),
   ('collectiveRewardWithdrawalMinimum', '20'::jsonb)
 ON CONFLICT (key) DO NOTHING;
+
+-- OTP challenges are single-purpose, expiring and single-use.
+CREATE TABLE IF NOT EXISTS otp_challenges (
+  id UUID PRIMARY KEY,
+  email VARCHAR(254) NOT NULL,
+  purpose VARCHAR(40) NOT NULL,
+  code_hash TEXT NOT NULL,
+  payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+  expires_at TIMESTAMPTZ NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  consumed_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS otp_challenges_email_purpose_idx ON otp_challenges(email, purpose, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS admin_accounts (
+  id UUID PRIMARY KEY,
+  name VARCHAR(120) NOT NULL,
+  email VARCHAR(254) NOT NULL UNIQUE,
+  password_hash TEXT NOT NULL,
+  departments TEXT[] NOT NULL DEFAULT '{}',
+  status VARCHAR(20) NOT NULL DEFAULT 'active' CHECK (status IN ('active','disabled')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE TABLE IF NOT EXISTS admin_audit_log (
+  id BIGSERIAL PRIMARY KEY,
+  actor_email VARCHAR(254) NOT NULL,
+  action VARCHAR(80) NOT NULL,
+  target_email VARCHAR(254),
+  details JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
