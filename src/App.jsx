@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Dashboard from "./dashboard/Dashboard";
 import AdminPanel from "./admin/AdminPanel";
 import { API, readMemberSession, saveMemberSession, clearMemberSession } from "./lib/api";
@@ -34,9 +34,21 @@ export default function App() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [otpChallenge, setOtpChallenge] = useState(null);
   const [otpCode, setOtpCode] = useState("");
+  const [otpSecondsLeft, setOtpSecondsLeft] = useState(600);
   const isLoggedIn = Boolean(session?.token && session?.user);
 
   const isSignup = mode === "signup";
+
+  useEffect(() => {
+    if (!otpChallenge) return undefined;
+
+    setOtpSecondsLeft(600);
+    const timer = window.setInterval(() => {
+      setOtpSecondsLeft((seconds) => Math.max(0, seconds - 1));
+    }, 1000);
+
+    return () => window.clearInterval(timer);
+  }, [otpChallenge?.id]);
 
   const update = (key, value) => {
     setForm((current) => ({ ...current, [key]: value }));
@@ -82,6 +94,7 @@ export default function App() {
       const data = await response.json().catch(() => ({}));
       if (isSignup && response.ok && data.success && data.pendingVerification && data.challengeId) {
         setOtpChallenge({ id: data.challengeId, email, message: data.message });
+        setOtpSecondsLeft(600);
         setOtpCode("");
         showFeedback(data.message || "Verification code sent. Check your email.", "success");
         return;
@@ -178,7 +191,7 @@ if (isLoggedIn) {
 }
 
   return (
-    <main className="page-shell">
+    <main className={`page-shell${otpChallenge ? " otp-active" : ""}`}>
       <section className="intro-panel">
         <div className="brand">
           <div className="brand-mark"><Sparkles size={25} /></div>
@@ -217,46 +230,82 @@ if (isLoggedIn) {
 
       <section className="form-panel">
         <div className="form-card">
-          <div className="mode-switch" role="tablist" aria-label="Authentication mode">
-            <button
-              type="button"
-              className={isSignup ? "mode active" : "mode"}
-              onClick={() => switchMode("signup")}
-              role="tab"
-              aria-selected={isSignup}
-            >
-              <UserRoundPlus size={18} /> Sign Up
-            </button>
-            <button
-              type="button"
-              className={!isSignup ? "mode active" : "mode"}
-              onClick={() => switchMode("signin")}
-              role="tab"
-              aria-selected={!isSignup}
-            >
-              <LockKeyhole size={17} /> Sign In
-            </button>
-          </div>
+          {!otpChallenge && (
+            <>
+              <div className="mode-switch" role="tablist" aria-label="Authentication mode">
+                <button
+                  type="button"
+                  className={isSignup ? "mode active" : "mode"}
+                  onClick={() => switchMode("signup")}
+                  role="tab"
+                  aria-selected={isSignup}
+                >
+                  <UserRoundPlus size={18} /> Sign Up
+                </button>
+                <button
+                  type="button"
+                  className={!isSignup ? "mode active" : "mode"}
+                  onClick={() => switchMode("signin")}
+                  role="tab"
+                  aria-selected={!isSignup}
+                >
+                  <LockKeyhole size={17} /> Sign In
+                </button>
+              </div>
 
-          <div className="form-heading">
-            <p className="eyebrow">{isSignup ? "MEMBER REGISTRATION" : "MEMBER ACCESS"}</p>
-            <h2>{isSignup ? "Get started" : "Sign in"}</h2>
-            <p>
-              {isSignup
-                ? "Create an account using your details. We will send a verification code to your email before activating your account."
-                : "Use your registered email and password to sign in."}
-            </p>
-          </div>
+              <div className="form-heading">
+                <p className="eyebrow">{isSignup ? "MEMBER REGISTRATION" : "MEMBER ACCESS"}</p>
+                <h2>{isSignup ? "Get started" : "Sign in"}</h2>
+                <p>
+                  {isSignup
+                    ? "Create an account using your details. We will send a verification code to your email before activating your account."
+                    : "Use your registered email and password to sign in."}
+                </p>
+              </div>
+            </>
+          )}
 
           {otpChallenge ? (
-            <form onSubmit={handleVerifyRegistration} noValidate>
-              <p className="field-label">Verification code sent for {otpChallenge.email}</p>
-              <label className="field-label" htmlFor="registrationOtp">Six-digit email OTP</label>
-              <div className="input-wrap"><ShieldCheck size={18}/><input id="registrationOtp" inputMode="numeric" autoComplete="one-time-code" maxLength={6} placeholder="Enter 6-digit code" value={otpCode} onChange={e=>setOtpCode(e.target.value.replace(/\D/g,"").slice(0,6))}/></div>
-              {message && <div className="form-message" role="status" data-message-type={messageType}>{message}</div>}
-              <button className="submit-button" type="submit" disabled={isSubmitting}>{isSubmitting ? "Verifying..." : "Verify email & activate account"}<ArrowRight size={18}/></button>
-              <button className="bottom-switch" type="button" onClick={()=>{setOtpChallenge(null);setOtpCode("");setMessage("");}}>Back to registration</button>
-            </form>
+            <div className="otp-modal-content">
+              <div className="otp-emblem"><ShieldCheck size={25} /></div>
+              <p className="otp-kicker">PEERGOLD ACCOUNT SECURITY</p>
+              <h2 className="otp-title">Verify your email</h2>
+              <p className="otp-description">
+                We sent a six-digit security code to <strong>{otpChallenge.email}</strong>.
+                Enter it below to activate your member account.
+              </p>
+              <div className="otp-countdown" aria-live="polite">
+                <span className="otp-countdown-label">CODE EXPIRES IN</span>
+                <strong>{String(Math.floor(otpSecondsLeft / 60)).padStart(2, "0")}:{String(otpSecondsLeft % 60).padStart(2, "0")}</strong>
+              </div>
+              <form onSubmit={handleVerifyRegistration} noValidate>
+                <label className="field-label" htmlFor="registrationOtp">Six-digit verification code</label>
+                <div className="input-wrap otp-input-wrap">
+                  <ShieldCheck size={18}/>
+                  <input
+                    id="registrationOtp"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    maxLength={6}
+                    placeholder="• • • • • •"
+                    value={otpCode}
+                    onChange={e => setOtpCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                    disabled={otpSecondsLeft === 0}
+                  />
+                </div>
+                {otpSecondsLeft === 0 && (
+                  <p className="otp-expired">This code has expired. Return to registration to request a new code.</p>
+                )}
+                {message && <div className="form-message" role="status" data-message-type={messageType}>{message}</div>}
+                <button className="submit-button" type="submit" disabled={isSubmitting || otpSecondsLeft === 0}>
+                  {isSubmitting ? "Verifying..." : "Verify email & activate account"}<ArrowRight size={18}/>
+                </button>
+                <button className="bottom-switch otp-back" type="button" onClick={()=>{setOtpChallenge(null);setOtpCode("");setMessage("");}}>
+                  Back to registration
+                </button>
+              </form>
+              <p className="otp-secure-note"><LockKeyhole size={13}/> Never share your code. PEERGOLD will never ask for it.</p>
+            </div>
           ) : <form onSubmit={handleSubmit} noValidate>
             {isSignup && (
               <>
@@ -377,11 +426,11 @@ if (isLoggedIn) {
             </button>
           </div>}
 
-          <div className="secure-note">
+          {!otpChallenge && <div className="secure-note">
             <ShieldCheck size={14} /> Secure API connection · Payments are not enabled
-          </div>
+          </div>}
         </div>
-        <p className="copyright">© 2026 PEERGOLD. All rights reserved.</p>
+        {!otpChallenge && <p className="copyright">© 2026 PEERGOLD. All rights reserved.</p>}
       </section>
     </main>
   );

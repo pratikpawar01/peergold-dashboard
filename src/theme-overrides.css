@@ -155,3 +155,114 @@
     border-radius: 18px !important;
   }
 }
+
+
+/* =========================================
+   PEERGOLD OTP MODAL — DARK GOLD EDITION
+========================================= */
+.page-shell.otp-active {
+  position: relative !important;
+  isolation: isolate !important;
+}
+.page-shell.otp-active::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: rgba(0,0,0,.78);
+  backdrop-filter: blur(9px);
+  -webkit-backdrop-filter: blur(9px);
+}
+.page-shell.otp-active .form-panel {
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: 50 !important;
+  display: grid !important;
+  place-items: center !important;
+  width: 100vw !important;
+  min-height: 100dvh !important;
+  padding: 22px !important;
+  background: transparent !important;
+}
+.page-shell.otp-active .form-card {
+  width: min(100%, 470px) !important;
+  max-height: calc(100dvh - 44px);
+  overflow-y: auto;
+  padding: 34px 32px 27px !important;
+  color: #f5f0df !important;
+  background:
+    radial-gradient(ellipse at 50% 0%, rgba(212,175,55,.13), transparent 58%),
+    linear-gradient(155deg, #171717 0%, #0c0c0d 70%, #17130a 100%) !important;
+  border: 1px solid rgba(212,175,55,.52) !important;
+  border-radius: 26px !important;
+  box-shadow: 0 28px 100px rgba(0,0,0,.72), 0 0 38px rgba(212,175,55,.12) !important;
+  animation: peergoldOtpIn .28s ease-out both;
+}
+.page-shell.otp-active .mode-switch,
+.page-shell.otp-active .form-heading,
+.page-shell.otp-active .bottom-switch:not(.otp-back),
+.page-shell.otp-active .secure-note,
+.page-shell.otp-active .copyright {
+  display: none !important;
+}
+.otp-modal-content { text-align: center; }
+.otp-emblem {
+  width: 58px; height: 58px; margin: 0 auto 16px;
+  display: grid; place-items: center; border-radius: 19px;
+  color: #f4d36a; border: 1px solid rgba(212,175,55,.55);
+  background: rgba(212,175,55,.09);
+  box-shadow: 0 0 28px rgba(212,175,55,.12);
+}
+.otp-kicker { margin: 0 0 8px; color: #d6b653; font-size: 10px; font-weight: 800; letter-spacing: 2.2px; }
+.otp-title { margin: 0 0 10px; color: #fff5d7 !important; font: 800 29px/1.2 Manrope,sans-serif; }
+.otp-description { max-width: 360px; margin: 0 auto 20px; color: #bdb8aa; font-size: 13px; line-height: 1.65; }
+.otp-description strong { color: #f1d47d; overflow-wrap: anywhere; }
+.otp-countdown {
+  display: flex; align-items: center; justify-content: space-between;
+  margin: 0 0 19px; padding: 13px 16px;
+  border: 1px solid rgba(212,175,55,.28); border-radius: 14px;
+  background: rgba(212,175,55,.07);
+}
+.otp-countdown-label { color: #b9aa7b; font-size: 9px; font-weight: 800; letter-spacing: 1.5px; }
+.otp-countdown strong { color: #f4d36a; font: 800 22px/1 Manrope,sans-serif; font-variant-numeric: tabular-nums; }
+.page-shell.otp-active .field-label { color: #e8d8a7 !important; text-align: left; margin: 0 0 9px; }
+.page-shell.otp-active .otp-input-wrap {
+  height: 60px !important; padding: 0 17px !important;
+  color: #e6c65d !important; background: #090a0c !important;
+  border: 1px solid rgba(212,175,55,.58) !important; border-radius: 13px !important;
+}
+.page-shell.otp-active .otp-input-wrap:focus-within {
+  border-color: #f4d36a !important; box-shadow: 0 0 0 3px rgba(212,175,55,.15) !important;
+}
+.page-shell.otp-active .otp-input-wrap input {
+  color: #ffe28a !important; background: transparent !important;
+  text-align: center; font-size: 23px !important; font-weight: 800; letter-spacing: 9px;
+}
+.page-shell.otp-active .otp-input-wrap input::placeholder { color: #756b50 !important; letter-spacing: 3px; }
+.page-shell.otp-active .form-message {
+  margin-top: 13px; color: #f4d36a !important;
+  background: rgba(212,175,55,.09) !important;
+  border: 1px solid rgba(212,175,55,.25) !important;
+  text-align: left;
+}
+.page-shell.otp-active .submit-button { margin-top: 18px; }
+.page-shell.otp-active .otp-back {
+  margin: 15px auto 0 !important; color: #c6b987 !important;
+  background: transparent !important; border: 0 !important; min-height: auto !important;
+}
+.otp-expired { margin: 10px 0 0; color: #ffb4a9; font-size: 12px; line-height: 1.5; text-align: left; }
+.otp-secure-note {
+  display: flex; align-items: center; justify-content: center; gap: 7px;
+  margin: 20px 0 0; padding-top: 15px;
+  border-top: 1px solid rgba(255,255,255,.09);
+  color: #8f8978; font-size: 10px; line-height: 1.5;
+}
+@keyframes peergoldOtpIn {
+  from { opacity: 0; transform: translateY(12px) scale(.975); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@media (max-width: 520px) {
+  .page-shell.otp-active .form-panel { padding: 14px !important; }
+  .page-shell.otp-active .form-card { padding: 29px 21px 23px !important; border-radius: 22px !important; }
+  .otp-title { font-size: 25px; }
+}

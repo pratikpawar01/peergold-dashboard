@@ -172,24 +172,37 @@ async function sendOtpEmail(to, code, purpose, testAlias = false) {
     : "Your PEERGOLD verification code";
 
   const html = `
-    <div style="font-family:Arial,sans-serif;background:#11131b;color:#eef2ff;padding:32px;border-radius:16px;max-width:560px;margin:auto">
-      <h2 style="color:#e7c45c">PEERGOLD Security Verification</h2>
-
-      <p>${label}</p>
-
-      ${
-        testAlias
-          ? `<p>Test account: <b>${escapeHtml(to)}</b></p>`
-          : ""
-      }
-
-      <div style="padding:24px;text-align:center;border:1px dashed #c99d32;border-radius:12px;font-size:34px;letter-spacing:10px;color:#f4c542">
-        ${code}
-      </div>
-
-      <p>This code expires in ${OTP_TTL_MINUTES} minutes.</p>
-      <p>Never share your verification code with anyone.</p>
-    </div>
+  <!doctype html>
+  <html lang="en">
+    <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+    <body style="margin:0;padding:28px 12px;background:#08090c;font-family:Arial,Helvetica,sans-serif;color:#f4f0e4;">
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:600px;margin:0 auto;background:#101115;border:1px solid #3b321b;border-radius:20px;overflow:hidden;">
+        <tr><td style="padding:30px 28px 24px;text-align:center;background:linear-gradient(135deg,#1c1a13,#0d0e12);border-bottom:1px solid #3b321b;">
+          <div style="display:inline-block;padding:10px 15px;border:1px solid #8d7128;border-radius:14px;color:#f4d36a;font-size:13px;font-weight:bold;letter-spacing:3px;">PG</div>
+          <h1 style="margin:15px 0 5px;color:#f4d36a;font-size:23px;letter-spacing:2px;">PEERGOLD</h1>
+          <p style="margin:0;color:#a9a18c;font-size:10px;letter-spacing:2px;">SECURE MEMBER ACCESS</p>
+        </td></tr>
+        <tr><td style="padding:32px 28px 14px;text-align:center;">
+          <div style="font-size:30px;line-height:1;">&#128274;</div>
+          <h2 style="margin:15px 0 10px;color:#fff2c7;font-size:22px;">Confirm your registration</h2>
+          <p style="margin:0 auto;max-width:420px;color:#c4c0b5;font-size:14px;line-height:1.7;">${label}. Use the secure verification code below to confirm your email and activate your PEERGOLD member account.</p>
+          ${testAlias ? `<p style="margin:14px 0 0;color:#d7bd72;font-size:12px;">Test account: <b>${escapeHtml(to)}</b></p>` : ""}
+        </td></tr>
+        <tr><td style="padding:22px 28px 8px;">
+          <div style="padding:25px 12px;text-align:center;background:#090a0d;border:1px solid #806625;border-radius:15px;">
+            <p style="margin:0 0 12px;color:#b7a46b;font-size:10px;font-weight:bold;letter-spacing:2px;">YOUR ONE-TIME PASSWORD</p>
+            <div style="color:#f5d56e;font-size:36px;font-weight:bold;letter-spacing:10px;">${code}</div>
+          </div>
+        </td></tr>
+        <tr><td style="padding:20px 28px 30px;text-align:center;">
+          <p style="margin:0 0 8px;color:#f0d47b;font-size:13px;font-weight:bold;">&#9201; This code expires in ${OTP_TTL_MINUTES} minutes.</p>
+          <p style="margin:0 auto;max-width:420px;color:#a9a69d;font-size:12px;line-height:1.7;">For your protection, never share this code with anyone. PEERGOLD support will never ask you to disclose your OTP.</p>
+          <div style="height:1px;margin:24px 0;background:#302b20;"></div>
+          <p style="margin:0;color:#817d72;font-size:11px;line-height:1.6;">If you did not request this verification, you can safely ignore this email.<br>© 2026 PEERGOLD. All rights reserved.</p>
+        </td></tr>
+      </table>
+    </body>
+  </html>
   `;
 
   await transporter.sendMail({
