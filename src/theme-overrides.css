@@ -266,3 +266,148 @@
   .page-shell.otp-active .form-card { padding: 29px 21px 23px !important; border-radius: 22px !important; }
   .otp-title { font-size: 25px; }
 }
+
+
+/* =========================================
+   AUTH FORM POLISH — SEAMLESS DARK GOLD
+   Applies to Sign In, Sign Up and feedback
+========================================= */
+.page-shell:not(.otp-active) .form-card {
+  background: linear-gradient(155deg, #1b1b20 0%, #141418 58%, #111114 100%) !important;
+  border: 1px solid rgba(212,175,55,.24) !important;
+  box-shadow: 0 24px 70px rgba(0,0,0,.48), 0 8px 28px rgba(0,0,0,.22) !important;
+}
+.page-shell:not(.otp-active) .mode-switch {
+  background: #101014 !important;
+  border: 1px solid rgba(255,255,255,.07) !important;
+  padding: 4px !important;
+}
+.page-shell:not(.otp-active) .mode {
+  min-height: 44px !important;
+  color: #aaa7a0 !important;
+  background: transparent !important;
+  transition: background .2s ease, color .2s ease, box-shadow .2s ease !important;
+}
+.page-shell:not(.otp-active) .mode.active {
+  color: #f4d36a !important;
+  background: linear-gradient(135deg, rgba(212,175,55,.17), rgba(212,175,55,.07)) !important;
+  border: 1px solid rgba(212,175,55,.28) !important;
+  box-shadow: none !important;
+}
+.page-shell:not(.otp-active) .form-heading h2 { color: #f5f2e9 !important; }
+.page-shell:not(.otp-active) .form-heading .eyebrow { color: #d3b65e !important; }
+.page-shell:not(.otp-active) .form-heading p:last-child { color: #aaa8a1 !important; }
+.page-shell:not(.otp-active) .field-label { color: #dedbd2 !important; }
+.page-shell:not(.otp-active) .optional { color: #8f8979 !important; }
+
+/* The wrapper owns the field surface; inputs stay transparent inside it. */
+.page-shell:not(.otp-active) .input-wrap {
+  width: 100% !important;
+  min-height: 51px !important;
+  height: 51px !important;
+  display: flex !important;
+  align-items: center !important;
+  gap: 12px !important;
+  padding: 0 14px !important;
+  color: #a99d79 !important;
+  background: #101014 !important;
+  border: 1px solid #34343a !important;
+  border-radius: 12px !important;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.025) !important;
+}
+.page-shell:not(.otp-active) .input-wrap:focus-within {
+  background: #111115 !important;
+  border-color: rgba(212,175,55,.72) !important;
+  box-shadow: 0 0 0 3px rgba(212,175,55,.09) !important;
+}
+.page-shell:not(.otp-active) .input-wrap > svg { flex: 0 0 auto !important; color: #a99d79 !important; }
+.page-shell:not(.otp-active) .input-wrap input,
+.page-shell:not(.otp-active) .input-wrap input[type="text"],
+.page-shell:not(.otp-active) .input-wrap input[type="email"],
+.page-shell:not(.otp-active) .input-wrap input[type="password"] {
+  width: 100% !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  height: 100% !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  color: #f3f0e8 !important;
+  background: transparent !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  outline: 0 !important;
+  font-size: 13px !important;
+}
+.page-shell:not(.otp-active) .input-wrap input::placeholder { color: #77756f !important; opacity: 1 !important; }
+.page-shell:not(.otp-active) .input-wrap .visibility {
+  flex: 0 0 auto !important;
+  min-height: 34px !important;
+  width: 34px !important;
+  padding: 0 !important;
+  color: #a9a49a !important;
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+}
+.page-shell:not(.otp-active) .input-wrap .visibility:hover { color: #f4d36a !important; }
+
+/* Keep checkbox independent from the text-field treatment. */
+.page-shell:not(.otp-active) .terms { color: #bcb8ae !important; }
+.page-shell:not(.otp-active) .terms input {
+  width: 17px !important; min-height: 17px !important; height: 17px !important;
+  padding: 0 !important; background: transparent !important; border: 0 !important;
+}
+.page-shell:not(.otp-active) .custom-check { border-color: #777064 !important; background: #111115 !important; }
+.page-shell:not(.otp-active) .terms input:checked + .custom-check {
+  background: #c7a644 !important; border-color: #c7a644 !important;
+  box-shadow: inset 0 0 0 3px #17150f !important;
+}
+.page-shell:not(.otp-active) .terms a, .page-shell:not(.otp-active) .bottom-switch button, .page-shell:not(.otp-active) .bottom-switch button:hover {
+  color: #d9bb61 !important;
+}
+.page-shell:not(.otp-active) .bottom-switch { color: #99968e !important; }
+.page-shell:not(.otp-active) .secure-note { border-top-color: rgba(255,255,255,.09) !important; color: #858178 !important; }
+.page-shell:not(.otp-active) .copyright { color: #77736b !important; }
+
+/* Muted, readable feedback: no white or bright-gold notification blocks. */
+.page-shell:not(.otp-active) .form-message {
+  padding: 12px 14px !important;
+  margin: 0 0 16px !important;
+  color: #f0c4bd !important;
+  background: rgba(117,47,42,.16) !important;
+  border: 1px solid rgba(202,111,98,.34) !important;
+  border-left: 3px solid #bd7569 !important;
+  border-radius: 10px !important;
+  font-size: 12px !important;
+  line-height: 1.55 !important;
+  overflow-wrap: anywhere !important;
+  text-align: left !important;
+}
+.page-shell:not(.otp-active) .form-message[data-message-type="success"] {
+  color: #c9dfc9 !important;
+  background: rgba(65,112,76,.15) !important;
+  border-color: rgba(115,166,122,.32) !important;
+  border-left-color: #79a982 !important;
+}
+.page-shell:not(.otp-active) .form-message[data-message-type="error"] {
+  color: #f0c4bd !important;
+  background: rgba(117,47,42,.16) !important;
+  border-color: rgba(202,111,98,.34) !important;
+  border-left-color: #bd7569 !important;
+}
+.page-shell:not(.otp-active) .submit-button {
+  background: linear-gradient(110deg, #e2c15d 0%, #c7a33c 55%, #a98225 100%) !important;
+  color: #17140d !important;
+  box-shadow: 0 7px 18px rgba(190,151,48,.15) !important;
+}
+.page-shell:not(.otp-active) .submit-button:hover {
+  box-shadow: 0 9px 22px rgba(190,151,48,.22) !important;
+}
+.page-shell:not(.otp-active) .submit-button:disabled { opacity: .65 !important; cursor: not-allowed !important; }
+
+@media (max-width: 600px) {
+  .page-shell:not(.otp-active) { padding: 16px 12px !important; }
+  .page-shell:not(.otp-active) .form-card { padding: 27px 21px !important; }
+  .page-shell:not(.otp-active) .input-wrap { min-height: 50px !important; height: 50px !important; }
+}
