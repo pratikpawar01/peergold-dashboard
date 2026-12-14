@@ -255,6 +255,8 @@ export default function Dashboard({ user, onLogout }) {
           <div className="pg-member-chip"><span/> MEMBER ACCOUNT</div>
         </div>
 
+        {page === "Home" && <section className="pg-referral-card pg-referral-card-top"><div><p className="pg-eyebrow">YOUR INVITATION LINK</p><h2>Share your referral</h2><p>Share your referral code to invite a new member.</p></div><div className="pg-referral-copy"><span>{`${window.location.host}/?ref=${user?.referralCode || ""}`}</span><button onClick={copyReferral}><Icon name="copy" size={16}/>{copied ? "Copied" : "Copy link"}</button></div></section>}
+
         {page === "Home" && <>
           <section className="pg-hero">
             <div className="pg-orb pg-orb-one"/><div className="pg-orb pg-orb-two"/>
@@ -385,7 +387,6 @@ export default function Dashboard({ user, onLogout }) {
               <div className="pg-modal-actions"><button className="pg-secondary-button" onClick={() => copyMatchedWallet(selectedMatch)}><Icon name="copy" size={15}/> {copiedMatch === String(selectedMatch.id) ? "Copied" : "Copy wallet"}</button><button className="pg-gold-button" onClick={() => setSelectedMatch(null)}>Close</button></div>
             </div>
           </div>}
-          <section className="pg-referral-card"><div><p className="pg-eyebrow">YOUR INVITATION LINK</p><h2>Share your referral</h2><p>Share your referral code to invite a new member.</p></div><div className="pg-referral-copy"><span>{`${window.location.host}/?ref=${user?.referralCode || ""}`}</span><button onClick={copyReferral}><Icon name="copy" size={16}/>{copied ? "Copied" : "Copy link"}</button></div></section>
         </>}
 
         {page === "My Team" && <section className="pg-page-panel">
