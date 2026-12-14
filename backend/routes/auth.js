@@ -1,6 +1,5 @@
 console.log("[AUTH ROUTE LOADED FROM]", __filename);
 const express = require("express");
-const { rateLimit } = require("express-rate-limit");
 const crypto = require("crypto");
 const bcrypt = require("bcryptjs");
 const nodemailer = require("nodemailer");
@@ -10,27 +9,49 @@ const { createToken, requireAuth } = require("../auth");
 
 const router = express.Router();
 
-const registrationOtpLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  limit: 5,
-  standardHeaders: "draft-7",
-  legacyHeaders: false,
-  message: {
-    success: false,
-    message: "Too many registration attempts. Please try again later."
-  }
-});
+// Small per-instance limiter. It avoids a runtime dependency during Vercel
+// function startup. For multi-instance/global enforcement, move this store to
+// Redis/Upstash before production traffic.
+function createRateLimiter(limit, message) {
+  const buckets = new Map();
+  const windowMs = 15 * 60 * 1000;
 
-const verifyOtpLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  limit: 10,
-  standardHeaders: "draft-7",
-  legacyHeaders: false,
-  message: {
-    success: false,
-    message: "Too many verification attempts. Please try again later."
-  }
-});
+  return (req, res, next) => {
+    const forwarded = String(req.headers["x-forwarded-for"] || "").split(",")[0].trim();
+    const key = forwarded || req.ip || "unknown";
+    const now = Date.now();
+    let bucket = buckets.get(key);
+
+    if (!bucket || now - bucket.startedAt >= windowMs) {
+      bucket = { startedAt: now, count: 0 };
+      buckets.set(key, bucket);
+    }
+
+    bucket.count += 1;
+
+    // Opportunistically remove expired entries to keep the map bounded.
+    if (buckets.size > 2000) {
+      for (const [entryKey, entry] of buckets) {
+        if (now - entry.startedAt >= windowMs) buckets.delete(entryKey);
+      }
+    }
+
+    if (bucket.count > limit) {
+      return res.status(429).json({ success: false, message });
+    }
+
+    next();
+  };
+}
+
+const registrationOtpLimiter = createRateLimiter(
+  5,
+  "Too many registration attempts. Please try again later."
+);
+const verifyOtpLimiter = createRateLimiter(
+  10,
+  "Too many verification attempts. Please try again later."
+);
 
 const OTP_TTL_MINUTES = 10;
 const MAX_OTP_ATTEMPTS = 5;
