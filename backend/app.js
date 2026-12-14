@@ -16,6 +16,7 @@ const helmet = require("helmet");
 const { pool, ensureSchema } = require("./db");
 const authRoutes = require("./routes/auth");
 const adminRoutes = require("./routes/admin");
+const memberRoutes = require("./routes/member");
 const { requireAuth } = require("./auth");
 
 const app = express();
@@ -40,6 +41,7 @@ app.get("/api/health", async (_req, res) => {
 });
 app.use("/api/auth", authRoutes);
 app.use("/api/admin", adminRoutes);
+app.use("/api/member", memberRoutes);
 app.get("/api/member/me", requireAuth, async (req, res, next) => {
   try {
     await ensureSchema();

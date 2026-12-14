@@ -1389,3 +1389,4 @@
 .pg-ph-timestamps b { color:#D5B96D;font-size:9px;letter-spacing:.7px;text-transform:uppercase; }
 .pg-ph-complete-note small + small { margin-top:5px; }
 @media (max-width:560px) { .pg-ph-timestamps { display:grid;grid-template-columns:1fr;gap:8px; } }
+.pg-gh-practice-panel{margin-top:20px;border:1px solid rgba(67,153,255,.25);background:linear-gradient(145deg,rgba(31,74,124,.12),rgba(18,18,23,.95));box-shadow:0 0 28px rgba(46,133,225,.07)}

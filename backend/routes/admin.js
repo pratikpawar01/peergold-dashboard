@@ -238,6 +238,31 @@ router.get("/ph-requests", requireDepartment("ph_requests"), async (req, res, ne
 });
 
 
+
+router.get('/pins', requireDepartment('pin_management'), async (req,res,next) => {
+  try {
+    await ensureSchema();
+    const r=await pool.query(`SELECT p.id,p.member_id,m.full_name,m.email,p.quantity,p.amount,p.status,p.created_at,p.metadata FROM pin_purchases p LEFT JOIN members m ON m.id=p.member_id ORDER BY p.created_at DESC LIMIT 1000`);
+    res.json({success:true,pins:r.rows.map(x=>({id:x.id,memberId:x.member_id,memberName:x.full_name||'Member',email:x.email||'',quantity:x.quantity,amount:Number(x.amount),status:x.status,createdAt:x.created_at,practiceMode:Boolean(x.metadata?.practiceMode)}))});
+  } catch(e){next(e);}
+});
+
+router.patch('/ph-requests/:id/decision', requireDepartment('ph_requests'), async (req,res,next) => {
+  try {
+    await ensureSchema();
+    const decision=String(req.body?.decision||'').toLowerCase();
+    if(!['approve','reject'].includes(decision)) return res.status(400).json({success:false,message:'Choose approve or reject.'});
+    const address=String(req.body?.address||'').trim();
+    const reason=String(req.body?.reason||'').trim().slice(0,500);
+    if(decision==='approve' && !address) return res.status(400).json({success:false,message:'Enter a practice recipient address before approval.'});
+    const status=decision==='approve'?'Approved':'Rejected By Admin';
+    const q=await pool.query(`UPDATE ph_requests SET status=$1,address=$2,approved_at=CASE WHEN $1='Approved' THEN NOW() ELSE approved_at END,rejected_at=CASE WHEN $1='Rejected By Admin' THEN NOW() ELSE rejected_at END,rejection_reason=$3 WHERE id=$4 AND status IN ('Pending Approval','Pending') RETURNING id,member_id,status,address,approved_at,rejected_at`,[status,decision==='approve'?address:'',reason,req.params.id]);
+    if(!q.rowCount) return res.status(409).json({success:false,message:'PH request not found or no longer pending.'});
+    await audit(req.auth.email,`ph_${decision}`,null,{phId:req.params.id,reason,practiceMode:true});
+    res.json({success:true,request:q.rows[0],practiceMode:true});
+  }catch(e){next(e);}
+});
+
 // LINK SWAP MANAGEMENT — all financial queue changes run inside PostgreSQL transactions.
 const linkSwap = require('../services/linkSwap');
 router.get('/link-swap/queues', requireDepartment('link_swap'), async (req, res, next) => {
