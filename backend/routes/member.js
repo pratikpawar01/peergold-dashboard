@@ -2,10 +2,11 @@ const express = require('express');
 const crypto = require('crypto');
 const { pool, ensureSchema } = require('../db');
 const { requireAuth } = require('../auth');
+const { generateId } = require('../idGenerator');
 const router = express.Router();
 
 router.use(requireAuth);
-const id = (prefix) => `${prefix}-${crypto.randomUUID()}`;
+const id = (prefix) => generateId(prefix === 'PGPIN' ? 'PIN' : prefix.startsWith('GH') ? 'GH' : prefix);
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
 
 router.get('/activity', async (req, res, next) => {
@@ -84,7 +85,7 @@ router.post('/gh-requests', async (req,res,next) => {
     const reserved=await client.query(`SELECT COALESCE(SUM(requested_amount),0)::numeric AS total FROM gh_requests WHERE member_id=$1 AND gh_type='WORKING_INCOME' AND status<>'CANCELLED'`,[req.auth.sub]);
     const available=Number(earned.rows[0].total)-Number(reserved.rows[0].total);
     if(available<100){await client.query('ROLLBACK');return res.status(409).json({success:false,message:`You need 100 USDT of eligible unclaimed income. Current available income: ${Math.max(0,available).toFixed(2)} USDT.`});}
-    const requestId=id('GH-WI');
+    const requestId=id('GH');
     const result=await client.query(`INSERT INTO gh_requests(id,member_id,member_name,requested_amount,unmatched_balance,status,metadata,gh_type,eligible_at) VALUES($1,$2,$3,100,100,'OPEN',$4::jsonb,'WORKING_INCOME',NOW()) RETURNING id,requested_amount,unmatched_balance,status,created_at,eligible_at,gh_type`,[requestId,req.auth.sub,member.rows[0].full_name,JSON.stringify({practiceMode:true,memberSubmitted:true,source:'WORKING_INCOME'})]);
     await client.query('COMMIT'); res.status(201).json({success:true,request:result.rows[0],message:'100 USDT Working Income GH request created.'});
   } catch(error){try{await client.query('ROLLBACK');}catch(_){} next(error);} finally{client.release();}

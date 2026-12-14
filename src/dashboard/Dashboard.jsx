@@ -255,8 +255,6 @@ export default function Dashboard({ user, onLogout }) {
           <div className="pg-member-chip"><span/> MEMBER ACCOUNT</div>
         </div>
 
-        {page === "Home" && <section className="pg-referral-card pg-referral-card-top"><div><p className="pg-eyebrow">YOUR INVITATION LINK</p><h2>Share your referral</h2><p>Share your referral code to invite a new member.</p></div><div className="pg-referral-copy"><span>{`${window.location.host}/?ref=${user?.referralCode || ""}`}</span><button onClick={copyReferral}><Icon name="copy" size={16}/>{copied ? "Copied" : "Copy link"}</button></div></section>}
-
         {page === "Home" && <>
           <section className="pg-hero">
             <div className="pg-orb pg-orb-one"/><div className="pg-orb pg-orb-two"/>
@@ -387,6 +385,7 @@ export default function Dashboard({ user, onLogout }) {
               <div className="pg-modal-actions"><button className="pg-secondary-button" onClick={() => copyMatchedWallet(selectedMatch)}><Icon name="copy" size={15}/> {copiedMatch === String(selectedMatch.id) ? "Copied" : "Copy wallet"}</button><button className="pg-gold-button" onClick={() => setSelectedMatch(null)}>Close</button></div>
             </div>
           </div>}
+          <section className="pg-referral-card"><div><p className="pg-eyebrow">YOUR INVITATION LINK</p><h2>Share your referral</h2><p>Share your referral code to invite a new member.</p></div><div className="pg-referral-copy"><span>{`${window.location.host}/?ref=${user?.referralCode || ""}`}</span><button onClick={copyReferral}><Icon name="copy" size={16}/>{copied ? "Copied" : "Copy link"}</button></div></section>
         </>}
 
         {page === "My Team" && <section className="pg-page-panel">
@@ -433,7 +432,7 @@ export default function Dashboard({ user, onLogout }) {
           {pinConfirmOpen && <div className="pg-modal-backdrop" onClick={() => setPinConfirmOpen(false)}><div className="pg-pin-modal" role="dialog" aria-modal="true" aria-labelledby="pg-pin-confirm-title" onClick={e=>e.stopPropagation()}><p className="pg-eyebrow">ORDER SUMMARY</p><h2 id="pg-pin-confirm-title">Confirm PIN purchase</h2><div className="pg-modal-line"><span>Quantity</span><strong>{pinQuantity} PIN{pinQuantity>1?"s":""}</strong></div><div className="pg-modal-line"><span>Price per PIN</span><strong>5.00 USDT</strong></div><div className="pg-modal-line pg-modal-total"><span>Total</span><strong>{money(pinTotal)}</strong></div><p className="pg-pin-modal-note">The collection wallet address and on-chain payment verification will be connected during backend work. This preview does not send USDT or activate PINs.</p><div className="pg-modal-actions"><button className="pg-secondary-button" onClick={()=>setPinConfirmOpen(false)}>Cancel</button><button className="pg-gold-button" onClick={buyDemoPins}>Create practice order</button></div></div></div>}
         </section>}
 
-        {page === "Profile" && <section className="pg-page-panel"><p className="pg-eyebrow">ACCOUNT INFORMATION</p><h2>My profile</h2><div className="pg-profile-avatar">{(user?.fullName || "M").slice(0,1).toUpperCase()}</div><h3 className="pg-profile-name">{user?.fullName || "Member"}</h3><p className="pg-profile-email">{user?.email || "—"}</p><div className="pg-profile-fields">{[["User ID",user?.id || "—"],["Sponsor ID",user?.sponsorCode || "—"],["Referral ID",user?.referralCode || "—"],["Email",user?.email || "—"],["Registered wallet address",walletConnected ? walletAddress : "Not connected"],["Joined since",user?.createdAt ? new Date(user.createdAt).toLocaleDateString("en-IN") : "—"]].map(([k,v])=><div className="pg-profile-field" key={k}><span>{k}</span><strong>{v}</strong></div>)}</div><p className="pg-notice"><Icon name="shield" size={17}/> Account details are loaded from your registered member profile. Wallet details are still local to this demo.</p></section>}
+        {page === "Profile" && <section className="pg-page-panel"><p className="pg-eyebrow">ACCOUNT INFORMATION</p><h2>My profile</h2><div className="pg-profile-avatar">{(user?.fullName || "M").slice(0,1).toUpperCase()}</div><h3 className="pg-profile-name">{user?.fullName || "Member"}</h3><p className="pg-profile-email">{user?.email || "—"}</p><div className="pg-profile-fields">{[["User ID",user?.userId || "—"],["Sponsor ID",user?.sponsorCode || "—"],["Referral ID",user?.referralCode || "—"],["Email",user?.email || "—"],["Registered wallet address",walletConnected ? walletAddress : "Not connected"],["Joined since",user?.createdAt ? new Date(user.createdAt).toLocaleDateString("en-IN") : "—"]].map(([k,v])=><div className="pg-profile-field" key={k}><span>{k}</span><strong>{v}</strong></div>)}</div><p className="pg-notice"><Icon name="shield" size={17}/> Account details are loaded from your registered member profile. Wallet details are still local to this demo.</p></section>}
 
         {page === "Wallet" && <section className="pg-page-panel">
           <p className="pg-eyebrow">WALLET CENTRE</p><h2>My wallet</h2>

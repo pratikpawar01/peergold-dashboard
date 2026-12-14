@@ -1,22 +1,16 @@
-PEERGOLD — GH Receiver Payment Details UI Fix
+PEERGOLD SHORT PUBLIC ID PATCH
 
-Files to replace from the project root:
-1) src/dashboard/Dashboard.jsx
-2) src/dashboard/Dashboard.css
-3) backend/routes/member.js
+Formats implemented for newly generated records:
+- Member public User ID: PCH- + 6 digits (user_code; internal member UUID is unchanged)
+- PH request ID: PH- + 3 random uppercase letters + 3 digits
+- GH request ID: GH- + 3 random uppercase letters + 3 digits
+- PIN purchase / generated PIN code: PIN- + 6 digits + 2 uppercase letters
+- Transaction ID generator: TX- + 6 digits (available in backend/idGenerator.js; this project currently has no transaction-creation route to wire it into)
 
-What changes:
-- Member PH activity now receives the matched GH link and receiver details.
-- For every active match, the PH card shows GH username, GH user ID, GH wallet address, matched USDT quantity, and a Send button.
-- Wallet address has a Copy action.
-- Send opens a confirmation/details modal showing the exact matched amount and GH destination.
-- The existing practice-mode safeguards remain: this UI does not send an on-chain transaction and does not mark PH as paid.
-- If a PH request is approved but not yet matched, the UI shows a waiting-for-GH-match message.
+Important:
+- Existing UUIDs/long IDs are intentionally preserved. This patch changes IDs generated after deployment; it does not rewrite historical primary keys or foreign-key relationships.
+- Member UUIDs remain internal for authentication and database relations. The short PCH code is the public User ID.
+- Referral codes remain unchanged so existing referral links and sponsor lookups continue to work.
+- Random public IDs are protected by existing unique database constraints. In the extremely unlikely event of a collision, the database rejects that insert rather than creating a duplicate.
 
-Install by extracting this ZIP into the project root and allowing these three files to be replaced.
-Restart the backend and refresh the frontend on localhost:5176.
-
-Validation performed:
-- backend/routes/member.js passed `node --check`.
-- src/dashboard/Dashboard.jsx passed Babel JSX parsing.
-- No live database or real wallet transfer was tested.
+Apply by extracting this ZIP into the repository root and preserving the folder structure. Merge/overwrite the listed files only.

@@ -3,6 +3,7 @@ const crypto = require("crypto");
 const bcrypt = require("bcryptjs");
 const { pool, ensureSchema } = require("../db");
 const { createToken, requireAuth, requireAdmin } = require("../auth");
+const { generateId } = require("../idGenerator");
 const router = express.Router();
 
 const DEPARTMENTS = ["members", "pin_management", "ph_requests", "treasury", "reports", "system_settings", "admin_roles", "link_swap", "system_wallet"];
@@ -357,7 +358,7 @@ router.post('/system-pins/generate', requireDepartment('pin_management'), async 
     await client.query('BEGIN');
     const generated = [];
     for (let i=0; i<quantity; i++) {
-      const pinCode = `PG-${crypto.randomBytes(8).toString('hex').toUpperCase()}`;
+      const pinCode = generateId('PIN');
       const id = crypto.randomUUID();
       await client.query("INSERT INTO system_pins(id,pin_code,generated_by) VALUES($1,$2,$3)", [id,pinCode,req.auth.email]);
       generated.push({ id, pinCode });
@@ -414,7 +415,7 @@ router.post('/link-swap/:linkId/mark-payment-sent', requireDepartment('link_swap
         await client.query(`INSERT INTO gh_requests(id,member_id,member_name,requested_amount,unmatched_balance,status,metadata,gh_type,eligible_at,source_ph_id,source_installment)
           SELECT $4||'-'||$2,m.id,m.full_name,p.amount,p.amount,'SCHEDULED',jsonb_build_object('source','PH_USER','practiceMode',true),'PH_USER',NOW()+($3::int*INTERVAL '1 day'),p.id,$2
           FROM ph_requests p JOIN members m ON m.id=p.member_id WHERE p.id=$1
-          ON CONFLICT (source_ph_id,source_installment) WHERE source_ph_id IS NOT NULL DO NOTHING`,[link.ph_id,installment,days,`GH-PH-${link.ph_id}`]);
+          ON CONFLICT (source_ph_id,source_installment) WHERE source_ph_id IS NOT NULL DO NOTHING`,[link.ph_id,installment,days,generateId('GH')]);
       }
     }
     await client.query(`INSERT INTO link_swap_logs(actor_email,action,link_id,details) VALUES($1,'PH_PAYMENT_SENT_RECORDED',$2,jsonb_build_object('phId',$3::text,'scheduleDays',ARRAY[10,20]))`,[req.auth.email,link.id,link.ph_id]);
@@ -426,7 +427,7 @@ router.post('/link-swap/system-gh', requireDepartment('link_swap'), async (req,r
   try {
     await ensureSchema(); const amount=String(req.body?.amount??'100').trim();
     if(!/^\d+(?:\.\d{1,6})?$/.test(amount)||Number(amount)<=0)return res.status(400).json({success:false,message:'Enter a valid System ID GH amount.'});
-    const requestId=`GH-SYS-${crypto.randomUUID()}`;
+    const requestId=generateId('GH');
     const r=await pool.query(`INSERT INTO gh_requests(id,member_id,member_name,requested_amount,unmatched_balance,status,priority,metadata,gh_type,eligible_at,system_wallet_profile_id,system_id,wallet_address)
       SELECT $3,NULL,'System ID: '||system_id,$1::numeric,$1::numeric,'OPEN',-1,jsonb_build_object('source','SYSTEM_ID','adminCreatedBy',$2::text),'SYSTEM_ID',NOW(),id,system_id,wallet_address
       FROM system_wallet_profiles WHERE active=TRUE AND wallet_address<>'' ORDER BY id DESC LIMIT 1 RETURNING *`,[amount,req.auth.email,requestId]);

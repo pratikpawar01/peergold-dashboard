@@ -6,6 +6,7 @@ const nodemailer = require("nodemailer");
 
 const { pool, ensureSchema } = require("../db");
 const { createToken, requireAuth } = require("../auth");
+const { generateId } = require("../idGenerator");
 
 const router = express.Router();
 
@@ -66,6 +67,7 @@ function cleanUser(row) {
     fullName: row.full_name,
     email: row.email,
     referralCode: row.referral_code,
+    userId: row.user_code || "",
     sponsorCode: row.sponsor_code || "",
     status: row.status,
     role: row.role,
@@ -482,19 +484,21 @@ router.post(
 
       const referralCode =
         `PG${crypto.randomBytes(5).toString("hex").toUpperCase()}`;
+      const userCode = generateId("UID");
 
       const inserted = await client.query(
         `INSERT INTO members
-         (id,full_name,email,password_hash,referral_code,sponsor_code)
-         VALUES($1,$2,$3,$4,$5,$6)
-         RETURNING id,full_name,email,referral_code,sponsor_code,status,role,created_at`,
+         (id,full_name,email,password_hash,referral_code,sponsor_code,user_code)
+         VALUES($1,$2,$3,$4,$5,$6,$7)
+         RETURNING id,full_name,email,referral_code,sponsor_code,user_code,status,role,created_at`,
         [
           id,
           payload.fullName,
           challenge.email,
           payload.passwordHash,
           referralCode,
-          payload.sponsorCode || ""
+          payload.sponsorCode || "",
+          userCode
         ]
       );
 
@@ -594,7 +598,7 @@ router.get("/me", requireAuth, async (req, res, next) => {
     await ensureSchema();
 
     const result = await pool.query(
-      `SELECT id,full_name,email,referral_code,sponsor_code,status,role,created_at
+      `SELECT id,full_name,email,referral_code,sponsor_code,user_code,status,role,created_at
        FROM members
        WHERE id=$1`,
       [req.auth.sub]
