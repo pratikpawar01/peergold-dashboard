@@ -216,9 +216,6 @@ router.get("/ph-requests/export.csv", requireDepartment("ph_requests"), async(re
       else if(req.query.status==='Confirmed'){where.push(`p.status IN ('Confirmed','Approved')`);}
       else {values.push(req.query.status);where.push(`p.status=$${values.length}`);}
     }
-    // PIN purchases create placeholder PH rows with status "Not Requested".
-    // Keep those out of PH History until the member actually submits a PH request.
-    where.push(`COALESCE(p.status,'') <> 'Not Requested'`);
     const q=await pool.query(`SELECT p.id,p.member_id,p.member_name,p.amount,p.status,p.created_at,p.approved_at,p.payment_sent_at FROM ph_requests p ${where.length?'WHERE '+where.join(' AND '):''} ORDER BY p.created_at DESC`,values);
     sendCsv(res,'peergold-ph-history.csv',['PH ID','User ID','User Name','Requested At','Confirmed At','PH Payment Sent At','Amount','Status'],q.rows.map(r=>[r.id,r.member_id,r.member_name,r.created_at,r.approved_at,r.payment_sent_at,r.amount,r.status]));
   }catch(e){next(e);}
@@ -235,9 +232,6 @@ router.get("/ph-requests", requireDepartment("ph_requests"), async (req, res, ne
       else if(req.query.status==='Confirmed'){where.push(`p.status IN ('Confirmed','Approved')`);}
       else {values.push(req.query.status);where.push(`p.status=$${values.length}`);}
     }
-    // A PIN purchase creates an eligible placeholder PH row. It belongs in PIN
-    // Management, not PH History, until its status changes from "Not Requested".
-    where.push(`COALESCE(p.status,'') <> 'Not Requested'`);
     const result = await pool.query(`SELECT p.id,p.member_id,p.member_name,p.amount,p.status,p.created_at,p.approved_at,p.rejected_at,p.rejection_reason,p.payment_sent_at,m.user_code,m.referral_code FROM ph_requests p LEFT JOIN members m ON m.id=p.member_id ${where.length?'WHERE '+where.join(' AND '):''} ORDER BY p.created_at DESC LIMIT 1000`, values);
     res.json({ success: true, requests: result.rows.map((row) => ({ id: row.id, memberId: row.user_code||row.referral_code||row.member_id, memberName: row.member_name, amount: Number(row.amount), status: row.status, createdAt: row.created_at, approvedAt: row.approved_at, paymentSentAt:row.payment_sent_at, rejectedAt:row.rejected_at, rejectionReason:row.rejection_reason })) });
   } catch (error) { next(error); }
@@ -340,27 +334,6 @@ router.put('/system-wallet/address', requireDepartment('system_wallet'), async (
     if (!result.rowCount) return res.status(404).json({ success:false, message:"Generate the System ID first." });
     await audit(req.auth.email, 'system_wallet_address_updated', null, { systemId:result.rows[0].system_id });
     res.json({ success:true, profile:result.rows[0] });
-  } catch (error) { next(error); }
-});
-
-// Paid/practice PIN purchase records belong in PIN Management, not PH History.
-router.get('/pin-purchases', requireDepartment('pin_management'), async (req, res, next) => {
-  try {
-    await ensureSchema();
-    const result = await pool.query(`
-      SELECT p.id,p.member_id,p.quantity,p.amount,p.status,p.created_at,
-             COALESCE(m.user_code,m.referral_code,m.id::text) AS user_id,
-             m.full_name AS member_name
-      FROM pin_purchases p
-      LEFT JOIN members m ON m.id=p.member_id
-      ORDER BY p.created_at DESC
-      LIMIT 1000
-    `);
-    res.json({ success:true, purchases:result.rows.map(row=>({
-      id:row.id, memberId:row.user_id, memberName:row.member_name,
-      quantity:Number(row.quantity||0), amount:Number(row.amount||0),
-      status:row.status, createdAt:row.created_at
-    })) });
   } catch (error) { next(error); }
 });
 
