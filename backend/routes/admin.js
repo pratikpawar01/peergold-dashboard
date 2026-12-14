@@ -5,7 +5,7 @@ const { pool, ensureSchema } = require("../db");
 const { createToken, requireAuth, requireAdmin } = require("../auth");
 const router = express.Router();
 
-const DEPARTMENTS = ["members", "pin_management", "ph_requests", "treasury", "reports", "system_settings", "admin_roles", "link_swap"];
+const DEPARTMENTS = ["members", "pin_management", "ph_requests", "treasury", "reports", "system_settings", "admin_roles", "link_swap", "system_wallet"];
 function safeEqual(left, right) {
   const a = crypto.createHash("sha256").update(String(left || "")).digest();
   const b = crypto.createHash("sha256").update(String(right || "")).digest();
@@ -208,7 +208,7 @@ router.get("/ph-requests/export.csv", requireDepartment("ph_requests"), async(re
   try{
     await ensureSchema();
     const values=[];const where=[];
-    if(req.query.search){values.push(`%${String(req.query.search).slice(0,100)}%`);where.push(`(p.id ILIKE $${values.length} OR p.member_name ILIKE $${values.length} OR p.member_id::text ILIKE $${values.length} OR COALESCE(p.recipient_name,'') ILIKE $${values.length} OR COALESCE(rm.full_name,'') ILIKE $${values.length})`);}
+    if(req.query.search){values.push(`%${String(req.query.search).slice(0,100)}%`);where.push(`(p.id ILIKE $${values.length} OR p.member_name ILIKE $${values.length} OR p.member_id::text ILIKE $${values.length})`);}
     if(req.query.from){values.push(req.query.from);where.push(`p.created_at >= $${values.length}::date`);}
     if(req.query.to){values.push(req.query.to);where.push(`p.created_at < ($${values.length}::date + INTERVAL '1 day')`);}
     if(req.query.status){
@@ -216,15 +216,18 @@ router.get("/ph-requests/export.csv", requireDepartment("ph_requests"), async(re
       else if(req.query.status==='Confirmed'){where.push(`p.status IN ('Confirmed','Approved')`);}
       else {values.push(req.query.status);where.push(`p.status=$${values.length}`);}
     }
-    const q=await pool.query(`SELECT p.id,p.member_id,p.member_name,p.amount,p.status,p.created_at,p.approved_at,p.recipient_member_id,p.recipient_name,rm.full_name AS recipient_full_name FROM ph_requests p LEFT JOIN members rm ON rm.id=p.recipient_member_id ${where.length?'WHERE '+where.join(' AND '):''} ORDER BY p.created_at DESC`,values);
-    sendCsv(res,'peergold-ph-history.csv',['PH ID','User ID','User Name','Created At','Approved At','Sent To User ID','Sent To User Name','Amount','Status'],q.rows.map(r=>[r.id,r.member_id,r.member_name,r.created_at,r.approved_at,r.recipient_member_id,r.recipient_name||r.recipient_full_name,r.amount,r.status]));
+    // PIN purchases create placeholder PH rows with status "Not Requested".
+    // Keep those out of PH History until the member actually submits a PH request.
+    where.push(`COALESCE(p.status,'') <> 'Not Requested'`);
+    const q=await pool.query(`SELECT p.id,p.member_id,p.member_name,p.amount,p.status,p.created_at,p.approved_at,p.payment_sent_at FROM ph_requests p ${where.length?'WHERE '+where.join(' AND '):''} ORDER BY p.created_at DESC`,values);
+    sendCsv(res,'peergold-ph-history.csv',['PH ID','User ID','User Name','Requested At','Confirmed At','PH Payment Sent At','Amount','Status'],q.rows.map(r=>[r.id,r.member_id,r.member_name,r.created_at,r.approved_at,r.payment_sent_at,r.amount,r.status]));
   }catch(e){next(e);}
 });
 router.get("/ph-requests", requireDepartment("ph_requests"), async (req, res, next) => {
   try {
     await ensureSchema();
     const values=[];const where=[];
-    if(req.query.search){values.push(`%${String(req.query.search).slice(0,100)}%`);where.push(`(p.id ILIKE $${values.length} OR p.member_name ILIKE $${values.length} OR p.member_id::text ILIKE $${values.length} OR COALESCE(p.recipient_name,'') ILIKE $${values.length} OR COALESCE(rm.full_name,'') ILIKE $${values.length})`);}
+    if(req.query.search){values.push(`%${String(req.query.search).slice(0,100)}%`);where.push(`(p.id ILIKE $${values.length} OR p.member_name ILIKE $${values.length} OR p.member_id::text ILIKE $${values.length})`);}
     if(req.query.from){values.push(req.query.from);where.push(`p.created_at >= $${values.length}::date`);}
     if(req.query.to){values.push(req.query.to);where.push(`p.created_at < ($${values.length}::date + INTERVAL '1 day')`);}
     if(req.query.status){
@@ -232,36 +235,40 @@ router.get("/ph-requests", requireDepartment("ph_requests"), async (req, res, ne
       else if(req.query.status==='Confirmed'){where.push(`p.status IN ('Confirmed','Approved')`);}
       else {values.push(req.query.status);where.push(`p.status=$${values.length}`);}
     }
-    const result = await pool.query(`SELECT p.id,p.member_id,p.member_name,p.amount,p.status,p.address,p.created_at,p.approved_at,p.rejected_at,p.rejection_reason,p.recipient_member_id,p.recipient_name,rm.full_name AS recipient_full_name,rm.referral_code AS recipient_user_code,m.user_code,m.referral_code FROM ph_requests p LEFT JOIN members m ON m.id=p.member_id LEFT JOIN members rm ON rm.id=p.recipient_member_id ${where.length?'WHERE '+where.join(' AND '):''} ORDER BY p.created_at DESC LIMIT 1000`, values);
-    res.json({ success: true, requests: result.rows.map((row) => ({ id: row.id, memberId: row.user_code||row.referral_code||row.member_id, memberName: row.member_name, amount: Number(row.amount), status: row.status, address: row.address, createdAt: row.created_at, approvedAt: row.approved_at, rejectedAt:row.rejected_at, rejectionReason:row.rejection_reason, recipientUserId:row.recipient_user_code||row.recipient_member_id, recipientName:row.recipient_name||row.recipient_full_name||'' })) });
+    // A PIN purchase creates an eligible placeholder PH row. It belongs in PIN
+    // Management, not PH History, until its status changes from "Not Requested".
+    where.push(`COALESCE(p.status,'') <> 'Not Requested'`);
+    const result = await pool.query(`SELECT p.id,p.member_id,p.member_name,p.amount,p.status,p.created_at,p.approved_at,p.rejected_at,p.rejection_reason,p.payment_sent_at,m.user_code,m.referral_code FROM ph_requests p LEFT JOIN members m ON m.id=p.member_id ${where.length?'WHERE '+where.join(' AND '):''} ORDER BY p.created_at DESC LIMIT 1000`, values);
+    res.json({ success: true, requests: result.rows.map((row) => ({ id: row.id, memberId: row.user_code||row.referral_code||row.member_id, memberName: row.member_name, amount: Number(row.amount), status: row.status, createdAt: row.created_at, approvedAt: row.approved_at, paymentSentAt:row.payment_sent_at, rejectedAt:row.rejected_at, rejectionReason:row.rejection_reason })) });
   } catch (error) { next(error); }
 });
 
 
-
-router.get('/pins', requireDepartment('pin_management'), async (req,res,next) => {
+// PH approval no longer assigns a recipient or asks the admin to enter a wallet address.
+router.post('/ph-requests/:id/confirm', requireDepartment('ph_requests'), async (req,res,next) => {
+  const client = await pool.connect();
   try {
-    await ensureSchema();
-    const r=await pool.query(`SELECT p.id,p.member_id,m.full_name,m.email,p.quantity,p.amount,p.status,p.created_at,p.metadata FROM pin_purchases p LEFT JOIN members m ON m.id=p.member_id ORDER BY p.created_at DESC LIMIT 1000`);
-    res.json({success:true,pins:r.rows.map(x=>({id:x.id,memberId:x.member_id,memberName:x.full_name||'Member',email:x.email||'',quantity:x.quantity,amount:Number(x.amount),status:x.status,createdAt:x.created_at,practiceMode:Boolean(x.metadata?.practiceMode)}))});
-  } catch(e){next(e);}
+    await ensureSchema(); await client.query('BEGIN');
+    const locked = await client.query(`SELECT id,member_id,amount,status FROM ph_requests WHERE id=$1 FOR UPDATE`, [req.params.id]);
+    const ph = locked.rows[0];
+    if (!ph) { await client.query('ROLLBACK'); return res.status(404).json({success:false,message:'PH request not found.'}); }
+    if (ph.status !== 'Pending Approval') { await client.query('ROLLBACK'); return res.status(409).json({success:false,message:`Only pending PH requests can be confirmed. Current status: ${ph.status}.`}); }
+    if (!ph.member_id || Number(ph.amount) <= 0) throw Object.assign(new Error('PH request has no valid member or amount.'),{status:409});
+    const updated = await client.query(`UPDATE ph_requests SET status='Approved', approved_at=NOW(), address='', recipient_member_id=NULL, recipient_name=NULL, unmatched_balance=amount, metadata=metadata || jsonb_build_object('adminConfirmedBy',$2::text,'queueReleasedAt',NOW()) WHERE id=$1 RETURNING id,status,amount,created_at,approved_at,unmatched_balance`, [ph.id, req.auth.email]);
+    await client.query(`INSERT INTO admin_audit_log(actor_email,action,target_email,details) SELECT $1,'PH_CONFIRMED_LINK_SWAP_QUEUE',m.email,jsonb_build_object('phId',$2::text,'amount',$3::numeric) FROM members m WHERE m.id=$4`, [req.auth.email,ph.id,ph.amount,ph.member_id]);
+    await client.query('COMMIT');
+    res.json({success:true,request:updated.rows[0],message:'PH confirmed. The sender is now available in Link Swap Management.'});
+  } catch(error) { try{await client.query('ROLLBACK');}catch(_){} next(error); } finally { client.release(); }
+});
+router.post('/ph-requests/:id/reject', requireDepartment('ph_requests'), async (req,res,next) => {
+  try { await ensureSchema(); const reason=String(req.body?.reason||'').trim().slice(0,500);
+    const result=await pool.query(`UPDATE ph_requests SET status='Rejected By Admin',rejected_at=NOW(),rejection_reason=$2,unmatched_balance=0 WHERE id=$1 AND status='Pending Approval' RETURNING id,status,rejected_at,rejection_reason`,[req.params.id,reason]);
+    if(!result.rowCount)return res.status(409).json({success:false,message:'Only pending PH requests can be rejected.'});
+    await audit(req.auth.email,'PH_REJECTED',null,{phId:req.params.id,reason});
+    res.json({success:true,request:result.rows[0],message:'PH request rejected.'});
+  } catch(error){next(error);}
 });
 
-router.patch('/ph-requests/:id/decision', requireDepartment('ph_requests'), async (req,res,next) => {
-  try {
-    await ensureSchema();
-    const decision=String(req.body?.decision||'').toLowerCase();
-    if(!['approve','reject'].includes(decision)) return res.status(400).json({success:false,message:'Choose approve or reject.'});
-    const address=String(req.body?.address||'').trim();
-    const reason=String(req.body?.reason||'').trim().slice(0,500);
-    if(decision==='approve' && !address) return res.status(400).json({success:false,message:'Enter a practice recipient address before approval.'});
-    const status=decision==='approve'?'Approved':'Rejected By Admin';
-    const q=await pool.query(`UPDATE ph_requests SET status=$1,address=$2,approved_at=CASE WHEN $1='Approved' THEN NOW() ELSE approved_at END,rejected_at=CASE WHEN $1='Rejected By Admin' THEN NOW() ELSE rejected_at END,rejection_reason=$3 WHERE id=$4 AND status IN ('Pending Approval','Pending') RETURNING id,member_id,status,address,approved_at,rejected_at`,[status,decision==='approve'?address:'',reason,req.params.id]);
-    if(!q.rowCount) return res.status(409).json({success:false,message:'PH request not found or no longer pending.'});
-    await audit(req.auth.email,`ph_${decision}`,null,{phId:req.params.id,reason,practiceMode:true});
-    res.json({success:true,request:q.rows[0],practiceMode:true});
-  }catch(e){next(e);}
-});
 
 // LINK SWAP MANAGEMENT — all financial queue changes run inside PostgreSQL transactions.
 const linkSwap = require('../services/linkSwap');
@@ -305,6 +312,110 @@ router.post('/link-swap/expiry-sweep', requireDepartment('link_swap'), async (re
     res.json(result);
   } catch (error) { next(error); }
 });
+// SYSTEM FALLBACK WALLET — visible only inside the admin console.
+router.get('/system-wallet', requireDepartment('system_wallet'), async (_req, res, next) => {
+  try {
+    await ensureSchema();
+    const result = await pool.query("SELECT system_id, wallet_address, active, created_at, updated_at FROM system_wallet_profiles WHERE active=TRUE ORDER BY id DESC LIMIT 1");
+    res.json({ success: true, profile: result.rows[0] || null });
+  } catch (error) { next(error); }
+});
+router.post('/system-wallet/generate', requireDepartment('system_wallet'), async (req, res, next) => {
+  try {
+    await ensureSchema();
+    const existing = await pool.query("SELECT system_id, wallet_address, active, created_at, updated_at FROM system_wallet_profiles WHERE active=TRUE ORDER BY id DESC LIMIT 1");
+    if (existing.rowCount) return res.status(409).json({ success:false, message:"A system ID already exists. Update its wallet address or deactivate it before generating another." });
+    const systemId = `SYS-${crypto.randomBytes(5).toString('hex').toUpperCase()}`;
+    const result = await pool.query("INSERT INTO system_wallet_profiles(system_id) VALUES($1) RETURNING system_id,wallet_address,active,created_at,updated_at", [systemId]);
+    await audit(req.auth.email, 'system_wallet_id_generated', null, { systemId });
+    res.status(201).json({ success:true, profile:result.rows[0] });
+  } catch (error) { next(error); }
+});
+router.put('/system-wallet/address', requireDepartment('system_wallet'), async (req, res, next) => {
+  try {
+    await ensureSchema();
+    const address = String(req.body?.walletAddress || '').trim();
+    if (!/^0x[a-fA-F0-9]{40}$/.test(address)) return res.status(400).json({ success:false, message:"Enter a valid BEP-20 wallet address (0x followed by 40 hexadecimal characters)." });
+    const result = await pool.query("UPDATE system_wallet_profiles SET wallet_address=$1,updated_at=NOW() WHERE active=TRUE RETURNING system_id,wallet_address,active,created_at,updated_at", [address]);
+    if (!result.rowCount) return res.status(404).json({ success:false, message:"Generate the System ID first." });
+    await audit(req.auth.email, 'system_wallet_address_updated', null, { systemId:result.rows[0].system_id });
+    res.json({ success:true, profile:result.rows[0] });
+  } catch (error) { next(error); }
+});
+
+// Paid/practice PIN purchase records belong in PIN Management, not PH History.
+router.get('/pin-purchases', requireDepartment('pin_management'), async (req, res, next) => {
+  try {
+    await ensureSchema();
+    const result = await pool.query(`
+      SELECT p.id,p.member_id,p.quantity,p.amount,p.status,p.created_at,
+             COALESCE(m.user_code,m.referral_code,m.id::text) AS user_id,
+             m.full_name AS member_name
+      FROM pin_purchases p
+      LEFT JOIN members m ON m.id=p.member_id
+      ORDER BY p.created_at DESC
+      LIMIT 1000
+    `);
+    res.json({ success:true, purchases:result.rows.map(row=>({
+      id:row.id, memberId:row.user_id, memberName:row.member_name,
+      quantity:Number(row.quantity||0), amount:Number(row.amount||0),
+      status:row.status, createdAt:row.created_at
+    })) });
+  } catch (error) { next(error); }
+});
+
+// ADMIN PIN INVENTORY — generated pins are assignable to a member by their public User ID.
+router.get('/system-pins', requireDepartment('pin_management'), async (req, res, next) => {
+  try {
+    await ensureSchema();
+    const [counts, pins] = await Promise.all([
+      pool.query("SELECT COUNT(*) FILTER(WHERE status='AVAILABLE')::int AS available, COUNT(*) FILTER(WHERE status='ASSIGNED')::int AS assigned, COUNT(*) FILTER(WHERE status='REDEEMED')::int AS redeemed, COUNT(*)::int AS total FROM system_pins"),
+      pool.query("SELECT p.id,p.pin_code,p.status,p.generated_at,p.assigned_at,COALESCE(m.user_code,m.referral_code) AS assigned_user_id,m.full_name AS assigned_user_name FROM system_pins p LEFT JOIN members m ON m.id=p.assigned_member_id ORDER BY p.generated_at DESC LIMIT 300")
+    ]);
+    res.json({ success:true, counts:counts.rows[0], pins:pins.rows });
+  } catch (error) { next(error); }
+});
+router.post('/system-pins/generate', requireDepartment('pin_management'), async (req, res, next) => {
+  const quantity = Number(req.body?.quantity);
+  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 10000) return res.status(400).json({ success:false, message:"Quantity must be a whole number from 1 to 10,000." });
+  const client = await pool.connect();
+  try {
+    await ensureSchema();
+    await client.query('BEGIN');
+    const generated = [];
+    for (let i=0; i<quantity; i++) {
+      const pinCode = `PG-${crypto.randomBytes(8).toString('hex').toUpperCase()}`;
+      const id = crypto.randomUUID();
+      await client.query("INSERT INTO system_pins(id,pin_code,generated_by) VALUES($1,$2,$3)", [id,pinCode,req.auth.email]);
+      generated.push({ id, pinCode });
+    }
+    await client.query('COMMIT');
+    await audit(req.auth.email, 'system_pins_generated', null, { quantity });
+    res.status(201).json({ success:true, generatedCount:generated.length, pins:generated });
+  } catch (error) { await client.query('ROLLBACK').catch(()=>{}); next(error); }
+  finally { client.release(); }
+});
+router.post('/system-pins/assign', requireDepartment('pin_management'), async (req, res, next) => {
+  const userId = String(req.body?.userId || '').trim();
+  const quantity = Number(req.body?.quantity);
+  if (!userId || !Number.isInteger(quantity) || quantity < 1 || quantity > 10000) return res.status(400).json({ success:false, message:"Enter a User ID and a whole-number quantity from 1 to 10,000." });
+  const client = await pool.connect();
+  try {
+    await ensureSchema();
+    await client.query('BEGIN');
+    const member = await client.query("SELECT id,user_code,referral_code,full_name FROM members WHERE user_code=$1 OR referral_code=$1 LIMIT 1 FOR UPDATE", [userId]);
+    if (!member.rowCount) { await client.query('ROLLBACK'); return res.status(404).json({ success:false, message:"No member was found for that User ID." }); }
+    const available = await client.query("SELECT id,pin_code FROM system_pins WHERE status='AVAILABLE' ORDER BY generated_at ASC LIMIT $1 FOR UPDATE SKIP LOCKED", [quantity]);
+    if (available.rowCount < quantity) { await client.query('ROLLBACK'); return res.status(409).json({ success:false, message:`Only ${available.rowCount} unassigned pins are available.` }); }
+    const ids = available.rows.map(row=>row.id);
+    await client.query("UPDATE system_pins SET status='ASSIGNED',assigned_member_id=$1,assigned_by=$2,assigned_at=NOW() WHERE id=ANY($3::uuid[])", [member.rows[0].id,req.auth.email,ids]);
+    await client.query('COMMIT');
+    await audit(req.auth.email, 'system_pins_assigned', userId, { quantity, pinIds:ids });
+    res.json({ success:true, user:{ userId:member.rows[0].user_code||member.rows[0].referral_code, name:member.rows[0].full_name }, assignedCount:available.rowCount, pins:available.rows.map(row=>row.pin_code) });
+  } catch (error) { await client.query('ROLLBACK').catch(()=>{}); next(error); }
+  finally { client.release(); }
+});
+
 router.get('/link-swap/audit', requireDepartment('link_swap'), async (_req, res, next) => {
   try {
     await ensureSchema();
@@ -312,5 +423,45 @@ router.get('/link-swap/audit', requireDepartment('link_swap'), async (_req, res,
     res.json({ success: true, events: result.rows });
   } catch (error) { next(error); }
 });
+router.post('/link-swap/:linkId/mark-payment-sent', requireDepartment('link_swap'), async (req,res,next) => {
+  const client=await pool.connect();
+  try {
+    await ensureSchema(); await client.query('BEGIN');
+    const lr=await client.query(`SELECT l.id,l.ph_id,l.status,p.member_id,p.amount,p.payment_sent_at FROM help_links l JOIN ph_requests p ON p.id=l.ph_id WHERE l.id=$1 FOR UPDATE OF l,p`,[req.params.linkId]);
+    const link=lr.rows[0];
+    if(!link){await client.query('ROLLBACK');return res.status(404).json({success:false,message:'Link not found.'});}
+    if(!['PENDING','SLIP_UPLOADED'].includes(link.status)){await client.query('ROLLBACK');return res.status(409).json({success:false,message:'Only active links can record PH payment sent.'});}
+    await client.query(`UPDATE help_links SET status='SLIP_UPLOADED',updated_at=NOW() WHERE id=$1`,[link.id]);
+    const sentTotals=await client.query(`SELECT p.amount, p.payment_sent_at, (SELECT COALESCE(SUM(l.amount),0) FROM help_links l WHERE l.ph_id=p.id AND l.status IN ('SLIP_UPLOADED','CONFIRMED'))::numeric AS sent_amount FROM ph_requests p WHERE p.id=$1`,[link.ph_id]);
+    const phTotal=sentTotals.rows[0];
+    if(!phTotal.payment_sent_at && Number(phTotal.sent_amount)>=Number(phTotal.amount)){
+      await client.query(`UPDATE ph_requests SET payment_sent_at=NOW(),metadata=metadata || jsonb_build_object('paymentSentRecordedBy',$2::text) WHERE id=$1`,[link.ph_id,req.auth.email]);
+      for(const installment of [1,2]){
+        const days=installment===1?10:20;
+        await client.query(`INSERT INTO gh_requests(id,member_id,member_name,requested_amount,unmatched_balance,status,metadata,gh_type,eligible_at,source_ph_id,source_installment)
+          SELECT $4||'-'||$2,m.id,m.full_name,p.amount,p.amount,'SCHEDULED',jsonb_build_object('source','PH_USER','practiceMode',true),'PH_USER',NOW()+($3::int*INTERVAL '1 day'),p.id,$2
+          FROM ph_requests p JOIN members m ON m.id=p.member_id WHERE p.id=$1
+          ON CONFLICT (source_ph_id,source_installment) WHERE source_ph_id IS NOT NULL DO NOTHING`,[link.ph_id,installment,days,`GH-PH-${link.ph_id}`]);
+      }
+    }
+    await client.query(`INSERT INTO link_swap_logs(actor_email,action,link_id,details) VALUES($1,'PH_PAYMENT_SENT_RECORDED',$2,jsonb_build_object('phId',$3::text,'scheduleDays',ARRAY[10,20]))`,[req.auth.email,link.id,link.ph_id]);
+    await client.query('COMMIT');
+    res.json({success:true,message:'PH payment timestamp recorded. Two PH-user GH entitlements are scheduled for day 10 and day 20.'});
+  }catch(error){try{await client.query('ROLLBACK');}catch(_){}next(error);}finally{client.release();}
+});
+router.post('/link-swap/system-gh', requireDepartment('link_swap'), async (req,res,next) => {
+  try {
+    await ensureSchema(); const amount=String(req.body?.amount??'100').trim();
+    if(!/^\d+(?:\.\d{1,6})?$/.test(amount)||Number(amount)<=0)return res.status(400).json({success:false,message:'Enter a valid System ID GH amount.'});
+    const requestId=`GH-SYS-${crypto.randomUUID()}`;
+    const r=await pool.query(`INSERT INTO gh_requests(id,member_id,member_name,requested_amount,unmatched_balance,status,priority,metadata,gh_type,eligible_at,system_wallet_profile_id,system_id,wallet_address)
+      SELECT $3,NULL,'System ID: '||system_id,$1::numeric,$1::numeric,'OPEN',-1,jsonb_build_object('source','SYSTEM_ID','adminCreatedBy',$2::text),'SYSTEM_ID',NOW(),id,system_id,wallet_address
+      FROM system_wallet_profiles WHERE active=TRUE AND wallet_address<>'' ORDER BY id DESC LIMIT 1 RETURNING *`,[amount,req.auth.email,requestId]);
+    if(!r.rowCount)return res.status(409).json({success:false,message:'No active System ID wallet is configured. Add one in System ID & Wallet first.'});
+    await audit(req.auth.email,'SYSTEM_ID_GH_CREATED',null,{ghId:r.rows[0].id,systemId:r.rows[0].system_id,amount});
+    res.status(201).json({success:true,request:r.rows[0],message:'Green-tagged System ID GH request created.'});
+  }catch(error){next(error);}
+});
+
 
 module.exports = router;

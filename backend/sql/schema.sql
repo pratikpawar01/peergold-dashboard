@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS members (
 );
 CREATE INDEX IF NOT EXISTS members_created_at_idx ON members (created_at DESC);
 CREATE INDEX IF NOT EXISTS members_sponsor_code_idx ON members (sponsor_code);
+ALTER TABLE members ADD COLUMN IF NOT EXISTS wallet_address TEXT NOT NULL DEFAULT '';
 ALTER TABLE members ADD COLUMN IF NOT EXISTS user_code VARCHAR(32);
 UPDATE members SET user_code = referral_code WHERE user_code IS NULL OR user_code = '';
 CREATE UNIQUE INDEX IF NOT EXISTS members_user_code_uidx ON members(user_code);
@@ -159,3 +160,44 @@ CREATE TABLE IF NOT EXISTS link_swap_logs (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS link_swap_logs_created_idx ON link_swap_logs(created_at DESC);
+
+
+-- System fallback wallet and admin-generated PIN inventory
+CREATE TABLE IF NOT EXISTS system_wallet_profiles (
+  id BIGSERIAL PRIMARY KEY,
+  system_id VARCHAR(32) NOT NULL UNIQUE,
+  wallet_address TEXT NOT NULL DEFAULT '',
+  active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE TABLE IF NOT EXISTS system_pins (
+  id UUID PRIMARY KEY,
+  pin_code VARCHAR(48) NOT NULL UNIQUE,
+  status VARCHAR(20) NOT NULL DEFAULT 'AVAILABLE' CHECK (status IN ('AVAILABLE','ASSIGNED','REDEEMED','VOID')),
+  assigned_member_id UUID REFERENCES members(id) ON DELETE SET NULL,
+  generated_by VARCHAR(254) NOT NULL,
+  assigned_by VARCHAR(254),
+  generated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  assigned_at TIMESTAMPTZ,
+  metadata JSONB NOT NULL DEFAULT '{}'::jsonb
+);
+CREATE INDEX IF NOT EXISTS system_pins_available_idx ON system_pins(status, generated_at) WHERE status='AVAILABLE';
+CREATE INDEX IF NOT EXISTS system_pins_member_idx ON system_pins(assigned_member_id, assigned_at DESC);
+
+-- Typed GH requests and PH-to-GH entitlement schedule.
+ALTER TABLE ph_requests ADD COLUMN IF NOT EXISTS payment_sent_at TIMESTAMPTZ;
+ALTER TABLE gh_requests ADD COLUMN IF NOT EXISTS gh_type VARCHAR(24) NOT NULL DEFAULT 'PH_USER';
+ALTER TABLE gh_requests ADD COLUMN IF NOT EXISTS eligible_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+ALTER TABLE gh_requests ADD COLUMN IF NOT EXISTS source_ph_id VARCHAR(80) REFERENCES ph_requests(id) ON DELETE SET NULL;
+ALTER TABLE gh_requests ADD COLUMN IF NOT EXISTS source_installment SMALLINT;
+ALTER TABLE gh_requests ADD COLUMN IF NOT EXISTS system_wallet_profile_id BIGINT REFERENCES system_wallet_profiles(id) ON DELETE SET NULL;
+ALTER TABLE gh_requests ADD COLUMN IF NOT EXISTS system_id VARCHAR(32);
+ALTER TABLE gh_requests ADD COLUMN IF NOT EXISTS wallet_address TEXT;
+UPDATE gh_requests SET gh_type='WORKING_INCOME' WHERE gh_type='PH_USER' AND source_ph_id IS NULL AND member_id IS NOT NULL AND metadata->>'memberSubmitted'='true';
+ALTER TABLE gh_requests DROP CONSTRAINT IF EXISTS gh_requests_status_check;
+ALTER TABLE gh_requests ADD CONSTRAINT gh_requests_status_check CHECK (status IN ('OPEN','SCHEDULED','MATCHED','COMPLETED','CANCELLED'));
+CREATE UNIQUE INDEX IF NOT EXISTS gh_requests_ph_installment_uidx ON gh_requests(source_ph_id,source_installment) WHERE source_ph_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS gh_requests_due_queue_idx ON gh_requests(status,eligible_at,priority DESC,created_at ASC);
+ALTER TABLE help_links ALTER COLUMN receiver_id DROP NOT NULL;
+ALTER TABLE help_links ADD COLUMN IF NOT EXISTS system_wallet_profile_id BIGINT REFERENCES system_wallet_profiles(id) ON DELETE SET NULL;
