@@ -23,3 +23,27 @@
 .pg-admin-role-actions{display:flex;gap:10px;align-items:center;margin-top:17px}
 .pg-admin-role-actions .pg-admin-primary{width:auto;margin:0;padding:11px 17px}
 @media(max-width:720px){.pg-admin-role-grid,.pg-admin-department-grid{grid-template-columns:1fr}}
+
+/* Premium luminous reporting workspace */
+.pg-admin-report-toolbar{flex-wrap:wrap;gap:10px;margin:18px 0 20px}
+.pg-admin-date{display:flex;align-items:center;gap:7px;padding:0 11px;min-height:40px;border:1px solid rgba(148,163,184,.24);border-radius:11px;background:rgba(15,23,42,.58);color:#aebbd0}
+.pg-admin-date input{width:132px;min-width:0;border:0!important;background:transparent!important;color:#eef4ff!important;padding:8px 0!important;outline:none}
+.pg-admin-date input::-webkit-calendar-picker-indicator{filter:invert(1);opacity:.75}
+.pg-admin-download{display:inline-flex;align-items:center;gap:8px;min-height:40px;padding:0 15px;border:1px solid rgba(245,196,91,.55);border-radius:11px;background:linear-gradient(120deg,#9d6b19,#f0c66b 55%,#a87925);color:#17120a;font-weight:800;box-shadow:0 0 18px rgba(245,190,75,.18);cursor:pointer;transition:.2s}
+.pg-admin-download:hover{transform:translateY(-2px);box-shadow:0 0 25px rgba(245,190,75,.35)}
+.pg-admin-glow-blue{border-color:rgba(59,130,246,.34);box-shadow:0 0 0 1px rgba(59,130,246,.06),0 16px 45px rgba(37,99,235,.08)}
+.pg-admin-glow-green{border-color:rgba(16,185,129,.34);box-shadow:0 0 0 1px rgba(16,185,129,.06),0 16px 45px rgba(16,185,129,.08)}
+.pg-admin-glow-amber{border-color:rgba(245,158,11,.38);box-shadow:0 0 0 1px rgba(245,158,11,.07),0 16px 45px rgba(245,158,11,.09)}
+.pg-admin-glow-blue .pg-admin-kicker{color:#60a5fa}.pg-admin-glow-green .pg-admin-kicker{color:#34d399}.pg-admin-glow-amber .pg-admin-kicker{color:#fbbf24}
+.pg-admin-filter-row{display:flex;gap:12px;margin:-6px 0 16px;color:#aebbd0;font-size:12px}
+.pg-admin-filter-row label{display:flex;align-items:center;gap:10px}
+.pg-admin-filter-row select{background:#111b2d;color:#e8eef8;border:1px solid rgba(148,163,184,.25);border-radius:9px;padding:9px 12px}
+.pg-admin-subline{display:block;color:#8291a8;font-size:11px;margin-top:3px}
+.pg-admin-money-green{color:#34d399;font-weight:800}.pg-admin-money-gold{color:#f4c76c;font-weight:800}
+.pg-admin-glow-blue .pg-admin-member-cell>span{background:linear-gradient(135deg,#2563eb,#38bdf8);box-shadow:0 0 16px rgba(56,189,248,.24)}
+.pg-admin-glow-green .pg-admin-count{border-color:rgba(16,185,129,.3);color:#6ee7b7;background:rgba(16,185,129,.09)}
+.pg-admin-glow-amber .pg-admin-count{border-color:rgba(245,158,11,.3);color:#fcd34d;background:rgba(245,158,11,.09)}
+.pg-admin-full-panel .pg-admin-table-wrap tbody tr{transition:background .18s ease,box-shadow .18s ease}
+.pg-admin-full-panel .pg-admin-table-wrap tbody tr:hover{background:rgba(148,163,184,.055);box-shadow:inset 3px 0 0 rgba(245,196,91,.65)}
+@media(max-width:760px){.pg-admin-report-toolbar{align-items:stretch}.pg-admin-report-toolbar .pg-admin-search{min-width:100%}.pg-admin-date{flex:1}.pg-admin-date input{width:100%}.pg-admin-download{justify-content:center}.pg-admin-filter-row{flex-wrap:wrap}}
+.pg-admin-income-history{margin-top:20px;padding:18px;border:1px solid rgba(16,185,129,.3);border-radius:13px;background:linear-gradient(145deg,rgba(16,185,129,.07),rgba(17,24,39,.7));box-shadow:0 0 25px rgba(16,185,129,.07)}

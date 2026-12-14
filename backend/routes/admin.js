@@ -31,6 +31,19 @@ function audit(actor, action, target, details={}) {
   return pool.query("INSERT INTO admin_audit_log(actor_email,action,target_email,details) VALUES($1,$2,$3,$4)",[actor,action,target||null,JSON.stringify(details)]);
 }
 
+function dateFilters(query, startIndex=1) {
+  const clauses=[]; const values=[];
+  if(query.from){ values.push(query.from); clauses.push(`created_at >= $${startIndex+values.length-1}::date`); }
+  if(query.to){ values.push(query.to); clauses.push(`created_at < ($${startIndex+values.length-1}::date + INTERVAL '1 day')`); }
+  return {clauses,values};
+}
+function csvCell(value){ const s=value==null?"":String(value); return `"${s.replace(/"/g,'""')}"`; }
+function sendCsv(res, filename, headers, rows){
+  res.setHeader('Content-Type','text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition',`attachment; filename="${filename}"`);
+  res.send([headers, ...rows].map(row=>row.map(csvCell).join(',')).join('\r\n'));
+}
+
 router.post("/login", async (req,res,next)=>{
   try {
     await ensureSchema();
@@ -118,12 +131,61 @@ router.get("/overview", requireDepartment("reports"), async (_req, res, next) =>
   } catch (error) { next(error); }
 });
 
-router.get("/members", requireDepartment("members"), async (_req, res, next) => {
+router.get("/members/export.csv", requireDepartment("members"), async (req,res,next)=>{
+  try{
+    await ensureSchema();
+    const values=[]; const where=[];
+    if(req.query.search){values.push(`%${String(req.query.search).slice(0,100)}%`);where.push(`(m.full_name ILIKE $${values.length} OR m.email ILIKE $${values.length} OR m.referral_code ILIKE $${values.length} OR m.user_code ILIKE $${values.length})`);}
+    if(req.query.from){values.push(req.query.from);where.push(`m.created_at >= $${values.length}::date`);}
+    if(req.query.to){values.push(req.query.to);where.push(`m.created_at < ($${values.length}::date + INTERVAL '1 day')`);}
+    const q=await pool.query(`SELECT m.user_code,m.full_name,m.email,m.referral_code,m.sponsor_code,s.full_name AS sponsor_name,m.status,m.created_at FROM members m LEFT JOIN members s ON s.referral_code=m.sponsor_code ${where.length?'WHERE '+where.join(' AND '):''} ORDER BY m.created_at DESC`,values);
+    sendCsv(res,'peergold-user-report.csv',['SP User ID','Username','Email','Sponsor Name','Sponsor ID','Joining Date','Status'],q.rows.map(x=>[x.user_code||x.referral_code,x.full_name,x.email,x.sponsor_name,x.sponsor_code,x.created_at?.toISOString?.()||x.created_at,x.status]));
+  }catch(e){next(e);}
+});
+router.get("/members", requireDepartment("members"), async (req, res, next) => {
   try {
     await ensureSchema();
-    const result = await pool.query("SELECT id, full_name, email, referral_code, sponsor_code, status, role, created_at FROM members ORDER BY created_at DESC");
-    res.json({ success: true, members: result.rows.map((row) => ({ id: row.id, fullName: row.full_name, email: row.email, referralCode: row.referral_code, sponsorCode: row.sponsor_code, status: row.status, role: row.role, createdAt: row.created_at })) });
+    const values=[]; const where=[];
+    if(req.query.search){values.push(`%${String(req.query.search).slice(0,100)}%`);where.push(`(m.full_name ILIKE $${values.length} OR m.email ILIKE $${values.length} OR m.referral_code ILIKE $${values.length} OR m.user_code ILIKE $${values.length} OR m.sponsor_code ILIKE $${values.length})`);}
+    if(req.query.from){values.push(req.query.from);where.push(`m.created_at >= $${values.length}::date`);}
+    if(req.query.to){values.push(req.query.to);where.push(`m.created_at < ($${values.length}::date + INTERVAL '1 day')`);}
+    if(req.query.status && ['active','blocked'].includes(req.query.status)){values.push(req.query.status);where.push(`m.status=$${values.length}`);}
+    const result = await pool.query(`SELECT m.id,m.user_code,m.full_name,m.email,m.referral_code,m.sponsor_code,s.full_name AS sponsor_name,m.status,m.role,m.created_at FROM members m LEFT JOIN members s ON s.referral_code=m.sponsor_code ${where.length?'WHERE '+where.join(' AND '):''} ORDER BY m.created_at DESC LIMIT 1000`, values);
+    res.json({ success: true, members: result.rows.map((row) => ({ id: row.id, userId:row.user_code||row.referral_code, fullName: row.full_name, email: row.email, referralCode: row.referral_code, sponsorCode: row.sponsor_code, sponsorName:row.sponsor_name||'', status: row.status, role: row.role, createdAt: row.created_at })) });
   } catch (error) { next(error); }
+});
+
+router.get("/income", requireDepartment("reports"), async (req,res,next)=>{
+  try{
+    await ensureSchema();
+    const values=[];const where=[];
+    if(req.query.search){values.push(`%${String(req.query.search).slice(0,100)}%`);where.push(`(m.user_code ILIKE $${values.length} OR m.referral_code ILIKE $${values.length} OR m.full_name ILIKE $${values.length} OR m.sponsor_code ILIKE $${values.length})`);}
+    if(req.query.from){values.push(req.query.from);where.push(`COALESCE(l.claimed_at,l.earned_at) >= $${values.length}::date`);}
+    if(req.query.to){values.push(req.query.to);where.push(`COALESCE(l.claimed_at,l.earned_at) < ($${values.length}::date + INTERVAL '1 day')`);}
+    const q=await pool.query(`SELECT m.id,m.user_code,m.referral_code,m.full_name,m.sponsor_code,s.full_name AS sponsor_name,COALESCE(p.total_pins,0)::int AS total_pins,COALESCE(SUM(l.amount) FILTER(WHERE l.status='claimed'),0)::numeric AS claimed_income,COALESCE(SUM(l.amount) FILTER(WHERE l.status='unclaimed'),0)::numeric AS unclaimed_income,MAX(l.claimed_at) AS last_claimed_at,CASE WHEN COUNT(l.id)=0 THEN 'No income' WHEN BOOL_AND(l.status='claimed') THEN 'Claimed' WHEN BOOL_AND(l.status='unclaimed') THEN 'Unclaimed' ELSE 'Partially claimed' END AS income_status FROM members m LEFT JOIN members s ON s.referral_code=m.sponsor_code LEFT JOIN (SELECT member_id,SUM(quantity) AS total_pins FROM pin_purchases WHERE status IN ('Paid','paid','Completed','completed','Success','success') GROUP BY member_id) p ON p.member_id=m.id LEFT JOIN member_income_ledger l ON l.member_id=m.id ${where.length?'WHERE '+where.join(' AND '):''} GROUP BY m.id,s.full_name,p.total_pins ORDER BY m.created_at DESC LIMIT 1000`,values);
+    res.json({success:true,incomes:q.rows.map(r=>({userId:r.user_code||r.referral_code,userName:r.full_name,sponsorId:r.sponsor_code,sponsorName:r.sponsor_name||'',totalPins:Number(r.total_pins),claimedIncome:Number(r.claimed_income),unclaimedIncome:Number(r.unclaimed_income),claimedAt:r.last_claimed_at,status:r.income_status}))});
+  }catch(e){next(e);}
+});
+router.get("/income/:userId/history", requireDepartment("reports"), async(req,res,next)=>{
+  try{
+    await ensureSchema();
+    const member=await pool.query("SELECT id FROM members WHERE user_code=$1 OR referral_code=$1 LIMIT 1",[req.params.userId]);
+    if(!member.rowCount)return res.status(404).json({success:false,message:"Member not found."});
+    const history=await pool.query("SELECT id,source_type,source_reference,amount,status,earned_at,claimed_at,metadata FROM member_income_ledger WHERE member_id=$1 ORDER BY earned_at DESC LIMIT 500",[member.rows[0].id]);
+    res.json({success:true,history:history.rows.map(r=>({id:r.id,sourceType:r.source_type,sourceReference:r.source_reference,amount:Number(r.amount),status:r.status,earnedAt:r.earned_at,claimedAt:r.claimed_at,metadata:r.metadata}))});
+  }catch(e){next(e);}
+});
+
+router.get("/income/export.csv", requireDepartment("reports"), async(req,res,next)=>{
+  try{
+    await ensureSchema();
+    const values=[];const where=[];
+    if(req.query.search){values.push(`%${String(req.query.search).slice(0,100)}%`);where.push(`(m.user_code ILIKE $${values.length} OR m.referral_code ILIKE $${values.length} OR m.full_name ILIKE $${values.length} OR m.sponsor_code ILIKE $${values.length})`);}
+    if(req.query.from){values.push(req.query.from);where.push(`COALESCE(l.claimed_at,l.earned_at) >= $${values.length}::date`);}
+    if(req.query.to){values.push(req.query.to);where.push(`COALESCE(l.claimed_at,l.earned_at) < ($${values.length}::date + INTERVAL '1 day')`);}
+    const q=await pool.query(`SELECT m.user_code,m.referral_code,m.full_name,m.sponsor_code,s.full_name AS sponsor_name,COALESCE(p.total_pins,0)::int AS total_pins,COALESCE(SUM(l.amount) FILTER(WHERE l.status='claimed'),0)::numeric AS claimed_income,COALESCE(SUM(l.amount) FILTER(WHERE l.status='unclaimed'),0)::numeric AS unclaimed_income,MAX(l.claimed_at) AS claimed_at FROM members m LEFT JOIN members s ON s.referral_code=m.sponsor_code LEFT JOIN (SELECT member_id,SUM(quantity) AS total_pins FROM pin_purchases WHERE status IN ('Paid','paid','Completed','completed','Success','success') GROUP BY member_id) p ON p.member_id=m.id LEFT JOIN member_income_ledger l ON l.member_id=m.id ${where.length?'WHERE '+where.join(' AND '):''} GROUP BY m.id,s.full_name,p.total_pins ORDER BY m.created_at DESC`,values);
+    sendCsv(res,'peergold-income-report.csv',['User ID','User Name','Sponsor ID','Sponsor Name','Total Pins','Claimed Income','Unclaimed Income','Last Claimed At'],q.rows.map(r=>[r.user_code||r.referral_code,r.full_name,r.sponsor_code,r.sponsor_name,r.total_pins,r.claimed_income,r.unclaimed_income,r.claimed_at]));
+  }catch(e){next(e);}
 });
 
 router.patch("/members/:id/status", requireDepartment("members"), async (req, res, next) => {
@@ -142,11 +204,36 @@ router.patch("/members/:id/status", requireDepartment("members"), async (req, re
   } catch (error) { next(error); }
 });
 
-router.get("/ph-requests", requireDepartment("ph_requests"), async (_req, res, next) => {
+router.get("/ph-requests/export.csv", requireDepartment("ph_requests"), async(req,res,next)=>{
+  try{
+    await ensureSchema();
+    const values=[];const where=[];
+    if(req.query.search){values.push(`%${String(req.query.search).slice(0,100)}%`);where.push(`(p.id ILIKE $${values.length} OR p.member_name ILIKE $${values.length} OR p.member_id::text ILIKE $${values.length} OR COALESCE(p.recipient_name,'') ILIKE $${values.length} OR COALESCE(rm.full_name,'') ILIKE $${values.length})`);}
+    if(req.query.from){values.push(req.query.from);where.push(`p.created_at >= $${values.length}::date`);}
+    if(req.query.to){values.push(req.query.to);where.push(`p.created_at < ($${values.length}::date + INTERVAL '1 day')`);}
+    if(req.query.status){
+      if(req.query.status==='Pending'){where.push(`p.status IN ('Pending','Pending Approval')`);}
+      else if(req.query.status==='Confirmed'){where.push(`p.status IN ('Confirmed','Approved')`);}
+      else {values.push(req.query.status);where.push(`p.status=$${values.length}`);}
+    }
+    const q=await pool.query(`SELECT p.id,p.member_id,p.member_name,p.amount,p.status,p.created_at,p.approved_at,p.recipient_member_id,p.recipient_name,rm.full_name AS recipient_full_name FROM ph_requests p LEFT JOIN members rm ON rm.id=p.recipient_member_id ${where.length?'WHERE '+where.join(' AND '):''} ORDER BY p.created_at DESC`,values);
+    sendCsv(res,'peergold-ph-history.csv',['PH ID','User ID','User Name','Created At','Approved At','Sent To User ID','Sent To User Name','Amount','Status'],q.rows.map(r=>[r.id,r.member_id,r.member_name,r.created_at,r.approved_at,r.recipient_member_id,r.recipient_name||r.recipient_full_name,r.amount,r.status]));
+  }catch(e){next(e);}
+});
+router.get("/ph-requests", requireDepartment("ph_requests"), async (req, res, next) => {
   try {
     await ensureSchema();
-    const result = await pool.query("SELECT id, member_id, member_name, amount, status, address, created_at, approved_at, metadata FROM ph_requests ORDER BY created_at DESC");
-    res.json({ success: true, requests: result.rows.map((row) => ({ id: row.id, memberId: row.member_id, memberName: row.member_name, amount: Number(row.amount), status: row.status, address: row.address, createdAt: row.created_at, approvedAt: row.approved_at, ...row.metadata })) });
+    const values=[];const where=[];
+    if(req.query.search){values.push(`%${String(req.query.search).slice(0,100)}%`);where.push(`(p.id ILIKE $${values.length} OR p.member_name ILIKE $${values.length} OR p.member_id::text ILIKE $${values.length} OR COALESCE(p.recipient_name,'') ILIKE $${values.length} OR COALESCE(rm.full_name,'') ILIKE $${values.length})`);}
+    if(req.query.from){values.push(req.query.from);where.push(`p.created_at >= $${values.length}::date`);}
+    if(req.query.to){values.push(req.query.to);where.push(`p.created_at < ($${values.length}::date + INTERVAL '1 day')`);}
+    if(req.query.status){
+      if(req.query.status==='Pending'){where.push(`p.status IN ('Pending','Pending Approval')`);}
+      else if(req.query.status==='Confirmed'){where.push(`p.status IN ('Confirmed','Approved')`);}
+      else {values.push(req.query.status);where.push(`p.status=$${values.length}`);}
+    }
+    const result = await pool.query(`SELECT p.id,p.member_id,p.member_name,p.amount,p.status,p.address,p.created_at,p.approved_at,p.rejected_at,p.rejection_reason,p.recipient_member_id,p.recipient_name,rm.full_name AS recipient_full_name,rm.referral_code AS recipient_user_code,m.user_code,m.referral_code FROM ph_requests p LEFT JOIN members m ON m.id=p.member_id LEFT JOIN members rm ON rm.id=p.recipient_member_id ${where.length?'WHERE '+where.join(' AND '):''} ORDER BY p.created_at DESC LIMIT 1000`, values);
+    res.json({ success: true, requests: result.rows.map((row) => ({ id: row.id, memberId: row.user_code||row.referral_code||row.member_id, memberName: row.member_name, amount: Number(row.amount), status: row.status, address: row.address, createdAt: row.created_at, approvedAt: row.approved_at, rejectedAt:row.rejected_at, rejectionReason:row.rejection_reason, recipientUserId:row.recipient_user_code||row.recipient_member_id, recipientName:row.recipient_name||row.recipient_full_name||'' })) });
   } catch (error) { next(error); }
 });
 

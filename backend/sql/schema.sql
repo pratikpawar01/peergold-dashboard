@@ -13,6 +13,9 @@ CREATE TABLE IF NOT EXISTS members (
 );
 CREATE INDEX IF NOT EXISTS members_created_at_idx ON members (created_at DESC);
 CREATE INDEX IF NOT EXISTS members_sponsor_code_idx ON members (sponsor_code);
+ALTER TABLE members ADD COLUMN IF NOT EXISTS user_code VARCHAR(32);
+UPDATE members SET user_code = referral_code WHERE user_code IS NULL OR user_code = '';
+CREATE UNIQUE INDEX IF NOT EXISTS members_user_code_uidx ON members(user_code);
 
 CREATE TABLE IF NOT EXISTS ph_requests (
   id VARCHAR(80) PRIMARY KEY,
@@ -26,6 +29,25 @@ CREATE TABLE IF NOT EXISTS ph_requests (
   metadata JSONB NOT NULL DEFAULT '{}'::jsonb
 );
 CREATE INDEX IF NOT EXISTS ph_requests_created_at_idx ON ph_requests (created_at DESC);
+ALTER TABLE ph_requests ADD COLUMN IF NOT EXISTS recipient_member_id UUID REFERENCES members(id) ON DELETE SET NULL;
+ALTER TABLE ph_requests ADD COLUMN IF NOT EXISTS recipient_name VARCHAR(120);
+ALTER TABLE ph_requests ADD COLUMN IF NOT EXISTS rejected_at TIMESTAMPTZ;
+ALTER TABLE ph_requests ADD COLUMN IF NOT EXISTS rejection_reason TEXT;
+CREATE INDEX IF NOT EXISTS ph_requests_status_created_idx ON ph_requests(status, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS member_income_ledger (
+  id BIGSERIAL PRIMARY KEY,
+  member_id UUID NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+  source_type VARCHAR(40) NOT NULL DEFAULT 'referral',
+  source_reference VARCHAR(100),
+  amount NUMERIC(18,6) NOT NULL CHECK (amount > 0),
+  status VARCHAR(20) NOT NULL DEFAULT 'unclaimed' CHECK (status IN ('unclaimed','claimed','reversed')),
+  earned_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  claimed_at TIMESTAMPTZ,
+  metadata JSONB NOT NULL DEFAULT '{}'::jsonb
+);
+CREATE INDEX IF NOT EXISTS member_income_member_date_idx ON member_income_ledger(member_id, earned_at DESC);
+CREATE INDEX IF NOT EXISTS member_income_status_idx ON member_income_ledger(status, claimed_at DESC);
 
 CREATE TABLE IF NOT EXISTS pin_purchases (
   id VARCHAR(80) PRIMARY KEY,

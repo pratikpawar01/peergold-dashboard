@@ -1,6 +1,6 @@
 import { API } from "../lib/api";
 import React, { useEffect, useMemo, useState } from "react";
-import { Activity, ArrowDownRight, ArrowUpRight, Bell, CheckCircle2, ChevronDown, CircleDollarSign, Clock3, LayoutDashboard, LogOut, Menu, Search, ShieldCheck, Users, Wallet, X, Ban, UserCheck, Landmark, Settings, UserPlus } from "lucide-react";
+import { Activity, ArrowDownRight, ArrowUpRight, Bell, CheckCircle2, ChevronDown, CircleDollarSign, Clock3, LayoutDashboard, LogOut, Menu, Search, ShieldCheck, Users, Wallet, X, Ban, UserCheck, Landmark, Settings, UserPlus, Download, CalendarDays, TrendingUp } from "lucide-react";
 import "./AdminPanel.css";
 
 const IS_DEV = import.meta.env.DEV;
@@ -57,7 +57,7 @@ export default function AdminPanel() {
     if (!admin) return;
     loadData();
     if (admin.role !== "master_admin" && admin.role !== "admin") {
-      const order = [["reports","Overview"],["members","Members"],["pin_management","PIN Management"],["ph_requests","PH Requests"],["treasury","Treasury"],["system_settings","System Settings"]];
+      const order = [["reports","Overview"],["members","User Management"],["pin_management","PIN Management"],["ph_requests","PH History"],["treasury","Treasury"],["system_settings","System Settings"]];
       const first = order.find(([key]) => admin.departments?.includes(key));
       if (first) setPage(first[1]);
     }
@@ -113,7 +113,7 @@ export default function AdminPanel() {
   }
 
   const filteredMembers = useMemo(() => members.filter(member =>
-    `${member.fullName} ${member.email} ${member.referralCode}`.toLowerCase().includes(search.toLowerCase())
+    `${member.fullName} ${member.email} ${member.referralCode} ${member.sponsorCode} ${member.sponsorName} ${member.userId}`.toLowerCase().includes(search.toLowerCase())
   ), [members, search]);
 
   if (!admin) return (
@@ -137,9 +137,10 @@ export default function AdminPanel() {
 
   const allNavItems = [
     { name: "Overview", icon: LayoutDashboard, department: "reports" },
-    { name: "Members", icon: Users, department: "members" },
+    { name: "User Management", icon: Users, department: "members" },
+    { name: "User Income Details", icon: TrendingUp, department: "reports" },
     { name: "PIN Management", icon: ShieldCheck, department: "pin_management" },
-    { name: "PH Requests", icon: Activity, department: "ph_requests" },
+    { name: "PH History", icon: Activity, department: "ph_requests" },
     { name: "Treasury", icon: Landmark, department: "treasury" },
     { name: "Admin Roles Workspace", icon: UserPlus, department: "admin_roles", masterOnly: true },
     { name: "System Settings", icon: Settings, department: "system_settings" }
@@ -153,7 +154,7 @@ export default function AdminPanel() {
         <div className="pg-admin-nav-label">WORKSPACE</div>
         <nav>{navItems.map(item => {
           const ItemIcon = item.icon;
-          return <button key={item.name} className={page === item.name ? "active" : ""} onClick={() => setPage(item.name)}><ItemIcon size={18}/>{item.name}{item.name === "PH Requests" && requests.length > 0 && <em>{requests.length}</em>}</button>;
+          return <button key={item.name} className={page === item.name ? "active" : ""} onClick={() => setPage(item.name)}><ItemIcon size={18}/>{item.name}{item.name === "PH History" && requests.length > 0 && <em>{requests.length}</em>}</button>;
         })}</nav>
         <div className="pg-admin-sidebar-bottom"><div className="pg-admin-status"><i/> Neon database connected</div><button onClick={logout}><LogOut size={17}/> Sign out</button></div>
       </aside>
@@ -175,7 +176,7 @@ export default function AdminPanel() {
             <Stat icon={Clock3} label="Pending PH" value={stats?.pendingPH ?? "0"} note="Awaiting admin action" accent/>
           </section>
           <section className="pg-admin-panel-grid">
-            <div className="pg-admin-panel"><div className="pg-admin-panel-head"><div><h3>Recent Members</h3><p>Latest accounts registered in the simulator</p></div><button onClick={() => setPage("Members")}>View all <ArrowUpRight size={15}/></button></div>
+            <div className="pg-admin-panel"><div className="pg-admin-panel-head"><div><h3>Recent Members</h3><p>Latest accounts registered in the simulator</p></div><button onClick={() => setPage("User Management")}>View all <ArrowUpRight size={15}/></button></div>
               <MemberTable members={(stats?.recentMembers || []).slice(0,5)} compact onToggle={updateMemberStatus}/></div>
             <div className="pg-admin-panel pg-admin-quick"><div className="pg-admin-panel-head"><div><h3>Platform Snapshot</h3><p>Current development environment</p></div></div>
               <div className="pg-admin-snapshot"><span>System mode</span><b className="pg-admin-green">SIMULATION</b></div>
@@ -187,10 +188,11 @@ export default function AdminPanel() {
           </section>
         </>}
 
-        {page === "Members" && <section className="pg-admin-panel pg-admin-full-panel"><div className="pg-admin-panel-head"><div><p className="pg-admin-kicker">USER MANAGEMENT</p><h2>Members</h2><p>Search accounts and manage their simulator access.</p></div><span className="pg-admin-count">{members.length} members</span></div><div className="pg-admin-toolbar"><div className="pg-admin-search"><Search size={17}/><input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search name, email or referral code"/></div><button className="pg-admin-outline" onClick={loadData}>Refresh</button></div><MemberTable members={filteredMembers} onToggle={updateMemberStatus}/></section>}
+        {page === "User Management" && <UserManagementWorkspace members={filteredMembers} search={search} setSearch={setSearch} onToggle={updateMemberStatus} onRefresh={loadData}/>} 
+        {page === "User Income Details" && <IncomeWorkspace/>}
 
         {page === "PIN Management" && <EmptyModule title="PIN Management" subtitle="PIN inventory and purchase monitoring" detail="The member PIN purchase flow will be connected to this admin module in the next integration stage."/>}
-        {page === "PH Requests" && <section className="pg-admin-panel pg-admin-full-panel"><div className="pg-admin-panel-head"><div><p className="pg-admin-kicker">PAYMENT HANDLING</p><h2>PH Requests</h2><p>Review member PH requests and their approval status.</p></div><span className="pg-admin-count">{requests.length} requests</span></div>{requests.length === 0 ? <EmptyState text="No PH requests have reached the backend yet. We'll connect the member PH workflow next."/> : <div className="pg-admin-table-wrap"><table><thead><tr><th>Request ID</th><th>Member</th><th>Amount</th><th>Status</th><th>Requested</th></tr></thead><tbody>{requests.map(r => <tr key={r.id}><td>{r.id}</td><td>{r.memberName || "Member"}</td><td>{Number(r.amount || 0).toFixed(2)} USDT</td><td><span className="pg-admin-pill">{r.status}</span></td><td>{r.createdAt ? new Date(r.createdAt).toLocaleString() : "—"}</td></tr>)}</tbody></table></div>}</section>}
+        {page === "PH History" && <PHHistoryWorkspace/>}
         {page === "Treasury" && <TreasuryWorkspace treasury={treasury} onRefresh={() => fetch(`${API}/admin/treasury`, { headers: adminHeaders() }).then(r => r.json()).then(d => d.success && setTreasury(d.treasury))}/>}
         {page === "Admin Roles Workspace" && <AdminRolesWorkspace/>}
         {page === "System Settings" && <EmptyModule title="System Settings" subtitle="Platform configuration and operational controls" detail="System-wide settings will be connected here in a controlled, auditable way."/>}
@@ -198,6 +200,34 @@ export default function AdminPanel() {
       </main>
     </div>
   );
+}
+
+function downloadReport(path, filename) {
+  return fetch(`${API}${path}`, { headers: adminHeaders() }).then(async response => {
+    if (!response.ok) { const d=await response.json().catch(()=>({})); throw new Error(d.message||"Report download failed."); }
+    const blob=await response.blob(); const url=window.URL.createObjectURL(blob); const a=document.createElement("a"); a.href=url; a.download=filename; a.click(); window.URL.revokeObjectURL(url);
+  });
+}
+function DateSearchBar({search,setSearch,from,setFrom,to,setTo,onRefresh,onDownload,placeholder}) {
+  return <div className="pg-admin-toolbar pg-admin-report-toolbar"><div className="pg-admin-search"><Search size={17}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder={placeholder}/></div><label className="pg-admin-date"><CalendarDays size={15}/><input type="date" value={from} onChange={e=>setFrom(e.target.value)} aria-label="From date"/></label><label className="pg-admin-date"><CalendarDays size={15}/><input type="date" value={to} onChange={e=>setTo(e.target.value)} aria-label="To date"/></label><button className="pg-admin-outline" onClick={onRefresh}>Refresh</button><button className="pg-admin-download" onClick={onDownload}><Download size={15}/> Download CSV</button></div>
+}
+function UserManagementWorkspace({members,search,setSearch,onToggle,onRefresh}) {
+  const [from,setFrom]=useState(""); const [to,setTo]=useState("");
+  const visible=members.filter(m=>(!from||new Date(m.createdAt)>=new Date(`${from}T00:00:00`))&&(!to||new Date(m.createdAt)<new Date(`${to}T23:59:59`)));
+  return <section className="pg-admin-panel pg-admin-full-panel pg-admin-glow-blue"><div className="pg-admin-panel-head"><div><p className="pg-admin-kicker">USER MANAGEMENT / DIRECTORY</p><h2>Member Directory</h2><p>SP User ID, sponsor relationship, joining details and account controls.</p></div><span className="pg-admin-count">{visible.length} members</span></div><DateSearchBar search={search} setSearch={setSearch} from={from} setFrom={setFrom} to={to} setTo={setTo} onRefresh={onRefresh} onDownload={()=>downloadReport(`/admin/members/export.csv?search=${encodeURIComponent(search)}&from=${from}&to=${to}`,'peergold-user-report.csv').catch(()=>{})} placeholder="Search username, SP ID, sponsor..."/><div className="pg-admin-table-wrap"><table><thead><tr><th>Username / Email</th><th>SP User ID</th><th>Sponsor Name / ID</th><th>Joining Date & Time</th><th>Status</th><th>Actions</th></tr></thead><tbody>{visible.map(m=><tr key={m.id}><td><div className="pg-admin-member-cell"><span>{(m.fullName||'M').slice(0,1).toUpperCase()}</span><div><b>{m.fullName}</b><small>{m.email}</small></div></div></td><td><code>{m.userId||m.referralCode}</code></td><td><div><b>{m.sponsorName||'—'}</b><small>{m.sponsorCode||'No sponsor'}</small></div></td><td>{m.createdAt?new Date(m.createdAt).toLocaleString():'—'}</td><td><span className={`pg-admin-pill ${m.status==='active'?'green':'red'}`}>{m.status}</span></td><td><button className={`pg-admin-action ${m.status==='active'?'block':'unblock'}`} onClick={()=>onToggle(m,m.status==='active'?'blocked':'active')}>{m.status==='active'?<><Ban size={14}/> Block</>:<><CheckCircle2 size={14}/> Activate</>}</button></td></tr>)}</tbody></table>{!visible.length&&<EmptyState text="No users match these filters."/>}</div></section>
+}
+function IncomeWorkspace(){
+ const [rows,setRows]=useState([]),[search,setSearch]=useState(''),[from,setFrom]=useState(''),[to,setTo]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[historyUser,setHistoryUser]=useState(''),[history,setHistory]=useState([]);
+ async function load(){setBusy(true);setError('');try{const q=new URLSearchParams({search,from,to});const r=await fetch(`${API}/admin/income?${q}`,{headers:adminHeaders()});const d=await r.json();if(!r.ok||!d.success)throw new Error(d.message||'Unable to load income report.');setRows(d.incomes||[]);}catch(e){setError(e.message);}finally{setBusy(false);}}
+ async function openHistory(userId){setHistoryUser(userId);try{const r=await fetch(`${API}/admin/income/${encodeURIComponent(userId)}/history`,{headers:adminHeaders()});const d=await r.json();if(!r.ok||!d.success)throw new Error(d.message||'Unable to load income history.');setHistory(d.history||[]);}catch(e){setError(e.message);setHistory([]);}}
+ useEffect(()=>{load();},[search,from,to]);
+ return <section className="pg-admin-panel pg-admin-full-panel pg-admin-glow-green"><div className="pg-admin-panel-head"><div><p className="pg-admin-kicker">USER FINANCE / INCOME LEDGER</p><h2>User Income Details</h2><p>Claimed and unclaimed income totals calculated from the income ledger.</p></div><span className="pg-admin-count">{rows.length} records</span></div><DateSearchBar search={search} setSearch={setSearch} from={from} setFrom={setFrom} to={to} setTo={setTo} onRefresh={load} onDownload={()=>downloadReport(`/admin/income/export.csv?search=${encodeURIComponent(search)}&from=${from}&to=${to}`,'peergold-income-report.csv').catch(e=>setError(e.message))} placeholder="Search user ID, name or sponsor..."/>{error&&<div className="pg-admin-alert">{error}</div>}<div className="pg-admin-table-wrap"><table><thead><tr><th>User ID / Name</th><th>Sponsor ID / Name</th><th>Total Pins</th><th>Claimed Income</th><th>Unclaimed Income</th><th>Claimed Date & Time</th><th>Status</th><th>Actions</th></tr></thead><tbody>{rows.map((r,i)=><tr key={`${r.userId}-${i}`}><td><b>{r.userName}</b><small className="pg-admin-subline">{r.userId}</small></td><td><b>{r.sponsorName||'—'}</b><small className="pg-admin-subline">{r.sponsorId||'—'}</small></td><td>{r.totalPins}</td><td className="pg-admin-money-green">{r.claimedIncome.toFixed(2)} USDT</td><td className="pg-admin-money-gold">{r.unclaimedIncome.toFixed(2)} USDT</td><td>{r.claimedAt?new Date(r.claimedAt).toLocaleString():'—'}</td><td><span className="pg-admin-pill green">{r.status}</span></td><td><button className="pg-admin-action unblock" onClick={()=>openHistory(r.userId)}>View History</button></td></tr>)}</tbody></table>{busy&&<EmptyState text="Loading income records..."/>}{!busy&&!rows.length&&<EmptyState text="No income ledger records found. Totals remain zero until real income entries are recorded."/>}</div>{historyUser&&<div className="pg-admin-income-history"><div className="pg-admin-panel-head"><div><h3>Income history · {historyUser}</h3><p>Individual income credits and claim records</p></div><button className="pg-admin-outline" onClick={()=>setHistoryUser('')}>Close</button></div><div className="pg-admin-table-wrap"><table><thead><tr><th>Source</th><th>Reference</th><th>Amount</th><th>Earned Date</th><th>Claimed Date</th><th>Status</th></tr></thead><tbody>{history.map(h=><tr key={h.id}><td>{h.sourceType}</td><td>{h.sourceReference||'—'}</td><td>{h.amount.toFixed(2)} USDT</td><td>{new Date(h.earnedAt).toLocaleString()}</td><td>{h.claimedAt?new Date(h.claimedAt).toLocaleString():'—'}</td><td>{h.status}</td></tr>)}</tbody></table>{!history.length&&<EmptyState text="No income history entries exist for this member yet."/>}</div></div>}</section>
+}
+function PHHistoryWorkspace(){
+ const [rows,setRows]=useState([]),[search,setSearch]=useState(''),[from,setFrom]=useState(''),[to,setTo]=useState(''),[status,setStatus]=useState(''),[error,setError]=useState('');
+ async function load(){try{const q=new URLSearchParams({search,from,to,status});const r=await fetch(`${API}/admin/ph-requests?${q}`,{headers:adminHeaders()});const d=await r.json();if(!r.ok||!d.success)throw new Error(d.message||'Unable to load PH history.');setRows(d.requests||[]);}catch(e){setError(e.message);}}
+ useEffect(()=>{load();},[search,from,to,status]);
+ return <section className="pg-admin-panel pg-admin-full-panel pg-admin-glow-amber"><div className="pg-admin-panel-head"><div><p className="pg-admin-kicker">PH MANAGEMENT / TRANSACTION HISTORY</p><h2>PH History</h2><p>Track request creation, approval and recipient information.</p></div><span className="pg-admin-count">{rows.length} requests</span></div><DateSearchBar search={search} setSearch={setSearch} from={from} setFrom={setFrom} to={to} setTo={setTo} onRefresh={load} onDownload={()=>downloadReport(`/admin/ph-requests/export.csv?search=${encodeURIComponent(search)}&from=${from}&to=${to}&status=${encodeURIComponent(status)}`,'peergold-ph-history.csv').catch(e=>setError(e.message))} placeholder="Search requester, recipient or PH ID..."/><div className="pg-admin-filter-row"><label>Status <select value={status} onChange={e=>setStatus(e.target.value)}><option value="">All statuses</option><option>Pending</option><option>Pending Approval</option><option>Confirmed</option><option>Approved</option><option>Rejected By Admin</option></select></label></div>{error&&<div className="pg-admin-alert">{error}</div>}<div className="pg-admin-table-wrap"><table><thead><tr><th>PH User ID / Name</th><th>PH Created</th><th>Confirmed / Approved</th><th>Sent To User</th><th>Amount</th><th>Status</th></tr></thead><tbody>{rows.map(r=><tr key={r.id}><td><b>{r.memberName||'Member'}</b><small className="pg-admin-subline">{r.memberId}</small><small className="pg-admin-subline">{r.id}</small></td><td>{r.createdAt?new Date(r.createdAt).toLocaleString():'—'}</td><td>{r.approvedAt?new Date(r.approvedAt).toLocaleString():'—'}</td><td><b>{r.recipientName||'—'}</b><small className="pg-admin-subline">{r.recipientUserId||'Recipient not assigned'}</small></td><td>{r.amount.toFixed(2)} USDT</td><td><span className={`pg-admin-pill ${/reject/i.test(r.status)?'red':/confirm|approv/i.test(r.status)?'green':'amber'}`}>{/Pending Approval|pending/i.test(r.status)?'Pending':/Approved|Confirmed/i.test(r.status)?'Confirmed':r.status}</span></td></tr>)}</tbody></table>{!rows.length&&<EmptyState text="No PH history records match these filters."/>}</div></section>
 }
 
 function Stat({ icon: Icon, label, value, note, accent }) {
@@ -212,7 +242,7 @@ function EmptyState({ text }) { return <div className="pg-admin-empty-state">{te
 
 
 const DEPARTMENT_OPTIONS = [
-  ["members","Members"],["pin_management","PIN Management"],["ph_requests","PH Requests"],
+  ["members","User Management"],["pin_management","PIN Management"],["ph_requests","PH History"],
   ["treasury","Treasury"],["reports","Reports & Analytics"],["system_settings","System Settings"]
 ];
 function AdminRolesWorkspace() {
