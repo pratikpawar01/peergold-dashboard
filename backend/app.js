@@ -51,13 +51,58 @@ app.get("/api/member/me", requireAuth, async (req, res, next) => {
   } catch (error) { next(error); }
 });
 
-app.use((req, res) => res.status(404).json({ success: false, message: "API route not found." }));
-app.use((err, _req, res, _next) => {
-  console.error("PEERGOLD API Error:", err);
-  if (err.code === "ECONNREFUSED" || err.code === "ETIMEDOUT" || err.code === "ENOTFOUND") {
-    return res.status(503).json({ success: false, message: "Database is temporarily unavailable." });
+
+app.use((err, req, res, _next) => {
+  console.error("PEERGOLD API ERROR:", {
+    path: req.originalUrl,
+    message: err.message,
+    code: err.code,
+    status: err.status,
+    responseCode: err.responseCode
+  });
+
+  // Gmail authentication failure
+  if (
+    err.code === "EAUTH" ||
+    [535, 534].includes(Number(err.responseCode))
+  ) {
+    return res.status(503).json({
+      success: false,
+      message: "Email service authentication failed. Please check the Gmail SMTP credentials."
+    });
   }
-  res.status(err.status || 500).json({ success: false, message: err.status ? err.message : "Internal server error." });
+
+  // Email connection failure
+  if (
+    err.code === "ETIMEDOUT" ||
+    err.code === "ECONNECTION" ||
+    err.code === "ESOCKET" ||
+    err.code === "EDNS"
+  ) {
+    return res.status(503).json({
+      success: false,
+      message: "Email service is temporarily unavailable. Please try again."
+    });
+  }
+
+  // Database connection failure
+  if (
+    err.code === "ECONNREFUSED" ||
+    err.code === "ENOTFOUND"
+  ) {
+    return res.status(503).json({
+      success: false,
+      message: "Database connection failed. Please try again."
+    });
+  }
+
+  return res.status(err.status || 500).json({
+    success: false,
+    message: err.status
+      ? err.message
+      : "Internal server error. Please contact support."
+  });
 });
+
 
 module.exports = app;
