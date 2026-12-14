@@ -57,7 +57,8 @@ export default function AdminPanel() {
     if (!admin) return;
     loadData();
     if (admin.role !== "master_admin" && admin.role !== "admin") {
-      const order = [["reports","Overview"],["members","User Management"],["pin_management","PIN Management"],["ph_requests","PH History"],["treasury","Treasury"],["system_settings","System Settings"]];
+      const order = [["reports","Overview"],["members","User Management"],["pin_management","PIN Management"],["ph_requests","PH History"],
+  ["link_swap","Link Swap Management"],["treasury","Treasury"],["system_settings","System Settings"]];
       const first = order.find(([key]) => admin.departments?.includes(key));
       if (first) setPage(first[1]);
     }
@@ -243,6 +244,7 @@ function EmptyState({ text }) { return <div className="pg-admin-empty-state">{te
 
 const DEPARTMENT_OPTIONS = [
   ["members","User Management"],["pin_management","PIN Management"],["ph_requests","PH History"],
+  ["link_swap","Link Swap Management"],
   ["treasury","Treasury"],["reports","Reports & Analytics"],["system_settings","System Settings"]
 ];
 function AdminRolesWorkspace() {

@@ -112,3 +112,50 @@ CREATE TABLE IF NOT EXISTS admin_audit_log (
   details JSONB NOT NULL DEFAULT '{}'::jsonb,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+
+-- Link Swap queues and immutable link history (additive migration).
+ALTER TABLE ph_requests ADD COLUMN IF NOT EXISTS unmatched_balance NUMERIC(18,6);
+UPDATE ph_requests SET unmatched_balance = amount WHERE unmatched_balance IS NULL;
+ALTER TABLE ph_requests ALTER COLUMN unmatched_balance SET DEFAULT 0;
+ALTER TABLE ph_requests ALTER COLUMN unmatched_balance SET NOT NULL;
+CREATE INDEX IF NOT EXISTS ph_requests_swap_queue_idx ON ph_requests(status, created_at DESC) WHERE unmatched_balance > 0;
+
+CREATE TABLE IF NOT EXISTS gh_requests (
+  id VARCHAR(80) PRIMARY KEY,
+  member_id UUID REFERENCES members(id) ON DELETE SET NULL,
+  member_name VARCHAR(120) NOT NULL DEFAULT 'Member',
+  requested_amount NUMERIC(18,6) NOT NULL CHECK (requested_amount > 0),
+  unmatched_balance NUMERIC(18,6) NOT NULL CHECK (unmatched_balance >= 0),
+  priority SMALLINT NOT NULL DEFAULT 0,
+  status VARCHAR(24) NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN','MATCHED','COMPLETED','CANCELLED')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  metadata JSONB NOT NULL DEFAULT '{}'::jsonb
+);
+CREATE INDEX IF NOT EXISTS gh_requests_swap_queue_idx ON gh_requests(priority DESC, created_at ASC) WHERE status='OPEN' AND unmatched_balance > 0;
+
+CREATE TABLE IF NOT EXISTS help_links (
+  id BIGSERIAL PRIMARY KEY,
+  ph_id VARCHAR(80) NOT NULL REFERENCES ph_requests(id),
+  gh_id VARCHAR(80) NOT NULL REFERENCES gh_requests(id),
+  sender_id UUID NOT NULL REFERENCES members(id),
+  receiver_id UUID NOT NULL REFERENCES members(id),
+  amount NUMERIC(18,6) NOT NULL CHECK (amount > 0),
+  slip_url TEXT,
+  status VARCHAR(24) NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING','SLIP_UPLOADED','CONFIRMED','DISPUTED','EXPIRED','SWAPPED')),
+  expires_at TIMESTAMPTZ NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS help_links_status_expiry_idx ON help_links(status, expires_at);
+CREATE INDEX IF NOT EXISTS help_links_created_idx ON help_links(created_at DESC);
+
+CREATE TABLE IF NOT EXISTS link_swap_logs (
+  id BIGSERIAL PRIMARY KEY,
+  actor_email VARCHAR(254) NOT NULL,
+  action VARCHAR(48) NOT NULL,
+  link_id BIGINT,
+  details JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS link_swap_logs_created_idx ON link_swap_logs(created_at DESC);

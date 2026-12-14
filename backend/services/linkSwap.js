@@ -1,0 +1,214 @@
+const { pool, ensureSchema } = require('../db');
+
+const ACTIVE_LINK_STATUSES = ['PENDING', 'SLIP_UPLOADED'];
+const SWAPPABLE_SENDER_STATUSES = ['PENDING', 'SLIP_UPLOADED', 'EXPIRED', 'DISPUTED'];
+const MAX_EXTEND_HOURS = 168;
+
+function requiredId(value, label) {
+  const id = String(value ?? '').trim();
+  if (!id || id.length > 80) throw Object.assign(new Error(`${label} is required.`), { status: 400 });
+  return id;
+}
+function extendHours(value) {
+  const n = value == null ? 24 : Number(value);
+  if (!Number.isInteger(n) || n < 1 || n > MAX_EXTEND_HOURS) {
+    throw Object.assign(new Error('Timer extension must be between 1 and 168 hours.'), { status: 400 });
+  }
+  return n;
+}
+function amountString(value) {
+  const s = String(value ?? '').trim();
+  if (!/^\d+(?:\.\d{1,6})?$/.test(s) || Number(s) <= 0) {
+    throw Object.assign(new Error('Enter a valid positive match amount (up to 6 decimals).'), { status: 400 });
+  }
+  return s;
+}
+async function withTransaction(work) {
+  await ensureSchema();
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const result = await work(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (error) {
+    try { await client.query('ROLLBACK'); } catch (_) {}
+    throw error;
+  } finally { client.release(); }
+}
+async function audit(client, actor, action, linkId, details) {
+  await client.query(
+    `INSERT INTO link_swap_logs(actor_email, action, link_id, details)
+     VALUES ($1,$2,$3,$4::jsonb)`,
+    [actor, action, linkId || null, JSON.stringify(details || {})]
+  );
+}
+async function hasEnough(client, available, needed) {
+  const result = await client.query('SELECT $1::numeric >= $2::numeric AS enough', [available, needed]);
+  return result.rows[0].enough;
+}
+async function refreshPhStatus(client, id) {
+  await client.query(
+    `UPDATE ph_requests SET status = CASE WHEN unmatched_balance <= 0 THEN 'Matched' ELSE 'Approved' END
+     WHERE id=$1`, [id]
+  );
+}
+async function refreshGhStatus(client, id) {
+  await client.query(
+    `UPDATE gh_requests SET status = CASE WHEN unmatched_balance <= 0 THEN 'MATCHED' ELSE 'OPEN' END
+     WHERE id=$1`, [id]
+  );
+}
+
+async function getQueues({ phLimit = 50, ghLimit = 50 } = {}) {
+  await ensureSchema();
+  const [ph, gh, links] = await Promise.all([
+    pool.query(
+      `SELECT p.id,p.member_id,p.member_name,p.amount,p.unmatched_balance,p.status,p.address,p.created_at,
+              m.user_code,m.referral_code
+       FROM ph_requests p LEFT JOIN members m ON m.id=p.member_id
+       WHERE p.status IN ('Approved','Confirmed','PARTIALLY_MATCHED') AND p.unmatched_balance > 0
+       ORDER BY p.created_at DESC LIMIT $1`, [Math.min(Math.max(Number(phLimit) || 50, 1), 200)]
+    ),
+    pool.query(
+      `SELECT g.id,g.member_id,g.member_name,g.requested_amount,g.unmatched_balance,g.priority,g.status,g.created_at,
+              m.user_code,m.referral_code
+       FROM gh_requests g LEFT JOIN members m ON m.id=g.member_id
+       WHERE g.status='OPEN' AND g.unmatched_balance > 0
+       ORDER BY g.priority DESC,g.created_at ASC LIMIT $1`, [Math.min(Math.max(Number(ghLimit) || 50, 1), 200)]
+    ),
+    pool.query(
+      `SELECT l.id,l.ph_id,l.gh_id,l.sender_id,l.receiver_id,l.amount,l.status,l.expires_at,l.created_at,
+              l.slip_url,sp.member_name AS sender_name,gp.member_name AS receiver_name
+       FROM help_links l
+       LEFT JOIN ph_requests sp ON sp.id=l.ph_id
+       LEFT JOIN gh_requests gp ON gp.id=l.gh_id
+       ORDER BY l.created_at DESC LIMIT 100`
+    )
+  ]);
+  return { phRequests: ph.rows, ghRequests: gh.rows, links: links.rows };
+}
+
+async function interceptLink({ phId, ghId, amount, adminEmail, extendHours: hours }) {
+  phId = requiredId(phId, 'PH request'); ghId = requiredId(ghId, 'GH request');
+  const matchAmount = amountString(amount); const timer = extendHours(hours);
+  if (phId === ghId) throw Object.assign(new Error('PH and GH request IDs must be different.'), { status: 400 });
+  return withTransaction(async (client) => {
+    const phResult = await client.query('SELECT * FROM ph_requests WHERE id=$1 FOR UPDATE', [phId]);
+    const ghResult = await client.query('SELECT * FROM gh_requests WHERE id=$1 FOR UPDATE', [ghId]);
+    const ph = phResult.rows[0], gh = ghResult.rows[0];
+    if (!ph) throw Object.assign(new Error('PH request not found.'), { status: 404 });
+    if (!gh) throw Object.assign(new Error('GH request not found.'), { status: 404 });
+    if (!['Approved','Confirmed','PARTIALLY_MATCHED'].includes(ph.status) || !(await hasEnough(client, ph.unmatched_balance, matchAmount))) throw Object.assign(new Error('PH request is not eligible or has insufficient unmatched balance.'), { status: 409 });
+    if (gh.status !== 'OPEN' || !(await hasEnough(client, gh.unmatched_balance, matchAmount))) throw Object.assign(new Error('GH request is not open or has insufficient unmatched balance.'), { status: 409 });
+    if (!ph.member_id || !gh.member_id || ph.member_id === gh.member_id) throw Object.assign(new Error('Sender and receiver must be different valid members.'), { status: 409 });
+    const members = await client.query('SELECT id,status FROM members WHERE id = ANY($1::uuid[]) FOR UPDATE', [[ph.member_id, gh.member_id]]);
+    if (members.rowCount !== 2 || members.rows.some(m => m.status !== 'active')) throw Object.assign(new Error('Both members must exist and be active.'), { status: 409 });
+    await client.query('UPDATE ph_requests SET unmatched_balance=unmatched_balance-$1::numeric WHERE id=$2', [matchAmount, phId]);
+    await client.query('UPDATE gh_requests SET unmatched_balance=unmatched_balance-$1::numeric,priority=0 WHERE id=$2', [matchAmount, ghId]);
+    await refreshPhStatus(client, phId); await refreshGhStatus(client, ghId);
+    const inserted = await client.query(
+      `INSERT INTO help_links(ph_id,gh_id,sender_id,receiver_id,amount,status,expires_at)
+       VALUES($1,$2,$3,$4,$5::numeric,'PENDING',NOW()+($6::int * INTERVAL '1 hour')) RETURNING *`,
+      [phId, ghId, ph.member_id, gh.member_id, matchAmount, timer]
+    );
+    await audit(client, adminEmail, 'INTERCEPT_CREATE', inserted.rows[0].id, { phId, ghId, amount: matchAmount });
+    return { success: true, link: inserted.rows[0] };
+  });
+}
+
+async function swapReceiver({ linkId, newGhId, adminEmail, reason = '', extendHours: hours }) {
+  linkId = requiredId(linkId, 'Link'); newGhId = requiredId(newGhId, 'Replacement GH request');
+  const timer = extendHours(hours);
+  return withTransaction(async (client) => {
+    const lr = await client.query('SELECT * FROM help_links WHERE id=$1 FOR UPDATE', [linkId]);
+    const link = lr.rows[0];
+    if (!link) throw Object.assign(new Error('Link not found.'), { status: 404 });
+    if (!ACTIVE_LINK_STATUSES.includes(link.status)) throw Object.assign(new Error(`Receiver swap is not allowed for ${link.status} links.`), { status: 409 });
+    if (link.gh_id === newGhId) throw Object.assign(new Error('Choose a different GH request.'), { status: 400 });
+    const ids = [link.gh_id, newGhId].sort();
+    const gr = await client.query('SELECT * FROM gh_requests WHERE id = ANY($1::varchar[]) ORDER BY id FOR UPDATE', [ids]);
+    const oldGh = gr.rows.find(x => x.id === link.gh_id), newGh = gr.rows.find(x => x.id === newGhId);
+    if (!oldGh || !newGh) throw Object.assign(new Error('Old or replacement GH request not found.'), { status: 404 });
+    if (newGh.status !== 'OPEN' || !(await hasEnough(client, newGh.unmatched_balance, link.amount))) throw Object.assign(new Error('Replacement GH request is not eligible or has insufficient balance.'), { status: 409 });
+    if (newGh.member_id === link.sender_id) throw Object.assign(new Error('Sender cannot be matched to themselves.'), { status: 409 });
+    await client.query(`UPDATE gh_requests SET unmatched_balance=unmatched_balance+$1::numeric,status='OPEN' WHERE id=$2`, [link.amount, oldGh.id]);
+    await client.query(`UPDATE gh_requests SET unmatched_balance=unmatched_balance-$1::numeric,priority=0 WHERE id=$2`, [link.amount, newGh.id]);
+    await refreshGhStatus(client, newGh.id);
+    await client.query(`UPDATE help_links SET gh_id=$1,receiver_id=$2,expires_at=NOW()+($3::int * INTERVAL '1 hour'),status='PENDING',updated_at=NOW() WHERE id=$4`, [newGh.id,newGh.member_id,timer,link.id]);
+    await audit(client, adminEmail, 'RECEIVER_SWAP', link.id, { oldGhId: oldGh.id, newGhId, oldReceiverId: link.receiver_id, newReceiverId: newGh.member_id, reason: String(reason).slice(0,500) });
+    return { success: true, linkId: link.id, oldReceiverId: link.receiver_id, newReceiverId: newGh.member_id };
+  });
+}
+
+async function swapSender({ linkId, newPhId, adminEmail, blockOldSender = false, reason = '', extendHours: hours }) {
+  linkId = requiredId(linkId, 'Link'); newPhId = requiredId(newPhId, 'Replacement PH request');
+  const timer = extendHours(hours);
+  return withTransaction(async (client) => {
+    const lr = await client.query('SELECT * FROM help_links WHERE id=$1 FOR UPDATE', [linkId]);
+    const old = lr.rows[0];
+    if (!old) throw Object.assign(new Error('Link not found.'), { status: 404 });
+    if (!SWAPPABLE_SENDER_STATUSES.includes(old.status)) throw Object.assign(new Error(`Sender swap is not allowed for ${old.status} links.`), { status: 409 });
+    const ids = [old.ph_id, newPhId].sort();
+    const pr = await client.query('SELECT * FROM ph_requests WHERE id = ANY($1::varchar[]) ORDER BY id FOR UPDATE', [ids]);
+    const oldPh = pr.rows.find(x => x.id === old.ph_id), newPh = pr.rows.find(x => x.id === newPhId);
+    if (!oldPh || !newPh) throw Object.assign(new Error('Old or replacement PH request not found.'), { status: 404 });
+    if (old.ph_id === newPhId) throw Object.assign(new Error('Choose a different PH request.'), { status: 400 });
+    if (!['Approved','Confirmed','PARTIALLY_MATCHED'].includes(newPh.status) || !(await hasEnough(client, newPh.unmatched_balance, old.amount))) throw Object.assign(new Error('Replacement PH request is not eligible or has insufficient balance.'), { status: 409 });
+    if (!newPh.member_id || newPh.member_id === old.receiver_id) throw Object.assign(new Error('Replacement sender cannot be the receiver.'), { status: 409 });
+    // Active/disputed links still hold the old PH reservation. Expired links were
+    // already released by the expiry sweep, so never refund them a second time.
+    if (old.status !== 'EXPIRED') {
+      await client.query('UPDATE ph_requests SET unmatched_balance=unmatched_balance+$1::numeric WHERE id=$2', [old.amount, oldPh.id]);
+      await refreshPhStatus(client, oldPh.id);
+    }
+    await client.query('UPDATE ph_requests SET unmatched_balance=unmatched_balance-$1::numeric WHERE id=$2', [old.amount, newPh.id]);
+    await refreshPhStatus(client, newPh.id);
+
+    // Expiry releases the receiver's GH reservation back to the queue. Re-reserve
+    // it here before assigning a replacement sender.
+    if (old.status === 'EXPIRED') {
+      const ghResult = await client.query('SELECT * FROM gh_requests WHERE id=$1 FOR UPDATE', [old.gh_id]);
+      const gh = ghResult.rows[0];
+      if (!gh || gh.status !== 'OPEN' || !(await hasEnough(client, gh.unmatched_balance, old.amount))) {
+        throw Object.assign(new Error('Receiver GH request no longer has enough available balance for replacement.'), { status: 409 });
+      }
+      await client.query('UPDATE gh_requests SET unmatched_balance=unmatched_balance-$1::numeric,priority=0 WHERE id=$2', [old.amount, old.gh_id]);
+      await refreshGhStatus(client, old.gh_id);
+    }
+    await client.query("UPDATE help_links SET status='SWAPPED' WHERE id=$1", [old.id]);
+    if (blockOldSender) await client.query("UPDATE members SET status='blocked',updated_at=NOW() WHERE id=$1", [old.sender_id]);
+    const inserted = await client.query(
+      `INSERT INTO help_links(ph_id,gh_id,sender_id,receiver_id,amount,status,expires_at)
+       VALUES($1,$2,$3,$4,$5::numeric,'PENDING',NOW()+($6::int * INTERVAL '1 hour')) RETURNING *`,
+      [newPh.id, old.gh_id, newPh.member_id, old.receiver_id, old.amount, timer]
+    );
+    await audit(client, adminEmail, 'SENDER_SWAP', old.id, { replacementLinkId: inserted.rows[0].id, oldPhId: old.ph_id, newPhId, oldSenderId: old.sender_id, newSenderId: newPh.member_id, blockOldSender, reason: String(reason).slice(0,500) });
+    return { success: true, oldLinkId: old.id, newLink: inserted.rows[0] };
+  });
+}
+
+async function sweepExpiredLinks({ limit = 100, adminEmail = 'system' } = {}) {
+  const safeLimit = Math.min(Math.max(Number(limit) || 100, 1), 500);
+  return withTransaction(async (client) => {
+    const expired = await client.query(
+      `SELECT * FROM help_links WHERE status IN ('PENDING','SLIP_UPLOADED') AND expires_at <= NOW()
+       ORDER BY expires_at ASC LIMIT $1 FOR UPDATE SKIP LOCKED`, [safeLimit]
+    );
+    let processed = 0;
+    for (const link of expired.rows) {
+      // Lock queue rows in a consistent PH-then-GH order before releasing reservations.
+      const ph = await client.query('SELECT id FROM ph_requests WHERE id=$1 FOR UPDATE', [link.ph_id]);
+      const gh = await client.query('SELECT id FROM gh_requests WHERE id=$1 FOR UPDATE', [link.gh_id]);
+      if (ph.rowCount) { await client.query('UPDATE ph_requests SET unmatched_balance=unmatched_balance+$1::numeric WHERE id=$2', [link.amount, link.ph_id]); await refreshPhStatus(client, link.ph_id); }
+      if (gh.rowCount) { await client.query("UPDATE gh_requests SET unmatched_balance=unmatched_balance+$1::numeric,status='OPEN',priority=1 WHERE id=$2", [link.amount, link.gh_id]); }
+      await client.query("UPDATE help_links SET status='EXPIRED' WHERE id=$1", [link.id]);
+      await client.query("UPDATE members SET status='blocked',updated_at=NOW() WHERE id=$1", [link.sender_id]);
+      await audit(client, adminEmail, 'LINK_EXPIRED_REQUEUED', link.id, { phId: link.ph_id, ghId: link.gh_id, amount: link.amount, senderBlocked: true });
+      processed++;
+    }
+    return { success: true, processed };
+  });
+}
+
+module.exports = { getQueues, interceptLink, swapReceiver, swapSender, sweepExpiredLinks };

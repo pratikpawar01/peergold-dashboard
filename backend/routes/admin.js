@@ -5,7 +5,7 @@ const { pool, ensureSchema } = require("../db");
 const { createToken, requireAuth, requireAdmin } = require("../auth");
 const router = express.Router();
 
-const DEPARTMENTS = ["members", "pin_management", "ph_requests", "treasury", "reports", "system_settings", "admin_roles"];
+const DEPARTMENTS = ["members", "pin_management", "ph_requests", "treasury", "reports", "system_settings", "admin_roles", "link_swap"];
 function safeEqual(left, right) {
   const a = crypto.createHash("sha256").update(String(left || "")).digest();
   const b = crypto.createHash("sha256").update(String(right || "")).digest();
@@ -234,6 +234,57 @@ router.get("/ph-requests", requireDepartment("ph_requests"), async (req, res, ne
     }
     const result = await pool.query(`SELECT p.id,p.member_id,p.member_name,p.amount,p.status,p.address,p.created_at,p.approved_at,p.rejected_at,p.rejection_reason,p.recipient_member_id,p.recipient_name,rm.full_name AS recipient_full_name,rm.referral_code AS recipient_user_code,m.user_code,m.referral_code FROM ph_requests p LEFT JOIN members m ON m.id=p.member_id LEFT JOIN members rm ON rm.id=p.recipient_member_id ${where.length?'WHERE '+where.join(' AND '):''} ORDER BY p.created_at DESC LIMIT 1000`, values);
     res.json({ success: true, requests: result.rows.map((row) => ({ id: row.id, memberId: row.user_code||row.referral_code||row.member_id, memberName: row.member_name, amount: Number(row.amount), status: row.status, address: row.address, createdAt: row.created_at, approvedAt: row.approved_at, rejectedAt:row.rejected_at, rejectionReason:row.rejection_reason, recipientUserId:row.recipient_user_code||row.recipient_member_id, recipientName:row.recipient_name||row.recipient_full_name||'' })) });
+  } catch (error) { next(error); }
+});
+
+
+// LINK SWAP MANAGEMENT — all financial queue changes run inside PostgreSQL transactions.
+const linkSwap = require('../services/linkSwap');
+router.get('/link-swap/queues', requireDepartment('link_swap'), async (req, res, next) => {
+  try {
+    const data = await linkSwap.getQueues({ phLimit: req.query.phLimit, ghLimit: req.query.ghLimit });
+    res.json({ success: true, ...data });
+  } catch (error) { next(error); }
+});
+router.post('/link-swap/intercept', requireDepartment('link_swap'), async (req, res, next) => {
+  try {
+    const result = await linkSwap.interceptLink({
+      phId: req.body?.phId, ghId: req.body?.ghId, amount: req.body?.amount,
+      adminEmail: req.auth.email, extendHours: req.body?.extendHours
+    });
+    res.status(201).json(result);
+  } catch (error) { next(error); }
+});
+router.post('/link-swap/:linkId/swap-receiver', requireDepartment('link_swap'), async (req, res, next) => {
+  try {
+    const result = await linkSwap.swapReceiver({
+      linkId: req.params.linkId, newGhId: req.body?.newGhId, adminEmail: req.auth.email,
+      reason: req.body?.reason, extendHours: req.body?.extendHours
+    });
+    res.json(result);
+  } catch (error) { next(error); }
+});
+router.post('/link-swap/:linkId/swap-sender', requireDepartment('link_swap'), async (req, res, next) => {
+  try {
+    const result = await linkSwap.swapSender({
+      linkId: req.params.linkId, newPhId: req.body?.newPhId, adminEmail: req.auth.email,
+      blockOldSender: req.body?.blockOldSender === true, reason: req.body?.reason,
+      extendHours: req.body?.extendHours
+    });
+    res.status(201).json(result);
+  } catch (error) { next(error); }
+});
+router.post('/link-swap/expiry-sweep', requireDepartment('link_swap'), async (req, res, next) => {
+  try {
+    const result = await linkSwap.sweepExpiredLinks({ limit: req.body?.limit, adminEmail: req.auth.email });
+    res.json(result);
+  } catch (error) { next(error); }
+});
+router.get('/link-swap/audit', requireDepartment('link_swap'), async (_req, res, next) => {
+  try {
+    await ensureSchema();
+    const result = await pool.query('SELECT id,actor_email,action,link_id,details,created_at FROM link_swap_logs ORDER BY created_at DESC LIMIT 300');
+    res.json({ success: true, events: result.rows });
   } catch (error) { next(error); }
 });
 
