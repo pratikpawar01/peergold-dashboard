@@ -1,16 +1,14 @@
-PEERGOLD SHORT PUBLIC ID PATCH
+PEERGOLD Home Dashboard Refresh
 
-Formats implemented for newly generated records:
-- Member public User ID: PCH- + 6 digits (user_code; internal member UUID is unchanged)
-- PH request ID: PH- + 3 random uppercase letters + 3 digits
-- GH request ID: GH- + 3 random uppercase letters + 3 digits
-- PIN purchase / generated PIN code: PIN- + 6 digits + 2 uppercase letters
-- Transaction ID generator: TX- + 6 digits (available in backend/idGenerator.js; this project currently has no transaction-creation route to wire it into)
+Replace these two files in your project:
+- src/dashboard/Dashboard.jsx
+- src/dashboard/Dashboard.css
 
-Important:
-- Existing UUIDs/long IDs are intentionally preserved. This patch changes IDs generated after deployment; it does not rewrite historical primary keys or foreign-key relationships.
-- Member UUIDs remain internal for authentication and database relations. The short PCH code is the public User ID.
-- Referral codes remain unchanged so existing referral links and sponsor lookups continue to work.
-- Random public IDs are protected by existing unique database constraints. In the extremely unlikely event of a collision, the database rejects that insert rather than creating a duplicate.
+Changes:
+- Removes Welcome Back header on Home.
+- Adds member identity panel with circular avatar, username, full name, user ID, connected wallet.
+- Adds Invite Link card immediately below identity panel.
+- Adds clear spacing between PH Activity and GH Activity.
+- Keeps GH Activity embedded on Home and preserves existing tabs.
 
-Apply by extracting this ZIP into the repository root and preserving the folder structure. Merge/overwrite the listed files only.
+Identity values are read from the existing `user` object; wallet display uses the connected wallet state first, then the wallet address in the user object. No browser-only storage is used for these layout/data changes.
