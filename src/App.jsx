@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import Dashboard from "./dashboard/Dashboard";
 import AdminPanel from "./admin/AdminPanel";
+import EmailOtpVerification from "./auth/EmailOtpVerification";
 import { API, readMemberSession, saveMemberSession, clearMemberSession } from "./lib/api";
 import {
   ArrowRight,
@@ -115,55 +116,38 @@ export default function App() {
   }
 
   
-async function handleVerifyRegistration(event) {
-  event.preventDefault();
-
-  if (!otpChallenge || !/^\d{6}$/.test(otpCode.trim())) {
-    return showFeedback("Enter the six-digit verification code.");
+async function handleVerifyRegistration(code) {
+  if (!otpChallenge || !/^\d{6}$/.test(String(code || "").trim())) {
+    showFeedback("Enter the six-digit verification code.");
+    return { success: false, message: "Enter the six-digit verification code." };
   }
-
-  setIsSubmitting(true);
 
   try {
     const response = await fetch(`${API}/auth/verify-registration`, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        challengeId: otpChallenge.id,
-        code: otpCode.trim(),
-      }),
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ challengeId: otpChallenge.id, code: String(code).trim() }),
     });
-
     const data = await response.json().catch(() => ({}));
-
     if (!response.ok || !data.success || !data.token || !data.user) {
-      showFeedback(
-        data.message || `Verification failed (${response.status}).`
-      );
-      return;
+      const errorMessage = data.message || `Verification failed (${response.status}).`;
+      showFeedback(errorMessage);
+      return { success: false, message: errorMessage };
     }
-
-    const nextSession = {
-      token: data.token,
-      user: data.user,
-    };
-
-    saveMemberSession(nextSession);
-    setSession(nextSession);
-    setOtpChallenge(null);
-    setOtpCode("");
-
-    showFeedback("Email verified. Your account is active.", "success");
-
+    return { success: true, session: { token: data.token, user: data.user } };
   } catch (error) {
-    showFeedback(
-      error?.message || "Could not verify the code. Please try again."
-    );
-  } finally {
-    setIsSubmitting(false);
+    const errorMessage = error?.message || "Could not verify the code. Please try again.";
+    showFeedback(errorMessage);
+    return { success: false, message: errorMessage };
   }
+}
+
+function completeRegistrationVerification(nextSession) {
+  saveMemberSession(nextSession);
+  setSession(nextSession);
+  setOtpChallenge(null);
+  setOtpCode("");
+  showFeedback("Email verified. Your account is active.", "success");
 }
 
   function handleLogout() {
@@ -266,46 +250,13 @@ if (isLoggedIn) {
           )}
 
           {otpChallenge ? (
-            <div className="otp-modal-content">
-              <div className="otp-emblem"><ShieldCheck size={25} /></div>
-              <p className="otp-kicker">PEERGOLD ACCOUNT SECURITY</p>
-              <h2 className="otp-title">Verify your email</h2>
-              <p className="otp-description">
-                We sent a six-digit security code to <strong>{otpChallenge.email}</strong>.
-                Enter it below to activate your member account.
-              </p>
-              <div className="otp-countdown" aria-live="polite">
-                <span className="otp-countdown-label">CODE EXPIRES IN</span>
-                <strong>{String(Math.floor(otpSecondsLeft / 60)).padStart(2, "0")}:{String(otpSecondsLeft % 60).padStart(2, "0")}</strong>
-              </div>
-              <form onSubmit={handleVerifyRegistration} noValidate>
-                <label className="field-label" htmlFor="registrationOtp">Six-digit verification code</label>
-                <div className="input-wrap otp-input-wrap">
-                  <ShieldCheck size={18}/>
-                  <input
-                    id="registrationOtp"
-                    inputMode="numeric"
-                    autoComplete="one-time-code"
-                    maxLength={6}
-                    placeholder="• • • • • •"
-                    value={otpCode}
-                    onChange={e => setOtpCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
-                    disabled={otpSecondsLeft === 0}
-                  />
-                </div>
-                {otpSecondsLeft === 0 && (
-                  <p className="otp-expired">This code has expired. Return to registration to request a new code.</p>
-                )}
-                {message && <div className="form-message" role="status" data-message-type={messageType}>{message}</div>}
-                <button className="submit-button" type="submit" disabled={isSubmitting || otpSecondsLeft === 0}>
-                  {isSubmitting ? "Verifying..." : "Verify email & activate account"}<ArrowRight size={18}/>
-                </button>
-                <button className="bottom-switch otp-back" type="button" onClick={()=>{setOtpChallenge(null);setOtpCode("");setMessage("");}}>
-                  Back to registration
-                </button>
-              </form>
-              <p className="otp-secure-note"><LockKeyhole size={13}/> Never share your code. PEERGOLD will never ask for it.</p>
-            </div>
+            <EmailOtpVerification
+              email={otpChallenge.email}
+              challengeId={otpChallenge.id}
+              onVerify={handleVerifyRegistration}
+              onVerified={completeRegistrationVerification}
+              onBack={() => { setOtpChallenge(null); setOtpCode(""); setMessage(""); }}
+            />
           ) : <form onSubmit={handleSubmit} noValidate>
             {isSignup && (
               <>

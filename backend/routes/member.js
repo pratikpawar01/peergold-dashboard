@@ -72,7 +72,12 @@ router.get('/team-overview', async (req,res,next)=>{
       return {level,requiredActiveDirects:required,unlocked,memberCount:rows.length,activeMembers:rows.filter(m=>m.status==='active').length,totalInvestment:rows.reduce((s,m)=>s+m.total_investment,0),levelIncome:rows.reduce((s,m)=>s+m.level_income,0),members:rows};
     });
     const totals=income.rows[0]||{};
-    res.json({success:true,team:{members,levels,totalMembers:members.length,directMembers:members.filter(m=>m.level===1).length,activeDirectMembers:members.filter(m=>m.level===1 && m.status==='active').length,activeMembers:members.filter(m=>m.status==='active').length,unlockedLevels:levels.filter(l=>l.unlocked).length},income:Object.fromEntries(Object.entries(totals).map(([k,v])=>[k,Number(v||0)])),levelUnlockDirects:settings.levelUnlockDirects||[1,2,3,4,5,6,7,8,9,10]});
+    const working=await pool.query(`SELECT
+      COALESCE((SELECT SUM(amount) FROM member_income_ledger WHERE member_id=$1 AND source_type='WORKING_INCOME' AND status='unclaimed'),0)::numeric AS earned,
+      COALESCE((SELECT SUM(requested_amount) FROM gh_requests WHERE member_id=$1 AND gh_type='WORKING_INCOME' AND status<>'CANCELLED'),0)::numeric AS requested`,[memberId]);
+    const workingIncome={earned:Number(working.rows[0].earned),used:Number(working.rows[0].requested),available:Math.max(0,Number(working.rows[0].earned)-Number(working.rows[0].requested))};
+    workingIncome.eligibleRequests=Math.floor((workingIncome.available+0.000001)/100);
+    res.json({success:true,workingIncome,team:{members,levels,totalMembers:members.length,directMembers:members.filter(m=>m.level===1).length,activeDirectMembers:members.filter(m=>m.level===1 && m.status==='active').length,activeMembers:members.filter(m=>m.status==='active').length,unlockedLevels:levels.filter(l=>l.unlocked).length},income:Object.fromEntries(Object.entries(totals).map(([k,v])=>[k,Number(v||0)])),levelUnlockDirects:settings.levelUnlockDirects||[1,2,3,4,5,6,7,8,9,10]});
   } catch(error){next(error);}
 });
 
@@ -116,10 +121,10 @@ router.get('/activity', async (req, res, next) => {
       for (const installment of [1,2]) {
         const days = installment === 1 ? 8 : 16;
         await pool.query(`INSERT INTO gh_requests(id,member_id,member_name,requested_amount,unmatched_balance,status,metadata,gh_type,eligible_at,source_ph_id,source_installment)
-          VALUES($1,$2,$3,$4,$4,'SCHEDULED',jsonb_build_object('source','PH_USER','practiceMode',true,'simulatedPayment',true,'simulatedAmount',$4::numeric),'PH_USER',$5+($6::int*INTERVAL '1 day'),$7,$8)
+          VALUES($1,$2,$3,$4,$4,'SCHEDULED',jsonb_build_object('source','PH_USER','practiceMode',true,'simulatedPayment',true,'simulatedAmount',$4::numeric),'PH_USER',$5::timestamptz + make_interval(days => $6::int),$7,$8)
           ON CONFLICT (source_ph_id,source_installment) WHERE source_ph_id IS NOT NULL DO NOTHING`,
           [generateId('GH'),paidPh.member_id,paidPh.member_name,paidPh.amount,paidPh.payment_sent_at,days,paidPh.id,installment]);
-        await pool.query(`UPDATE gh_requests SET eligible_at=$1+($2::int*INTERVAL '1 day')
+        await pool.query(`UPDATE gh_requests SET eligible_at=$1::timestamptz + make_interval(days => $2::int)
           WHERE source_ph_id=$3 AND source_installment=$4 AND status IN ('SCHEDULED','OPEN')
             AND NOT EXISTS (SELECT 1 FROM help_links l WHERE l.gh_id=gh_requests.id AND l.status NOT IN ('SWAPPED','EXPIRED'))`,
           [paidPh.payment_sent_at,days,paidPh.id,installment]);
@@ -173,18 +178,35 @@ router.get('/activity', async (req, res, next) => {
                   ORDER BY l.created_at DESC`, [memberId]),
       pool.query(`SELECT t.id,t.pin_id,t.transferred_at,t.status,sm.user_code AS sender_user_id,rm.user_code AS receiver_user_id,sm.full_name AS sender_name,rm.full_name AS receiver_name FROM pin_transfer_logs t JOIN members sm ON sm.id=t.sender_member_id JOIN members rm ON rm.id=t.receiver_member_id WHERE t.sender_member_id=$1 OR t.receiver_member_id=$1 ORDER BY t.transferred_at DESC LIMIT 100`,[memberId])
     ]);
-    const ghActivity = gh.rows.filter(row => row.gh_type === 'PH_USER' && row.status !== 'COMPLETED' && row.status !== 'CANCELLED').map(row => ({
+    // Keep the two GH systems separate: PH_USER is the time-based Day 8/16
+    // entitlement tracker; WORKING_INCOME belongs only to My Team income requests.
+    const timeBasedGhRows = gh.rows.filter(row => row.gh_type === 'PH_USER');
+    const workingIncomeGhRows = gh.rows.filter(row => row.gh_type === 'WORKING_INCOME');
+    const ghActivity = timeBasedGhRows.filter(row => row.status !== 'COMPLETED' && row.status !== 'CANCELLED').map(row => ({
       id: row.id, phId: row.source_ph_id || '—', sequence: Number(row.source_installment || 0),
       amount: Number(row.requested_amount || 0), ghUserId: new Date(row.eligible_at).getTime() <= Date.now() ? (row.gh_user_id || '') : '', ghUsername: new Date(row.eligible_at).getTime() <= Date.now() ? (row.gh_username || '') : '', ghWallet: new Date(row.eligible_at).getTime() <= Date.now() ? (row.gh_wallet_address || '') : '',
       dueAt: row.eligible_at, deadlineAt: new Date(new Date(row.eligible_at).getTime() + 24*60*60*1000).toISOString(),
       status: row.activity_status
     }));
-    const ghHistory = gh.rows.filter(row => row.gh_type === 'PH_USER' && row.status === 'COMPLETED').map(row => ({
+    const ghHistory = timeBasedGhRows.filter(row => row.status === 'COMPLETED').map(row => ({
       id: row.id, phId: row.source_ph_id || '—', sequence: Number(row.source_installment || 0),
       amount: Number(row.requested_amount || 0), ghUserId: row.gh_user_id || '', ghUsername: row.gh_username || '', ghWallet: row.gh_wallet_address || '',
       completedAt: row.metadata?.receiverConfirmedAt || row.completed_at || row.metadata?.simulatedCompletedAt || null
     }));
-    res.json({ success:true, pins:pins.rows, phRequests:ph.rows, phHistory:ph.rows.filter(row => row.payment_sent_at && ['Payment Sent','SUCCESSFUL'].includes(row.status)), ghRequests:gh.rows, ghActivity, ghHistory, matchedLinks:matchedLinks.rows, pinTransfers:pinTransfers.rows, pinCountToday:counts.rows[0].today, walletAddress:wallet.rows[0]?.wallet_address||'' });
+    res.json({
+      success:true,
+      pins:pins.rows,
+      phRequests:ph.rows,
+      phHistory:ph.rows.filter(row => row.payment_sent_at && ['Payment Sent','SUCCESSFUL'].includes(row.status)),
+      ghRequests:workingIncomeGhRows,
+      timeBasedGhRequests:timeBasedGhRows,
+      ghActivity,
+      ghHistory,
+      matchedLinks:matchedLinks.rows,
+      pinTransfers:pinTransfers.rows,
+      pinCountToday:counts.rows[0].today,
+      walletAddress:wallet.rows[0]?.wallet_address||''
+    });
   } catch (error) { next(error); }
 });
 
@@ -265,10 +287,26 @@ router.post('/ph-requests/:id/payment-sent', async (req,res,next)=>{
     if(ph.metadata?.pinId) await client.query(`UPDATE pin_purchases SET status='CONSUMED' WHERE id=$1 AND member_id=$2`,[ph.metadata.pinId,req.auth.sub]);
     for(const installment of [1,2]){
       const days=installment===1?8:16;
-      await client.query(`INSERT INTO gh_requests(id,member_id,member_name,requested_amount,unmatched_balance,status,metadata,gh_type,eligible_at,source_ph_id,source_installment)
-        SELECT $4,m.id,m.full_name,p.amount,p.amount,'SCHEDULED',jsonb_build_object('source','PH_USER','practiceMode',true,'simulatedPayment',true,'sourcePhId',p.id,'installment',$5::int),'PH_USER',p.payment_sent_at+($6::int*INTERVAL '1 day'),p.id,$5
-        FROM ph_requests p JOIN members m ON m.id=p.member_id WHERE p.id=$1
-        ON CONFLICT (source_ph_id,source_installment) WHERE source_ph_id IS NOT NULL DO NOTHING`,[ph.id,req.auth.sub,ph.amount,generateId('GH'),installment,days]);
+      await client.query(`INSERT INTO gh_requests(
+          id,member_id,member_name,requested_amount,unmatched_balance,status,metadata,
+          gh_type,eligible_at,source_ph_id,source_installment
+        )
+        SELECT
+          $1,m.id,m.full_name,p.amount,p.amount,'SCHEDULED',
+          jsonb_build_object(
+            'source','PH_USER','practiceMode',true,'simulatedPayment',true,
+            'sourcePhId',p.id,'installment',$3::int
+          ),
+          'PH_USER',
+          p.payment_sent_at + make_interval(days => $4::int),
+          p.id,$3::int
+        FROM ph_requests p
+        JOIN members m ON m.id=p.member_id
+        WHERE p.id=$2
+        ON CONFLICT (source_ph_id,source_installment)
+          WHERE source_ph_id IS NOT NULL
+        DO NOTHING`,
+        [generateId('GH'),ph.id,installment,days]);
     }
     await client.query('COMMIT');
     res.json({success:true,practiceMode:true,message:'Simulated PH payment recorded. Two GH entitlements were scheduled for Day 8 and Day 16. No blockchain transfer occurred.'});
@@ -320,15 +358,26 @@ router.post('/gh-requests', async (req,res,next) => {
   const client=await pool.connect();
   try {
     await ensureSchema(); await client.query('BEGIN');
+    const quantity=Number(req.body?.quantity ?? 1);
+    if(!Number.isInteger(quantity)||quantity<1||quantity>100) throw fail('Choose between 1 and 100 GH requests.');
     const member=await client.query('SELECT full_name,status FROM members WHERE id=$1 FOR UPDATE',[req.auth.sub]);
-    if(!member.rowCount||member.rows[0].status!=='active')throw fail('Active member account required.',403);
-    const earned=await client.query(`SELECT COALESCE(SUM(amount),0)::numeric AS total FROM member_income_ledger WHERE member_id=$1 AND status='unclaimed'`,[req.auth.sub]);
+    if(!member.rowCount||member.rows[0].status!=='active') throw fail('Active member account required.',403);
+    const earned=await client.query(`SELECT COALESCE(SUM(amount),0)::numeric AS total FROM member_income_ledger WHERE member_id=$1 AND source_type='WORKING_INCOME' AND status='unclaimed'`,[req.auth.sub]);
     const reserved=await client.query(`SELECT COALESCE(SUM(requested_amount),0)::numeric AS total FROM gh_requests WHERE member_id=$1 AND gh_type='WORKING_INCOME' AND status<>'CANCELLED'`,[req.auth.sub]);
     const available=Number(earned.rows[0].total)-Number(reserved.rows[0].total);
-    if(available<100){await client.query('ROLLBACK');return res.status(409).json({success:false,message:`You need 100 USDT of eligible unclaimed income. Current available income: ${Math.max(0,available).toFixed(2)} USDT.`});}
-    const requestId=id('GH');
-    const result=await client.query(`INSERT INTO gh_requests(id,member_id,member_name,requested_amount,unmatched_balance,status,metadata,gh_type,eligible_at) VALUES($1,$2,$3,100,100,'OPEN',$4::jsonb,'WORKING_INCOME',NOW()) RETURNING id,requested_amount,unmatched_balance,status,created_at,eligible_at,gh_type`,[requestId,req.auth.sub,member.rows[0].full_name,JSON.stringify({practiceMode:true,memberSubmitted:true,source:'WORKING_INCOME'})]);
-    await client.query('COMMIT'); res.status(201).json({success:true,request:result.rows[0],message:'100 USDT Working Income GH request created.'});
+    const eligible=Math.floor((available+0.000001)/100);
+    if(quantity>eligible) throw fail(`You can currently request ${eligible} GH request(s). Available Working Income: ${Math.max(0,available).toFixed(2)} USDT.`,409);
+    const created=[];
+    for(let i=0;i<quantity;i++){
+      const requestId=id('GH');
+      const result=await client.query(`INSERT INTO gh_requests(id,member_id,member_name,requested_amount,unmatched_balance,status,metadata,gh_type,eligible_at)
+        VALUES($1,$2,$3,100,100,'OPEN',$4::jsonb,'WORKING_INCOME',NOW())
+        RETURNING id,requested_amount,unmatched_balance,status,created_at,eligible_at,gh_type`,
+        [requestId,req.auth.sub,member.rows[0].full_name,JSON.stringify({practiceMode:true,memberSubmitted:true,source:'WORKING_INCOME'})]);
+      created.push(result.rows[0]);
+    }
+    await client.query('COMMIT');
+    res.status(201).json({success:true,requests:created,requestCount:created.length,message:`${created.length} Working Income GH request(s) created at 100 USDT each.`});
   } catch(error){try{await client.query('ROLLBACK');}catch(_){} next(error);} finally{client.release();}
 });
 

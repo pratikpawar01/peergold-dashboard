@@ -274,6 +274,12 @@ router.get('/link-swap/queues', requireDepartment('link_swap'), async (req, res,
     res.json({ success: true, ...data });
   } catch (error) { next(error); }
 });
+router.post('/link-swap/assign-batch', requireDepartment('link_swap'), async (req,res,next)=>{
+  try {
+    const result=await linkSwap.assignBatch({phIds:req.body?.phIds,ghIds:req.body?.ghIds,adminEmail:req.auth.email});
+    res.status(201).json({...result,message:`${result.assignedCount} link(s) assigned at 100 USDT each.`});
+  } catch(error){next(error);}
+});
 router.post('/link-swap/intercept', requireDepartment('link_swap'), async (req, res, next) => {
   try {
     const result = await linkSwap.interceptLink({

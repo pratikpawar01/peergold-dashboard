@@ -41,7 +41,7 @@ export default function Dashboard({ user, onLogout }) {
   const [ghActivity, setGhActivity] = useState([]);
   const [ghHistory, setGhHistory] = useState([]);
   const [ghView, setGhView] = useState("Active");
-  const [ghAmount, setGhAmount] = useState("100");
+  const [ghQuantity, setGhQuantity] = useState(1);
   const [ghMessage, setGhMessage] = useState("");
   const [phSendRequest, setPhSendRequest] = useState(null);
   const [phMessage, setPhMessage] = useState("");
@@ -180,7 +180,6 @@ export default function Dashboard({ user, onLogout }) {
   const nav = [
     { label: "Home", icon: "home" },
     { label: "My Team", icon: "users" },
-    { label: "History", icon: "clock" },
     { label: "PIN Shop", icon: "pin" },
     { label: "Profile", icon: "user" },
     { label: "Wallet", icon: "wallet" }
@@ -215,9 +214,10 @@ export default function Dashboard({ user, onLogout }) {
   const createGHRequest = async (event) => {
     event.preventDefault();
     try {
-      const result = await apiRequest("/member/gh-requests", { method: "POST", body: JSON.stringify({ amount: ghAmount }) });
-      await loadMemberActivity();
-      setGhMessage(result.message || "Practice GH request created.");
+      const result = await apiRequest("/member/gh-requests", { method: "POST", body: JSON.stringify({ quantity: Number(ghQuantity) }) });
+      await Promise.all([loadMemberActivity(), loadTeamOverview()]);
+      setGhMessage(result.message || "Working Income GH request created.");
+      setGhQuantity(1);
     } catch (error) { setGhMessage(error.message); }
   };
 
@@ -402,11 +402,11 @@ export default function Dashboard({ user, onLogout }) {
                     const first = links[0];
                     const deadline = request.paymentDeadline ? new Date(request.paymentDeadline).getTime() : null;
                     const remaining = deadline ? Math.max(0, deadline - istNow.getTime()) : null;
-                    const timer = remaining == null ? "Waiting for complete link assignment" : `${Math.floor(remaining/3600000)}h ${Math.floor(remaining%3600000/60000)}m ${Math.floor(remaining%60000/1000)}s`;
+                    
                     return <div className="pg-ph-payment-details">
                       <div className="pg-ph-detail-block"><span>PH PAYMENT AMOUNT</span><strong className="pg-ph-amount">{money(request.amount || 100)}</strong></div>
                       {first && request.paymentDeadline ? <div className="pg-ph-recipient-details"><strong>Assigned GH recipient</strong><span>GH User ID: {first.receiver_user_id || "—"}</span><span>GH Username: {first.receiver_name || "—"}</span><span>Wallet: {first.receiver_wallet || "System wallet"}</span></div> : <div className="pg-ph-simulation-note"><Icon name="clock" size={17}/><div><strong>Waiting for link assignment</strong><small>Recipient details and the 24-hour payment deadline appear after the full 100 USDT PH amount is assigned.</small></div></div>}
-                      {request.paymentDeadline && <div className="pg-ph-simulation-note"><Icon name="timer" size={17}/><div><strong>PH payment deadline: {timer}</strong><small>Send the full 100 USDT within 24 hours after recipient details are displayed. If the deadline expires, this PH request expires and its PIN is burned.</small></div></div>}
+                      {request.paymentDeadline && <div className="pg-ph-simulation-note"><Icon name="timer" size={17}/><div><strong>24h PH payment window</strong><small>Complete the 100 USDT payment within 24 hours after recipient details are assigned.</small></div></div>}
                       {first && request.paymentDeadline && remaining > 0 && <button type="button" className="pg-gold-button" onClick={() => setPhSendRequest({id:request.id,address:first.receiver_wallet,amount:request.amount})}>Send 100 USDT</button>}
                     </div>;
                   })()}
@@ -442,7 +442,7 @@ export default function Dashboard({ user, onLogout }) {
             <div className="pg-gh-head">
               <div className="pg-gh-heading-copy">
                 <span className="pg-gh-heading-icon"><Icon name="clock" size={20}/></span>
-                <div><p className="pg-eyebrow">GET HELP TRACKER</p><h2 id="pg-gh-activity-title">GH Activity</h2><p>Track the two GH entitlements linked to each completed PH payment.</p></div>
+                <div><p className="pg-eyebrow">GET HELP TRACKER</p><h2 id="pg-gh-activity-title">GH Activity</h2><p>Track only time-based GH entitlements linked to completed PH payments.</p></div>
               </div>
               <span className="pg-gh-cycle-tag">2 GH CYCLES · 8 / 16 DAYS</span>
             </div>
@@ -479,25 +479,19 @@ export default function Dashboard({ user, onLogout }) {
                   const actionLabel = status === "MATCHED" || status === "DUE" ? timer(deadline || (due ? due+86400000 : null)) : status === "OVERDUE" ? "Window expired" : "Starts when due";
                   return <article className="pg-gh-record" key={row.id || `${row.phId}-${row.sequence}`}>
                     <div className="pg-gh-record-top"><div className="pg-gh-record-index">{String(index+1).padStart(2,"0")}</div><div className="pg-gh-record-title"><span>{`GH ENTITLEMENT ${row.sequence || (index%2+1)}`}</span><strong>{row.phId || "PH ID pending"}</strong></div><span className={`pg-gh-status-pill status-${status.toLowerCase()}`}>{status.replaceAll("_"," ")}</span></div>
-                    {status !== "UPCOMING" && <div className="pg-gh-member-details"><div><small>GH USER ID</small><strong>{row.ghUserId || "Awaiting GH payer"}</strong></div><div><small>GH USERNAME</small><strong>{row.ghUsername || "Not assigned yet"}</strong></div>{row.ghWallet && <div><small>GH WALLET ADDRESS</small><strong>{row.ghWallet}</strong></div>}</div>}
+                    {status !== "UPCOMING" && <div className="pg-gh-member-details"><div><small>PH USER ID</small><strong>{row.ghUserId || "Awaiting PH sender"}</strong></div><div><small>PH USERNAME</small><strong>{row.ghUsername || "Not assigned yet"}</strong></div>{row.ghWallet && <div><small>PH WALLET ADDRESS</small><strong>{row.ghWallet}</strong></div>}</div>}
                     <div className="pg-gh-countdowns"><div className="pg-gh-countdown-box"><span><Icon name="calendar-clock" size={14}/> {row.sequence === 2 ? "16-DAY SCHEDULE" : "8-DAY SCHEDULE"}</span><strong>{dueLabel}</strong><small>{status === "UPCOMING" ? "Time until this GH is due" : "Scheduled release"}</small></div><div className="pg-gh-countdown-box pg-gh-countdown-deadline"><span><Icon name="timer" size={14}/> 24-HOUR ACTION WINDOW</span><strong>{actionLabel}</strong><small>{status === "MATCHED" || status === "DUE" ? "24-hour window after due time" : status === "OVERDUE" ? "24-hour window has ended" : "Begins when GH becomes due"}</small></div></div>
                     {status === "MATCHED" && <button type="button" className="pg-gold-button pg-gh-received-button" onClick={() => confirmGHReceived(row.id)}>Confirm GH Received · 100 USDT</button>}
                   </article>;
                 }) : <div className="pg-gh-empty-state"><span><Icon name="calendar-check" size={24}/></span><strong>No active GH schedules</strong><p>Your two GH records will appear here after an eligible PH payment is recorded as sent.</p></div>}
               </div> : <div className="pg-gh-history-list">
-                {ghHistory.length ? ghHistory.map((row,index)=><article className="pg-gh-history-card" key={row.id || index}><span className="pg-gh-history-icon"><Icon name="check" size={18}/></span><div className="pg-gh-history-info"><strong>{row.phId || "PH record"} <span>· GH {row.sequence || "—"}</span></strong><small>{row.ghUserId || "—"} · {row.ghUsername || "Member"}</small>{row.ghWallet && <small>Wallet: {row.ghWallet}</small>}<small>Received {formatPHDate(row.completedAt)}</small></div><span className="pg-gh-status-pill status-completed">COMPLETED</span></article>) : <div className="pg-gh-empty-state"><span><Icon name="history" size={24}/></span><strong>No completed GH yet</strong><p>Completed simulated GH records will be listed here with their matching member details.</p></div>}
+                {ghHistory.length ? ghHistory.map((row,index)=><article className="pg-gh-history-card" key={row.id || index}><span className="pg-gh-history-icon"><Icon name="check" size={18}/></span><div className="pg-gh-history-info"><strong>{row.phId || "PH record"} <span>· GH {row.sequence || "—"}</span></strong><small>PH: {row.ghUserId || "—"} · {row.ghUsername || "Member"}</small>{row.ghWallet && <small>PH Wallet: {row.ghWallet}</small>}<small>Received {formatPHDate(row.completedAt)}</small></div><span className="pg-gh-status-pill status-completed">COMPLETED</span></article>) : <div className="pg-gh-empty-state"><span><Icon name="history" size={24}/></span><strong>No completed GH yet</strong><p>Completed simulated GH records will be listed here with their matching member details.</p></div>}
               </div>}
             </div>
             {ghMessage && <p className="pg-wallet-message" role="status">{ghMessage}</p>}
             <p className="pg-gh-footnote"><Icon name="shield" size={15}/> Timers use recorded backend timestamps. History shows GH entitlements completed through the practice payment simulation.</p>
           </section>
         </>}
-
-        {page === "History" && <section className="pg-page-panel">
-          <p className="pg-eyebrow">ACCOUNT RECORDS</p><h2>History</h2>
-          <p className="pg-subheading">Your three separate commission histories are available in My Team alongside your 10-level network overview.</p>
-          <button className="pg-gold-button" onClick={()=>setPage("My Team")}>Open My Team <Icon name="arrow" size={17}/></button>
-        </section>}
 
                 {page === "My Team" && <section className="pg-page-panel pg-team-page">
           <div className="pg-section-heading"><div><p className="pg-eyebrow">NETWORK OVERVIEW</p><h2>My team</h2><p className="pg-subheading">Track your downline, level unlock progress and all three income categories.</p></div><button className="pg-admin-outline" onClick={loadTeamOverview}>Refresh</button></div>
@@ -534,9 +528,19 @@ export default function Dashboard({ user, onLogout }) {
               </div>):<div className="pg-empty-state"><b>No members in Level {level.level}</b><p>New downline members will appear here when they join.</p></div>}</div>}
             </article>)}</div>}
           </section>
-          <section className="pg-page-panel pg-gh-practice-panel">
-            <p className="pg-eyebrow">GET HELP QUEUE / PRACTICE</p><h3>Create GH Request</h3><p className="pg-subheading">Create a database-backed practice GH request. It will appear in Admin → Link Swap Management.</p>
-            <form className="pg-withdraw-form" onSubmit={createGHRequest}><label htmlFor="gh-amount">Requested amount (USDT)</label><input id="gh-amount" type="number" min="0.000001" max="1000000" step="0.000001" required value={ghAmount} onChange={e=>setGhAmount(e.target.value)}/><button type="submit" className="pg-gold-button">Create practice GH request</button></form>
+          <section className="pg-page-panel pg-working-income-panel">
+            <div className="pg-section-heading"><div><p className="pg-eyebrow">WORKING INCOME</p><h3>Working Income Withdrawal</h3><p className="pg-subheading">Every 100 USDT of eligible Working Income unlocks one GH request of 100 USDT. PH-linked Day 8 / Day 16 GH entitlements are tracked separately in GH Activity.</p></div><span className="pg-demo-tag">100 USDT / REQUEST</span></div>
+            <div className="pg-working-income-metrics">
+              <article><span>TOTAL WORKING INCOME</span><strong>{money(teamOverview.workingIncome?.earned||0)}</strong></article>
+              <article><span>ALREADY USED / REQUESTED</span><strong>{money(teamOverview.workingIncome?.used||0)}</strong></article>
+              <article><span>AVAILABLE WORKING INCOME</span><strong>{money(teamOverview.workingIncome?.available||0)}</strong></article>
+              <article><span>ELIGIBLE GH REQUESTS</span><strong>{teamOverview.workingIncome?.eligibleRequests||0}</strong></article>
+            </div>
+            <form className="pg-working-income-form" onSubmit={createGHRequest}>
+              <div><label htmlFor="gh-quantity">Number of GH requests</label><input id="gh-quantity" type="number" min="1" max={Math.max(1,teamOverview.workingIncome?.eligibleRequests||1)} step="1" value={ghQuantity} onChange={e=>setGhQuantity(Math.max(1,Number(e.target.value)||1))}/><small>Each request is fixed at 100 USDT. Maximum currently eligible: {teamOverview.workingIncome?.eligibleRequests||0}.</small></div>
+              <div className="pg-working-income-total"><span>REQUEST TOTAL</span><strong>{money(Number(ghQuantity)*100)}</strong></div>
+              <button type="submit" className="pg-gold-button" disabled={!(teamOverview.workingIncome?.eligibleRequests>0)||ghQuantity>(teamOverview.workingIncome?.eligibleRequests||0)}>Request GH</button>
+            </form>
             {ghMessage&&<p className="pg-wallet-message" role="status">{ghMessage}</p>}
             <div className="pg-pin-record-list">{ghRequests.map(row=><div className="pg-pin-record" key={row.id}><span className="pg-pin-record-icon"><Icon name="users"/></span><div><strong>{row.id}</strong><small>{new Date(row.createdAt).toLocaleString()} · {row.unmatched.toFixed(2)} USDT unmatched</small></div><span className="pg-pin-pending">{row.status}</span></div>)}</div>
           </section>

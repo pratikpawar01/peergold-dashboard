@@ -1,14 +1,18 @@
-PEERGOLD Home Dashboard Refresh
+PEERGOLD - PH / GH eligible_at timestamp fix
 
-Replace these two files in your project:
-- src/dashboard/Dashboard.jsx
-- src/dashboard/Dashboard.css
+Replace:
+  backend/routes/member.js
 
-Changes:
-- Removes Welcome Back header on Home.
-- Adds member identity panel with circular avatar, username, full name, user ID, connected wallet.
-- Adds Invite Link card immediately below identity panel.
-- Adds clear spacing between PH Activity and GH Activity.
-- Keeps GH Activity embedded on Home and preserves existing tabs.
+This patch explicitly constructs a timestamptz for scheduled GH eligibility timestamps
+in the member activity backfill and simulated PH payment transaction. It uses
+PostgreSQL make_interval(days => ...) added to a timestamp, rather than assigning
+an interval value directly to eligible_at.
 
-Identity values are read from the existing `user` object; wallet display uses the connected wallet state first, then the wallet address in the user object. No browser-only storage is used for these layout/data changes.
+After replacement:
+1. Stop the backend terminal with Ctrl+C.
+2. Restart the backend using your normal command (for example: node server.js).
+3. Refresh localhost and open the member activity screen.
+4. Check the backend terminal for any remaining SQL error before retrying payment.
+
+No database reset or deletion is required. This is a practice-mode code fix; test
+against your local database before considering the workflow complete.
