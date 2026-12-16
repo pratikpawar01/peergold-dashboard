@@ -55,13 +55,25 @@ async function refreshPhStatus(client, id) {
 }
 async function refreshGhStatus(client, id) {
   await client.query(
-    `UPDATE gh_requests SET status = CASE WHEN unmatched_balance <= 0 THEN 'MATCHED' ELSE 'OPEN' END
+    `UPDATE gh_requests SET status = CASE WHEN status='COMPLETED' THEN 'COMPLETED' WHEN unmatched_balance <= 0 THEN 'MATCHED' ELSE 'OPEN' END
      WHERE id=$1`, [id]
   );
 }
 
 async function getQueues({ phLimit = 50, ghLimit = 50 } = {}) {
   await ensureSchema();
+  await pool.query(`WITH expired AS (
+      UPDATE ph_requests SET status='EXPIRED',expired_at=NOW(),unmatched_balance=0,
+        metadata=metadata || jsonb_build_object('expiryReason','PH_PAYMENT_WINDOW_EXPIRED','expiredAt',NOW())
+      WHERE payment_sent_at IS NULL AND expired_at IS NULL AND ph_payment_deadline_at IS NOT NULL AND ph_payment_deadline_at<NOW()
+      RETURNING id,member_id,metadata
+    ), burned AS (
+      UPDATE pin_purchases pp SET status='BURNED' FROM expired e
+      WHERE pp.id=e.metadata->>'pinId' AND pp.member_id=e.member_id AND pp.status='REQUESTED'
+      RETURNING pp.id
+    )
+    UPDATE help_links l SET status='EXPIRED',updated_at=NOW() FROM expired e
+    WHERE l.ph_id=e.id AND l.status IN ('PENDING','SLIP_UPLOADED')`);
   await pool.query("UPDATE gh_requests SET status='OPEN' WHERE status='SCHEDULED' AND eligible_at <= NOW()");
   const [ph, gh, links] = await Promise.all([
     pool.query(
@@ -109,8 +121,9 @@ async function interceptLink({ phId, ghId, amount, adminEmail, extendHours: hour
     if (gh.member_id && ph.member_id === gh.member_id) throw Object.assign(new Error('Sender cannot be matched to themselves.'), { status: 409 });
     if (!gh.member_id && !gh.system_wallet_profile_id) throw Object.assign(new Error('GH receiver must be a member or an active System ID wallet.'), { status: 409 });
     const memberIds = gh.member_id ? [ph.member_id, gh.member_id] : [ph.member_id];
-    const members = await client.query('SELECT id,status FROM members WHERE id = ANY($1::uuid[]) FOR UPDATE', [memberIds]);
+    const members = await client.query('SELECT id,status,wallet_address FROM members WHERE id = ANY($1::uuid[]) FOR UPDATE', [memberIds]);
     if (members.rowCount !== memberIds.length || members.rows.some(m => m.status !== 'active')) throw Object.assign(new Error('PH sender and member receiver must be active.'), { status: 409 });
+    if (gh.member_id && !String(members.rows.find(m => m.id === gh.member_id)?.wallet_address || '').trim()) throw Object.assign(new Error('The assigned GH member must register a wallet address before receiving PH.'), { status: 409 });
     if (!gh.member_id) { const sw = await client.query('SELECT id FROM system_wallet_profiles WHERE id=$1 AND active=TRUE FOR UPDATE',[gh.system_wallet_profile_id]); if(!sw.rowCount) throw Object.assign(new Error('System ID wallet is no longer active.'),{status:409}); }
     await client.query('UPDATE ph_requests SET unmatched_balance=unmatched_balance-$1::numeric WHERE id=$2', [matchAmount, phId]);
     await client.query('UPDATE gh_requests SET unmatched_balance=unmatched_balance-$1::numeric,priority=0 WHERE id=$2', [matchAmount, ghId]);
@@ -120,6 +133,15 @@ async function interceptLink({ phId, ghId, amount, adminEmail, extendHours: hour
        VALUES($1,$2,$3,$4,$5,$6::numeric,'PENDING',NOW()+($7::int * INTERVAL '1 hour')) RETURNING *`,
       [phId, ghId, ph.member_id, gh.member_id, gh.system_wallet_profile_id || null, matchAmount, timer]
     );
+    // Start the member's 24-hour PH payment window only when the complete PH
+    // amount has been assigned and recipient details can be displayed.
+    const assigned = await client.query(`SELECT COALESCE(SUM(amount),0)::numeric AS total FROM help_links WHERE ph_id=$1 AND status IN ('PENDING','SLIP_UPLOADED','CONFIRMED')`, [phId]);
+    if (Number(assigned.rows[0].total) >= Number(ph.amount)) {
+      await client.query(`UPDATE ph_requests SET recipient_details_visible_at=COALESCE(recipient_details_visible_at,NOW()),
+        ph_payment_deadline_at=COALESCE(ph_payment_deadline_at,NOW()+INTERVAL '24 hours'),
+        status=CASE WHEN status IN ('Approved','PARTIALLY_MATCHED','Matched') THEN 'Awaiting PH Payment' ELSE status END
+        WHERE id=$1 AND payment_sent_at IS NULL AND expired_at IS NULL`, [phId]);
+    }
     await audit(client, adminEmail, 'INTERCEPT_CREATE', inserted.rows[0].id, { phId, ghId, amount: matchAmount });
     return { success: true, link: inserted.rows[0] };
   });

@@ -4,6 +4,7 @@ const bcrypt = require("bcryptjs");
 const { pool, ensureSchema } = require("../db");
 const { createToken, requireAuth, requireAdmin } = require("../auth");
 const { generateId } = require("../idGenerator");
+const { recordIncomeEvent } = require("../services/commissionEngine");
 const router = express.Router();
 
 const DEPARTMENTS = ["members", "pin_management", "ph_requests", "treasury", "reports", "system_settings", "admin_roles", "link_swap", "system_wallet"];
@@ -163,8 +164,8 @@ router.get("/income", requireDepartment("reports"), async (req,res,next)=>{
     if(req.query.search){values.push(`%${String(req.query.search).slice(0,100)}%`);where.push(`(m.user_code ILIKE $${values.length} OR m.referral_code ILIKE $${values.length} OR m.full_name ILIKE $${values.length} OR m.sponsor_code ILIKE $${values.length})`);}
     if(req.query.from){values.push(req.query.from);where.push(`COALESCE(l.claimed_at,l.earned_at) >= $${values.length}::date`);}
     if(req.query.to){values.push(req.query.to);where.push(`COALESCE(l.claimed_at,l.earned_at) < ($${values.length}::date + INTERVAL '1 day')`);}
-    const q=await pool.query(`SELECT m.id,m.user_code,m.referral_code,m.full_name,m.sponsor_code,s.full_name AS sponsor_name,COALESCE(p.total_pins,0)::int AS total_pins,COALESCE(SUM(l.amount) FILTER(WHERE l.status='claimed'),0)::numeric AS claimed_income,COALESCE(SUM(l.amount) FILTER(WHERE l.status='unclaimed'),0)::numeric AS unclaimed_income,MAX(l.claimed_at) AS last_claimed_at,CASE WHEN COUNT(l.id)=0 THEN 'No income' WHEN BOOL_AND(l.status='claimed') THEN 'Claimed' WHEN BOOL_AND(l.status='unclaimed') THEN 'Unclaimed' ELSE 'Partially claimed' END AS income_status FROM members m LEFT JOIN members s ON s.referral_code=m.sponsor_code LEFT JOIN (SELECT member_id,SUM(quantity) AS total_pins FROM pin_purchases WHERE status IN ('Paid','paid','Completed','completed','Success','success') GROUP BY member_id) p ON p.member_id=m.id LEFT JOIN member_income_ledger l ON l.member_id=m.id ${where.length?'WHERE '+where.join(' AND '):''} GROUP BY m.id,s.full_name,p.total_pins ORDER BY m.created_at DESC LIMIT 1000`,values);
-    res.json({success:true,incomes:q.rows.map(r=>({userId:r.user_code||r.referral_code,userName:r.full_name,sponsorId:r.sponsor_code,sponsorName:r.sponsor_name||'',totalPins:Number(r.total_pins),claimedIncome:Number(r.claimed_income),unclaimedIncome:Number(r.unclaimed_income),claimedAt:r.last_claimed_at,status:r.income_status}))});
+    const q=await pool.query(`SELECT m.id,m.user_code,m.referral_code,m.full_name,m.sponsor_code,s.full_name AS sponsor_name,COALESCE(p.total_pins,0)::int AS total_pins,COALESCE(SUM(l.amount) FILTER(WHERE l.status='claimed'),0)::numeric AS claimed_income,COALESCE(SUM(l.amount) FILTER(WHERE l.status='unclaimed'),0)::numeric AS unclaimed_income,COALESCE(SUM(l.amount) FILTER(WHERE l.source_type='DIRECT_INCOME' AND l.status<>'reversed'),0)::numeric AS direct_income,COALESCE(SUM(l.amount) FILTER(WHERE l.source_type='LEVEL_INCOME' AND l.status<>'reversed'),0)::numeric AS level_income,COALESCE(SUM(l.amount) FILTER(WHERE l.source_type='INCOME_ON_INCOME' AND l.status<>'reversed'),0)::numeric AS income_on_income,MAX(l.claimed_at) AS last_claimed_at,CASE WHEN COUNT(l.id)=0 THEN 'No income' WHEN BOOL_AND(l.status='claimed') THEN 'Claimed' WHEN BOOL_AND(l.status='unclaimed') THEN 'Unclaimed' ELSE 'Partially claimed' END AS income_status FROM members m LEFT JOIN members s ON s.referral_code=m.sponsor_code LEFT JOIN (SELECT member_id,SUM(quantity) AS total_pins FROM pin_purchases WHERE status IN ('Paid','paid','Completed','completed','Success','success') GROUP BY member_id) p ON p.member_id=m.id LEFT JOIN member_income_ledger l ON l.member_id=m.id ${where.length?'WHERE '+where.join(' AND '):''} GROUP BY m.id,s.full_name,p.total_pins ORDER BY m.created_at DESC LIMIT 1000`,values);
+    res.json({success:true,incomes:q.rows.map(r=>({userId:r.user_code||r.referral_code,userName:r.full_name,sponsorId:r.sponsor_code,sponsorName:r.sponsor_name||'',totalPins:Number(r.total_pins),claimedIncome:Number(r.claimed_income),unclaimedIncome:Number(r.unclaimed_income),directIncome:Number(r.direct_income),levelIncome:Number(r.level_income),incomeOnIncome:Number(r.income_on_income),claimedAt:r.last_claimed_at,status:r.income_status}))});
   }catch(e){next(e);}
 });
 router.get("/income/:userId/history", requireDepartment("reports"), async(req,res,next)=>{
@@ -307,34 +308,136 @@ router.post('/link-swap/expiry-sweep', requireDepartment('link_swap'), async (re
     res.json(result);
   } catch (error) { next(error); }
 });
-// SYSTEM FALLBACK WALLET — visible only inside the admin console.
+// Development-only simulator to exercise the commission engine against a real test member.
+router.post('/compensation/test-event', requireMaster, async(req,res,next)=>{
+  if(process.env.APP_MODE!=='development')return res.status(404).json({success:false,message:'This testing endpoint is available only in development mode.'});
+  const userId=String(req.body?.userId||'').trim();
+  const amount=Number(req.body?.amount);
+  const purchaseAmount=Number(req.body?.purchaseAmount||0);
+  const eventKey=String(req.body?.eventKey||'').trim();
+  const sourceType=String(req.body?.sourceType||'WORKING_INCOME').trim().toUpperCase();
+  if(!userId||!eventKey||eventKey.length>100||!Number.isFinite(amount)||amount<=0||!Number.isFinite(purchaseAmount)||purchaseAmount<0)return res.status(400).json({success:false,message:'Provide a member UID, unique event key, positive credited income and a non-negative purchase amount.'});
+  const client=await pool.connect();
+  try{
+    await ensureSchema();await client.query('BEGIN');
+    const member=await client.query("SELECT id,full_name,user_code FROM members WHERE user_code=$1 OR referral_code=$1 LIMIT 1 FOR UPDATE",[userId]);
+    if(!member.rowCount){await client.query('ROLLBACK');return res.status(404).json({success:false,message:'Test member not found.'});}
+    const result=await recordIncomeEvent(client,{memberId:member.rows[0].id,amount,eventKey,sourceType,purchaseAmount,sourceReference:eventKey,metadata:{memberName:member.rows[0].full_name,simulated:true,adminEmail:req.auth.email}});
+    await client.query('COMMIT');
+    await audit(req.auth.email,'COMPENSATION_TEST_EVENT',member.rows[0].full_name,{userId,amount,purchaseAmount,eventKey,postedCount:result.posted.length,duplicate:result.duplicate}).catch(()=>{});
+    res.status(201).json({success:true,...result,message:result.duplicate?'This event key was already processed; no duplicate commissions were created.':`${result.posted.length} ledger entries recorded.`});
+  }catch(error){await client.query('ROLLBACK').catch(()=>{});next(error);}finally{client.release();}
+});
+
+router.get('/compensation-settings', requireDepartment('system_settings'), async(_req,res,next)=>{
+  try{await ensureSchema();const r=await pool.query("SELECT value FROM app_settings WHERE key='compensation'");res.json({success:true,settings:r.rows[0]?.value||{directRate:5,levelRates:Array(10).fill(0),incomeOnIncomeRates:[30,20,10],levelUnlockDirects:[1,2,3,4,5,6,7,8,9,10],enabled:false}});}catch(e){next(e);}
+});
+router.put('/compensation-settings', requireDepartment('system_settings'), async(req,res,next)=>{
+  try{
+    await ensureSchema();const s=req.body||{};
+    const validRate=v=>Number.isFinite(Number(v))&&Number(v)>=0&&Number(v)<=100;
+    if(!validRate(s.directRate)||!Array.isArray(s.levelRates)||s.levelRates.length!==10||!s.levelRates.every(validRate)||!Array.isArray(s.incomeOnIncomeRates)||s.incomeOnIncomeRates.length!==3||!s.incomeOnIncomeRates.every(validRate))return res.status(400).json({success:false,message:'Rates must be between 0 and 100. Provide exactly 10 level rates and 3 generation rates.'});
+    const settings={directRate:Number(s.directRate),levelRates:s.levelRates.map(Number),incomeOnIncomeRates:s.incomeOnIncomeRates.map(Number),levelUnlockDirects:[1,2,3,4,5,6,7,8,9,10],enabled:s.enabled===true};
+    await pool.query("INSERT INTO app_settings(key,value) VALUES('compensation',$1::jsonb) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value",[JSON.stringify(settings)]);
+    await audit(req.auth.email,'compensation_settings_updated',null,{settings});res.json({success:true,settings});
+  }catch(e){next(e);}
+});
+
+// SYSTEM FALLBACK WALLETS — multiple internal receiver accounts with member-format UIDs.
 router.get('/system-wallet', requireDepartment('system_wallet'), async (_req, res, next) => {
   try {
     await ensureSchema();
-    const result = await pool.query("SELECT system_id, wallet_address, active, created_at, updated_at FROM system_wallet_profiles WHERE active=TRUE ORDER BY id DESC LIMIT 1");
-    res.json({ success: true, profile: result.rows[0] || null });
+    const result = await pool.query("SELECT id,system_id,COALESCE(public_uid,system_id) AS public_uid,wallet_address,active,created_at,updated_at FROM system_wallet_profiles ORDER BY created_at DESC,id DESC");
+    res.json({ success:true, profiles:result.rows, profile:result.rows.find(row=>row.active) || null });
   } catch (error) { next(error); }
 });
 router.post('/system-wallet/generate', requireDepartment('system_wallet'), async (req, res, next) => {
   try {
     await ensureSchema();
-    const existing = await pool.query("SELECT system_id, wallet_address, active, created_at, updated_at FROM system_wallet_profiles WHERE active=TRUE ORDER BY id DESC LIMIT 1");
-    if (existing.rowCount) return res.status(409).json({ success:false, message:"A system ID already exists. Update its wallet address or deactivate it before generating another." });
-    const systemId = `SYS-${crypto.randomBytes(5).toString('hex').toUpperCase()}`;
-    const result = await pool.query("INSERT INTO system_wallet_profiles(system_id) VALUES($1) RETURNING system_id,wallet_address,active,created_at,updated_at", [systemId]);
-    await audit(req.auth.email, 'system_wallet_id_generated', null, { systemId });
-    res.status(201).json({ success:true, profile:result.rows[0] });
+    const quantity=Number(req.body?.quantity ?? 1);
+    if(!Number.isInteger(quantity)||quantity<1||quantity>100) return res.status(400).json({success:false,message:'Generate between 1 and 100 System IDs at a time.'});
+    const client=await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const generated=[];
+      for(let i=0;i<quantity;i++){
+        let saved=null;
+        for(let attempt=0;attempt<8&&!saved;attempt++){
+          const uid=generateId('UID');
+          try {
+            const result=await client.query("INSERT INTO system_wallet_profiles(system_id,public_uid) VALUES($1,$1) RETURNING id,system_id,public_uid,wallet_address,active,created_at,updated_at",[uid]);
+            saved=result.rows[0];
+          } catch(error){if(error.code!=='23505') throw error;}
+        }
+        if(!saved) throw new Error('Could not generate a unique System UID. Please retry.');
+        generated.push(saved);
+      }
+      await client.query('COMMIT');
+      await audit(req.auth.email,'system_wallet_ids_generated',null,{quantity,systemIds:generated.map(x=>x.public_uid)});
+      res.status(201).json({success:true,generatedCount:generated.length,profiles:generated,profile:generated[0]||null});
+    }catch(error){await client.query('ROLLBACK').catch(()=>{});throw error;}finally{client.release();}
   } catch (error) { next(error); }
 });
-router.put('/system-wallet/address', requireDepartment('system_wallet'), async (req, res, next) => {
+router.put('/system-wallet/:id/address', requireDepartment('system_wallet'), async (req,res,next)=>{
+  try{
+    await ensureSchema();
+    const address=String(req.body?.walletAddress||'').trim();
+    if(!/^0x[a-fA-F0-9]{40}$/.test(address)) return res.status(400).json({success:false,message:'Enter a valid BEP-20 wallet address (0x followed by 40 hexadecimal characters).'});
+    const result=await pool.query("UPDATE system_wallet_profiles SET wallet_address=$1,updated_at=NOW() WHERE id=$2 RETURNING id,system_id,COALESCE(public_uid,system_id) AS public_uid,wallet_address,active,created_at,updated_at",[address,req.params.id]);
+    if(!result.rowCount)return res.status(404).json({success:false,message:'System ID not found.'});
+    await audit(req.auth.email,'system_wallet_address_updated',null,{systemId:result.rows[0].public_uid});
+    res.json({success:true,profile:result.rows[0]});
+  }catch(error){next(error);}
+});
+router.patch('/system-wallet/:id/status', requireDepartment('system_wallet'), async(req,res,next)=>{
+  try{
+    await ensureSchema();
+    if(typeof req.body?.active!=='boolean')return res.status(400).json({success:false,message:'Active must be true or false.'});
+    const result=await pool.query("UPDATE system_wallet_profiles SET active=$1,updated_at=NOW() WHERE id=$2 RETURNING id,system_id,COALESCE(public_uid,system_id) AS public_uid,wallet_address,active,created_at,updated_at",[req.body.active,req.params.id]);
+    if(!result.rowCount)return res.status(404).json({success:false,message:'System ID not found.'});
+    await audit(req.auth.email,'system_wallet_status_updated',null,{systemId:result.rows[0].public_uid,active:req.body.active});
+    res.json({success:true,profile:result.rows[0]});
+  }catch(error){next(error);}
+});
+// Backward-compatible endpoint for older admin clients; updates the newest active profile.
+router.put('/system-wallet/address', requireDepartment('system_wallet'), async(req,res,next)=>{
+  try{
+    await ensureSchema();
+    const latest=await pool.query("SELECT id FROM system_wallet_profiles WHERE active=TRUE ORDER BY id DESC LIMIT 1");
+    if(!latest.rowCount)return res.status(404).json({success:false,message:'Generate a System ID first.'});
+    const address=String(req.body?.walletAddress||'').trim();
+    if(!/^0x[a-fA-F0-9]{40}$/.test(address))return res.status(400).json({success:false,message:'Enter a valid BEP-20 wallet address (0x followed by 40 hexadecimal characters).'});
+    const result=await pool.query("UPDATE system_wallet_profiles SET wallet_address=$1,updated_at=NOW() WHERE id=$2 RETURNING id,system_id,COALESCE(public_uid,system_id) AS public_uid,wallet_address,active,created_at,updated_at",[address,latest.rows[0].id]);
+    await audit(req.auth.email,'system_wallet_address_updated',null,{systemId:result.rows[0].public_uid});
+    return res.json({success:true,profile:result.rows[0]});
+  }catch(error){next(error);}
+});
+
+// ADMIN PIN PURCHASE HISTORY — separate from PH request history.
+router.get('/pin-purchases', requireDepartment('pin_management'), async (req, res, next) => {
   try {
     await ensureSchema();
-    const address = String(req.body?.walletAddress || '').trim();
-    if (!/^0x[a-fA-F0-9]{40}$/.test(address)) return res.status(400).json({ success:false, message:"Enter a valid BEP-20 wallet address (0x followed by 40 hexadecimal characters)." });
-    const result = await pool.query("UPDATE system_wallet_profiles SET wallet_address=$1,updated_at=NOW() WHERE active=TRUE RETURNING system_id,wallet_address,active,created_at,updated_at", [address]);
-    if (!result.rowCount) return res.status(404).json({ success:false, message:"Generate the System ID first." });
-    await audit(req.auth.email, 'system_wallet_address_updated', null, { systemId:result.rows[0].system_id });
-    res.json({ success:true, profile:result.rows[0] });
+    const result = await pool.query(`
+      SELECT p.id, p.member_id, p.quantity, p.amount, p.status, p.created_at,
+             COALESCE(NULLIF(m.full_name, ''), 'Member') AS member_name,
+             COALESCE(NULLIF(m.user_code, ''), NULLIF(m.referral_code, ''), '—') AS public_member_id
+      FROM pin_purchases p
+      LEFT JOIN members m ON m.id = p.member_id
+      ORDER BY p.created_at DESC
+      LIMIT 500
+    `);
+    res.json({
+      success: true,
+      purchases: result.rows.map(row => ({
+        id: row.id,
+        memberId: row.public_member_id,
+        memberName: row.member_name,
+        quantity: Number(row.quantity || 0),
+        amount: Number(row.amount || 0),
+        status: row.status,
+        createdAt: row.created_at
+      }))
+    });
   } catch (error) { next(error); }
 });
 
@@ -401,36 +504,75 @@ router.post('/link-swap/:linkId/mark-payment-sent', requireDepartment('link_swap
   const client=await pool.connect();
   try {
     await ensureSchema(); await client.query('BEGIN');
-    const lr=await client.query(`SELECT l.id,l.ph_id,l.status,p.member_id,p.amount,p.payment_sent_at FROM help_links l JOIN ph_requests p ON p.id=l.ph_id WHERE l.id=$1 FOR UPDATE OF l,p`,[req.params.linkId]);
+    const lr=await client.query(`SELECT l.id,l.ph_id,l.status,p.member_id,p.amount,p.payment_sent_at,p.metadata,p.ph_payment_deadline_at FROM help_links l JOIN ph_requests p ON p.id=l.ph_id WHERE l.id=$1 FOR UPDATE OF l,p`,[req.params.linkId]);
     const link=lr.rows[0];
     if(!link){await client.query('ROLLBACK');return res.status(404).json({success:false,message:'Link not found.'});}
-    if(!['PENDING','SLIP_UPLOADED'].includes(link.status)){await client.query('ROLLBACK');return res.status(409).json({success:false,message:'Only active links can record PH payment sent.'});}
+    if(!link.payment_sent_at && link.ph_payment_deadline_at && new Date(link.ph_payment_deadline_at).getTime() <= Date.now()){
+      await client.query(`UPDATE ph_requests SET status='EXPIRED',expired_at=NOW(),unmatched_balance=0 WHERE id=$1`,[link.ph_id]);
+      const pinId=link.metadata?.pinId;
+      if(pinId) await client.query(`UPDATE pin_purchases SET status='BURNED' WHERE id=$1 AND member_id=$2 AND status='REQUESTED'`,[pinId,link.member_id]);
+      await client.query(`UPDATE help_links SET status='EXPIRED',updated_at=NOW() WHERE ph_id=$1 AND status IN ('PENDING','SLIP_UPLOADED')`,[link.ph_id]);
+      await client.query('COMMIT');return res.status(409).json({success:false,message:'PH payment deadline expired. The PIN has been burned.'});
+    }
+    if(!['PENDING','SLIP_UPLOADED'].includes(link.status)){await client.query('ROLLBACK');return res.status(409).json({success:false,message:'Only active links can record a simulated PH payment.'});}
     await client.query(`UPDATE help_links SET status='SLIP_UPLOADED',updated_at=NOW() WHERE id=$1`,[link.id]);
-    const sentTotals=await client.query(`SELECT p.amount, p.payment_sent_at, (SELECT COALESCE(SUM(l.amount),0) FROM help_links l WHERE l.ph_id=p.id AND l.status IN ('SLIP_UPLOADED','CONFIRMED'))::numeric AS sent_amount FROM ph_requests p WHERE p.id=$1`,[link.ph_id]);
+    const sentTotals=await client.query(`SELECT p.amount,p.payment_sent_at,
+      (SELECT COALESCE(SUM(l.amount),0) FROM help_links l WHERE l.ph_id=p.id AND l.status IN ('SLIP_UPLOADED','CONFIRMED'))::numeric AS sent_amount
+      FROM ph_requests p WHERE p.id=$1`,[link.ph_id]);
     const phTotal=sentTotals.rows[0];
+    let paymentRecorded = Boolean(phTotal.payment_sent_at);
     if(!phTotal.payment_sent_at && Number(phTotal.sent_amount)>=Number(phTotal.amount)){
-      await client.query(`UPDATE ph_requests SET payment_sent_at=NOW(),metadata=metadata || jsonb_build_object('paymentSentRecordedBy',$2::text) WHERE id=$1`,[link.ph_id,req.auth.email]);
-      for(const installment of [1,2]){
-        const days=installment===1?10:20;
-        await client.query(`INSERT INTO gh_requests(id,member_id,member_name,requested_amount,unmatched_balance,status,metadata,gh_type,eligible_at,source_ph_id,source_installment)
-          SELECT $4||'-'||$2,m.id,m.full_name,p.amount,p.amount,'SCHEDULED',jsonb_build_object('source','PH_USER','practiceMode',true),'PH_USER',NOW()+($3::int*INTERVAL '1 day'),p.id,$2
-          FROM ph_requests p JOIN members m ON m.id=p.member_id WHERE p.id=$1
-          ON CONFLICT (source_ph_id,source_installment) WHERE source_ph_id IS NOT NULL DO NOTHING`,[link.ph_id,installment,days,generateId('GH')]);
+      const sent=await client.query(`UPDATE ph_requests
+        SET payment_sent_at=NOW(),status='Payment Sent',
+            metadata=metadata || jsonb_build_object(
+              'practiceMode',true,'simulatedPayment',true,'simulatedAmount',amount,
+              'simulatedPaymentSentAt',NOW(),'paymentSentRecordedBy',$2::text
+            )
+        WHERE id=$1 AND payment_sent_at IS NULL
+        RETURNING payment_sent_at,amount`,[link.ph_id,req.auth.email]);
+      paymentRecorded = sent.rowCount > 0;
+      if(paymentRecorded){
+        const pinId = lr.rows[0] && (await client.query(`SELECT metadata->>'pinId' AS pin_id FROM ph_requests WHERE id=$1`,[link.ph_id])).rows[0]?.pin_id;
+        if(pinId) await client.query(`UPDATE pin_purchases SET status='CONSUMED' WHERE id=$1 AND member_id=$2`,[pinId,link.member_id]);
+        for(const installment of [1,2]){
+          const days=installment===1?8:16;
+          await client.query(`INSERT INTO gh_requests(id,member_id,member_name,requested_amount,unmatched_balance,status,metadata,gh_type,eligible_at,source_ph_id,source_installment)
+            SELECT $4,m.id,m.full_name,p.amount,p.amount,'SCHEDULED',
+              jsonb_build_object('source','PH_USER','practiceMode',true,'simulatedPayment',true,'simulatedAmount',p.amount),
+              'PH_USER',p.payment_sent_at+($3::int*INTERVAL '1 day'),p.id,$2
+            FROM ph_requests p JOIN members m ON m.id=p.member_id WHERE p.id=$1
+            ON CONFLICT (source_ph_id,source_installment) WHERE source_ph_id IS NOT NULL DO NOTHING`,
+            [link.ph_id,installment,days,generateId('GH')]);
+        }
       }
     }
-    await client.query(`INSERT INTO link_swap_logs(actor_email,action,link_id,details) VALUES($1,'PH_PAYMENT_SENT_RECORDED',$2,jsonb_build_object('phId',$3::text,'scheduleDays',ARRAY[10,20]))`,[req.auth.email,link.id,link.ph_id]);
+    // Incoming GH remains MATCHED until its recipient confirms receipt.
+    await client.query(`INSERT INTO link_swap_logs(actor_email,action,link_id,details)
+      VALUES($1,'SIMULATED_PH_PAYMENT_SENT',$2,jsonb_build_object('phId',$3::text,'simulatedAmount',$4::numeric,'paymentRecorded',$5::boolean,'scheduleDays',ARRAY[8,16]))`,
+      [req.auth.email,link.id,link.ph_id,phTotal.amount,paymentRecorded]);
     await client.query('COMMIT');
-    res.json({success:true,message:'PH payment timestamp recorded. Two PH-user GH entitlements are scheduled for day 10 and day 20.'});
-  }catch(error){try{await client.query('ROLLBACK');}catch(_){}next(error);}finally{client.release();}
+    res.json({success:true,practiceMode:true,paymentRecorded,simulatedAmount:Number(phTotal.amount),message:paymentRecorded
+      ? 'Simulated PH payment recorded in the database. Two GH entitlements are scheduled for day 8 and day 16. No blockchain transfer occurred.'
+      : 'This link is recorded as simulated payment. The PH amount is not fully covered yet; GH entitlements will be created when all linked amounts reach the full PH amount.'});
+  }catch(error){try{await client.query('ROLLBACK');}catch(_){}next(error);}
+  finally{client.release();}
 });
+
 router.post('/link-swap/system-gh', requireDepartment('link_swap'), async (req,res,next) => {
   try {
     await ensureSchema(); const amount=String(req.body?.amount??'100').trim();
     if(!/^\d+(?:\.\d{1,6})?$/.test(amount)||Number(amount)<=0)return res.status(400).json({success:false,message:'Enter a valid System ID GH amount.'});
     const requestId=generateId('GH');
-    const r=await pool.query(`INSERT INTO gh_requests(id,member_id,member_name,requested_amount,unmatched_balance,status,priority,metadata,gh_type,eligible_at,system_wallet_profile_id,system_id,wallet_address)
-      SELECT $3,NULL,'System ID: '||system_id,$1::numeric,$1::numeric,'OPEN',-1,jsonb_build_object('source','SYSTEM_ID','adminCreatedBy',$2::text),'SYSTEM_ID',NOW(),id,system_id,wallet_address
-      FROM system_wallet_profiles WHERE active=TRUE AND wallet_address<>'' ORDER BY id DESC LIMIT 1 RETURNING *`,[amount,req.auth.email,requestId]);
+    const r=await pool.query(`WITH candidate AS (
+        SELECT sw.* FROM system_wallet_profiles sw
+        WHERE sw.active=TRUE AND sw.wallet_address<>''
+        ORDER BY (SELECT COUNT(*) FROM gh_requests g WHERE g.system_wallet_profile_id=sw.id AND g.created_at>NOW()-INTERVAL '30 days') ASC,
+                 sw.updated_at ASC,sw.id ASC LIMIT 1
+      )
+      INSERT INTO gh_requests(id,member_id,member_name,requested_amount,unmatched_balance,status,priority,metadata,gh_type,eligible_at,system_wallet_profile_id,system_id,wallet_address)
+      SELECT $3,NULL,'System ID: '||COALESCE(public_uid,system_id),$1::numeric,$1::numeric,'OPEN',-1,
+        jsonb_build_object('source','SYSTEM_ID','adminCreatedBy',$2::text,'systemUid',COALESCE(public_uid,system_id)),
+        'SYSTEM_ID',NOW(),id,COALESCE(public_uid,system_id),wallet_address FROM candidate RETURNING *`,[amount,req.auth.email,requestId]);
     if(!r.rowCount)return res.status(409).json({success:false,message:'No active System ID wallet is configured. Add one in System ID & Wallet first.'});
     await audit(req.auth.email,'SYSTEM_ID_GH_CREATED',null,{ghId:r.rows[0].id,systemId:r.rows[0].system_id,amount});
     res.status(201).json({success:true,request:r.rows[0],message:'Green-tagged System ID GH request created.'});

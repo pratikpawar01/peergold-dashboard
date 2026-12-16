@@ -201,3 +201,23 @@ CREATE UNIQUE INDEX IF NOT EXISTS gh_requests_ph_installment_uidx ON gh_requests
 CREATE INDEX IF NOT EXISTS gh_requests_due_queue_idx ON gh_requests(status,eligible_at,priority DESC,created_at ASC);
 ALTER TABLE help_links ALTER COLUMN receiver_id DROP NOT NULL;
 ALTER TABLE help_links ADD COLUMN IF NOT EXISTS system_wallet_profile_id BIGINT REFERENCES system_wallet_profiles(id) ON DELETE SET NULL;
+
+
+-- PH payment deadline, PIN transfer ownership history.
+ALTER TABLE ph_requests ADD COLUMN IF NOT EXISTS recipient_details_visible_at TIMESTAMPTZ;
+ALTER TABLE ph_requests ADD COLUMN IF NOT EXISTS ph_payment_deadline_at TIMESTAMPTZ;
+ALTER TABLE ph_requests ADD COLUMN IF NOT EXISTS expired_at TIMESTAMPTZ;
+ALTER TABLE ph_requests ADD COLUMN IF NOT EXISTS payment_tx_hash TEXT;
+ALTER TABLE pin_purchases ADD COLUMN IF NOT EXISTS transferred_at TIMESTAMPTZ;
+CREATE TABLE IF NOT EXISTS pin_transfer_logs (
+  id BIGSERIAL PRIMARY KEY,
+  pin_id VARCHAR(80) NOT NULL REFERENCES pin_purchases(id),
+  sender_member_id UUID NOT NULL REFERENCES members(id),
+  receiver_member_id UUID NOT NULL REFERENCES members(id),
+  transferred_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  status VARCHAR(20) NOT NULL DEFAULT 'SUCCESS',
+  metadata JSONB NOT NULL DEFAULT '{}'::jsonb
+);
+CREATE INDEX IF NOT EXISTS pin_transfer_sender_idx ON pin_transfer_logs(sender_member_id,transferred_at DESC);
+CREATE INDEX IF NOT EXISTS pin_transfer_receiver_idx ON pin_transfer_logs(receiver_member_id,transferred_at DESC);
+CREATE INDEX IF NOT EXISTS ph_requests_payment_deadline_idx ON ph_requests(status,ph_payment_deadline_at);

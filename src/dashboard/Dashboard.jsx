@@ -46,6 +46,12 @@ export default function Dashboard({ user, onLogout }) {
   const [phSendRequest, setPhSendRequest] = useState(null);
   const [phMessage, setPhMessage] = useState("");
   const [phFilter, setPhFilter] = useState("All");
+  const [phTab, setPhTab] = useState("Activity");
+  const [pinTransferUserId, setPinTransferUserId] = useState("");
+  const [pinTransferQuantity, setPinTransferQuantity] = useState(1);
+  const [pinTransferMessage, setPinTransferMessage] = useState("");
+  const [pinTransfers, setPinTransfers] = useState([]);
+  const [phLinks, setPhLinks] = useState([]);
   const [copiedPH, setCopiedPH] = useState("");
   const [pinCountToday, setPinCountToday] = useState(() => {
     try { const saved = JSON.parse(localStorage.getItem("pg-pin-daily") || "{}"); return saved.date === new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }) ? Number(saved.count || 0) : 0; } catch { return 0; }
@@ -60,6 +66,13 @@ export default function Dashboard({ user, onLogout }) {
   const [withdrawAmount, setWithdrawAmount] = useState("");
   const [withdrawMessage, setWithdrawMessage] = useState("");
   const [withdrawOpen, setWithdrawOpen] = useState(false);
+  const [incomeHistory,setIncomeHistory]=useState([]);
+  const [incomeSummary,setIncomeSummary]=useState({DIRECT_INCOME:0,LEVEL_INCOME:0,INCOME_ON_INCOME:0});
+  const [incomeTab,setIncomeTab]=useState("DIRECT_INCOME");
+  const [teamOverview,setTeamOverview]=useState({team:{members:[],levels:[],totalMembers:0,directMembers:0,activeMembers:0,unlockedLevels:0},income:{total_income:0,today_income:0,direct_income:0,level_income:0,income_on_income:0}});
+  const [expandedLevels,setExpandedLevels]=useState({});
+  const [teamLoading,setTeamLoading]=useState(true);
+  const [teamError,setTeamError]=useState("");
 
   const walletConnected = Boolean(walletAddress);
   const istParts = new Intl.DateTimeFormat("en-GB", {
@@ -76,12 +89,14 @@ export default function Dashboard({ user, onLogout }) {
   const loadMemberActivity = async () => {
     const data = await apiRequest("/member/activity");
     setPinRecords((data.pins || []).map(row => ({ id: row.id, status: row.status, createdAt: row.created_at })));
+    setPinTransfers(Array.isArray(data.pinTransfers) ? data.pinTransfers : []);
+    setPhLinks(Array.isArray(data.matchedLinks) ? data.matchedLinks : []);
     setPhRequests((data.phRequests || []).map(row => ({
       id: row.id, pinId: row.metadata?.pinId || "—", status: row.status,
       amount: Number(row.amount || 0), address: row.address || "",
       requestedAt: row.status === "Not Requested" ? null : row.created_at,
-      approvedAt: row.approved_at, sentAt: row.metadata?.sentAt || null,
-      txHash: row.metadata?.txHash || "", demo: Boolean(row.metadata?.practiceMode)
+      approvedAt: row.approved_at, sentAt: row.payment_sent_at || row.metadata?.simulatedPaymentSentAt || null,
+      paymentDeadline: row.ph_payment_deadline_at, detailsVisibleAt: row.recipient_details_visible_at, expiredAt: row.expired_at, txHash: row.payment_tx_hash || "", demo: Boolean(row.metadata?.practiceMode || row.metadata?.simulatedPayment)
     })));
     setGhRequests((data.ghRequests || []).map(row => ({ id: row.id, amount: Number(row.requested_amount), unmatched: Number(row.unmatched_balance), status: row.status, createdAt: row.created_at })));
     setGhActivity(Array.isArray(data.ghActivity) ? data.ghActivity : []);
@@ -89,6 +104,9 @@ export default function Dashboard({ user, onLogout }) {
     setPinCountToday(Number(data.pinCountToday || 0));
   };
   useEffect(() => { loadMemberActivity().catch(error => setPinMessage(error.message)); }, []);
+  useEffect(()=>{apiRequest("/member/income-history").then(data=>{setIncomeHistory(data.history||[]);setIncomeSummary(data.summary||{DIRECT_INCOME:0,LEVEL_INCOME:0,INCOME_ON_INCOME:0});}).catch(error=>setPinMessage(error.message));},[]);
+  const loadTeamOverview=async()=>{setTeamLoading(true);setTeamError("");try{const data=await apiRequest("/member/team-overview");setTeamOverview(data);}catch(error){setTeamError(error.message||"Unable to load team overview.");}finally{setTeamLoading(false);}};
+  useEffect(()=>{loadTeamOverview();},[]);
   const pinsRemaining = Math.max(0, 10 - pinCountToday);
   const pinTotal = pinQuantity * 5;
   const buyDemoPins = async () => {
@@ -128,19 +146,41 @@ export default function Dashboard({ user, onLogout }) {
   };
   const visiblePHRequests = phRequests.filter((request) => {
     if (phFilter === "Pending") return request.status === "Pending Approval";
-    if (phFilter === "Approved") return request.status === "Approved";
+    if (phFilter === "Approved") return ["Approved", "Matched", "Awaiting PH Payment", "PARTIALLY_MATCHED"].includes(request.status);
     if (phFilter === "Completed") return request.status === "Payment Sent";
     return true;
   });
 
-  const confirmDemoPHSend = () => {
-    setPhSendRequest(null);
-    setPhMessage("Payment submission is disabled in practice mode. No blockchain transfer was made.");
+  const confirmDemoPHSend = async () => {
+    if (!phSendRequest?.id) return;
+    try {
+      const result = await apiRequest(`/member/ph-requests/${encodeURIComponent(phSendRequest.id)}/payment-sent`, { method: "POST", body: JSON.stringify({}) });
+      setPhSendRequest(null);
+      setPhMessage(result.message || "Practice PH payment recorded.");
+      await loadMemberActivity();
+    } catch (error) { setPhMessage(error.message); }
+  };
+
+  const transferPins = async (event) => {
+    event.preventDefault(); setPinTransferMessage("");
+    try {
+      const result = await apiRequest("/member/pins/transfer", { method: "POST", body: JSON.stringify({ recipientUserId: pinTransferUserId.trim(), quantity: Number(pinTransferQuantity) }) });
+      setPinTransferMessage(result.message || "PIN transfer completed."); setPinTransferUserId(""); setPinTransferQuantity(1); await loadMemberActivity();
+    } catch (error) { setPinTransferMessage(error.message); }
+  };
+
+  const confirmGHReceived = async (ghId) => {
+    try {
+      const result = await apiRequest(`/member/gh-requests/${encodeURIComponent(ghId)}/received`, { method: "POST", body: JSON.stringify({}) });
+      setGhMessage(result.message || "GH receipt confirmed.");
+      await loadMemberActivity();
+    } catch (error) { setGhMessage(error.message); }
   };
 
   const nav = [
     { label: "Home", icon: "home" },
     { label: "My Team", icon: "users" },
+    { label: "History", icon: "clock" },
     { label: "PIN Shop", icon: "pin" },
     { label: "Profile", icon: "user" },
     { label: "Wallet", icon: "wallet" }
@@ -275,7 +315,7 @@ export default function Dashboard({ user, onLogout }) {
           </section>
           <section className="pg-stats-grid">
             <Stat label="Total Profit" value={money(0)} note="Demo value only" icon="chart" gold/>
-            <Stat label="Total Income" value={money(levelIncome + walletBalance)} note="Level income + wallet balance" icon="wallet"/>
+            <Stat label="Total Income" value={money(Number(incomeSummary.DIRECT_INCOME||0)+Number(incomeSummary.LEVEL_INCOME||0)+Number(incomeSummary.INCOME_ON_INCOME||0))} note="Direct + Level + Income on Income" icon="wallet"/>
             <Stat label="Active Members" value="00" note="Active team members" icon="users"/>
             <Stat label="PIN Balance" value="00" note="Available demo PINs" icon="shield"/>
           </section>
@@ -293,13 +333,18 @@ export default function Dashboard({ user, onLogout }) {
                 <span className="pg-ph-heading-icon"><Icon name="shield" size={23}/></span>
                 <div>
                   <p className="pg-eyebrow">SPECIAL PH CENTRE</p>
-                  <h2>My PH Requests</h2>
+                  <h2>PH Activity</h2>
                   <p className="pg-subheading">Every purchased PIN gives you one individual PH request.</p>
                 </div>
               </div>
               <span className="pg-demo-tag">{phRequests.length} TOTAL REQUESTS</span>
             </div>
 
+            <div className="pg-ph-tabs" role="tablist" aria-label="PH views">
+              <button type="button" className={phTab === "Activity" ? "is-active" : ""} onClick={() => setPhTab("Activity")}>PH Activity</button>
+              <button type="button" className={phTab === "History" ? "is-active" : ""} onClick={() => setPhTab("History")}>PH History</button>
+            </div>
+            {phTab === "Activity" && <>
             <div className="pg-ph-stats">
               <div className="pg-ph-stat"><span>Total PINs / Requests</span><strong>{phCounts.all}</strong></div>
               <div className="pg-ph-stat is-pending"><span>Pending approval</span><strong>{phCounts.pending}</strong></div>
@@ -333,8 +378,8 @@ export default function Dashboard({ user, onLogout }) {
                       <strong>{request.pinId}</strong>
                       <small>Request ID: {request.id}{request.demo ? " · DEMO" : ""}</small>
                     </div>
-                    <span className={`pg-ph-status status-${request.status === "Payment Sent" ? "complete" : request.status === "Approved" ? "approved" : request.status === "Pending Approval" ? "pending" : "new"}`}>
-                      <i/>{request.status === "Not Requested" ? "Not requested" : request.status === "Pending Approval" ? "Pending approval" : request.status === "Payment Sent" ? "Completed" : "Approved"}
+                    <span className={`pg-ph-status status-${request.status === "Payment Sent" ? "complete" : ["Approved", "Matched", "Awaiting PH Payment", "PARTIALLY_MATCHED"].includes(request.status) ? "approved" : request.status === "Pending Approval" ? "pending" : "new"}`}>
+                      <i/>{request.status === "Not Requested" ? "Not requested" : request.status === "Pending Approval" ? "Pending approval" : request.status === "Payment Sent" ? "Completed" : request.status === "EXPIRED" ? "Expired · PIN burned" : request.status}
                     </span>
                   </div>
 
@@ -352,23 +397,32 @@ export default function Dashboard({ user, onLogout }) {
                   {request.status === "Pending Approval" && (
                     <div className="pg-ph-pending-note"><span className="pg-ph-spinner"/><div><strong>Waiting for admin approval</strong><p>Your request has been submitted. The practice recipient address and amount will appear here once approved.</p></div></div>
                   )}
-                  {request.status === "Approved" && (
-                    <div className="pg-ph-payment-details">
-                      <div className="pg-ph-detail-block"><span>PAYMENT AMOUNT</span><strong className="pg-ph-amount">{money(request.amount || 100)}</strong></div>
-                      <div className="pg-ph-detail-block pg-ph-address-block"><span>RECIPIENT PH ADDRESS</span><div><strong title={request.address}>{request.address || "Address pending from admin"}</strong>{request.address && <button type="button" className="pg-ph-copy-button" onClick={() => copyPHAddress(request)} aria-label="Copy PH address"><Icon name="copy" size={15}/>{copiedPH === request.id ? "Copied" : "Copy"}</button>}</div></div>
-                      <button className="pg-ph-send-button" type="button" disabled={!request.address} onClick={() => setPhSendRequest(request)}><Icon name="arrow" size={16}/> Send USDT</button>
-                    </div>
-                  )}
+                  {(request.status === "Awaiting PH Payment" || request.status === "Matched" || request.status === "Approved" || request.status === "PARTIALLY_MATCHED") && (() => {
+                    const links = phLinks.filter(link => link.ph_id === request.id && link.status !== "EXPIRED" && link.status !== "SWAPPED");
+                    const first = links[0];
+                    const deadline = request.paymentDeadline ? new Date(request.paymentDeadline).getTime() : null;
+                    const remaining = deadline ? Math.max(0, deadline - istNow.getTime()) : null;
+                    const timer = remaining == null ? "Waiting for complete link assignment" : `${Math.floor(remaining/3600000)}h ${Math.floor(remaining%3600000/60000)}m ${Math.floor(remaining%60000/1000)}s`;
+                    return <div className="pg-ph-payment-details">
+                      <div className="pg-ph-detail-block"><span>PH PAYMENT AMOUNT</span><strong className="pg-ph-amount">{money(request.amount || 100)}</strong></div>
+                      {first && request.paymentDeadline ? <div className="pg-ph-recipient-details"><strong>Assigned GH recipient</strong><span>GH User ID: {first.receiver_user_id || "—"}</span><span>GH Username: {first.receiver_name || "—"}</span><span>Wallet: {first.receiver_wallet || "System wallet"}</span></div> : <div className="pg-ph-simulation-note"><Icon name="clock" size={17}/><div><strong>Waiting for link assignment</strong><small>Recipient details and the 24-hour payment deadline appear after the full 100 USDT PH amount is assigned.</small></div></div>}
+                      {request.paymentDeadline && <div className="pg-ph-simulation-note"><Icon name="timer" size={17}/><div><strong>PH payment deadline: {timer}</strong><small>Send the full 100 USDT within 24 hours after recipient details are displayed. If the deadline expires, this PH request expires and its PIN is burned.</small></div></div>}
+                      {first && request.paymentDeadline && remaining > 0 && <button type="button" className="pg-gold-button" onClick={() => setPhSendRequest({id:request.id,address:first.receiver_wallet,amount:request.amount})}>Send 100 USDT</button>}
+                    </div>;
+                  })()}
+                  {request.status === "EXPIRED" && <div className="pg-ph-simulation-note"><Icon name="clock" size={17}/><div><strong>PH request expired — PIN burned</strong><small>The 24-hour payment deadline passed. This PIN cannot be reused or transferred.</small></div></div>}
                   {request.status === "Payment Sent" && (
-                    <div className="pg-ph-complete-note"><Icon name="check" size={18}/><div><strong>Practice payment submission is disabled</strong><small>Transaction reference: {request.txHash || "Pending transaction record"}</small><small>Sent: {formatPHDate(request.sentAt)}</small></div></div>
+                    <div className="pg-ph-complete-note"><Icon name="check" size={18}/><div><strong>Simulated PH payment recorded</strong><small>Database amount: {money(request.amount || 100)}</small><small>Recorded: {formatPHDate(request.sentAt)}</small></div></div>
                   )}
                 </article>
               )) : (
                 <div className="pg-empty-state"><span><Icon name="shield" size={25}/></span><b>{phRequests.length ? "No requests in this category" : "No PH requests yet"}</b><p>{phRequests.length ? "Choose another filter to view your PH activity." : "Purchase PINs in the PIN Shop. One PH request will be created for every PIN."}</p></div>
               )}
             </div>
+            </>}
+            {phTab === "History" && <div className="pg-ph-list">{phRequests.filter(request => request.sentAt).length ? phRequests.filter(request => request.sentAt).map(request => <article className="pg-ph-request-card status-complete" key={request.id}><div className="pg-ph-request-main"><div className="pg-ph-number">✓</div><div className="pg-ph-request-title"><span>SUCCESSFUL PH</span><strong>{request.id}</strong><small>PIN: {request.pinId}</small></div><span className="pg-ph-status status-complete">Completed</span></div><div className="pg-ph-timestamps"><span><b>Amount</b>{money(request.amount)}</span><span><b>Completed</b>{formatPHDate(request.sentAt)}</span></div>{phLinks.filter(link => link.ph_id === request.id).map(link => <div className="pg-ph-recipient-details" key={link.id}><strong>PH recipient</strong><span>GH User ID: {link.receiver_user_id || "—"}</span><span>GH Username: {link.receiver_name || "—"}</span><span>Wallet: {link.receiver_wallet || "—"}</span></div>)}{request.txHash && <small>Transaction: {request.txHash}</small>}</article>) : <div className="pg-empty-state"><b>No successful PH records yet</b><p>Completed PH transactions will be stored here.</p></div>}</div>}
             {phMessage && <p className="pg-wallet-message" role="status">{phMessage}</p>}
-            <p className="pg-notice"><Icon name="shield" size={17}/> Demo preview: the two approved requests use sample addresses. “Approve &amp; Send” marks a demo payment as completed only; it does not transfer real USDT. Live transfers require wallet integration, the verified BEP20 USDT contract and backend validation.</p>
+            <p className="pg-notice"><Icon name="shield" size={17}/> Practice simulation: admin approval releases the PH request to Link Swap Management. When the linked simulated amount is marked sent, the database records it and creates GH entitlements for day 8 and day 16. No real USDT or blockchain transaction is involved.</p>
           </section>
           {phSendRequest && <div className="pg-modal-backdrop" onClick={() => setPhSendRequest(null)}>
             <div className="pg-pin-modal pg-ph-wallet-modal" role="dialog" aria-modal="true" aria-labelledby="pg-ph-send-title" onClick={(e) => e.stopPropagation()}>
@@ -376,12 +430,12 @@ export default function Dashboard({ user, onLogout }) {
               <div className="pg-ph-modal-token">₮</div>
               <p className="pg-eyebrow">WALLET CONFIRMATION</p>
               <h2 id="pg-ph-send-title">Review USDT transfer</h2>
-              <p className="pg-ph-modal-intro">Confirm the payment details before approving the transaction in your connected wallet.</p>
+              <p className="pg-ph-modal-intro">This is a practice-mode confirmation. It records a simulated PH payment and does not transfer real USDT.</p>
               <div className="pg-ph-modal-amount"><span>You are sending</span><strong>{money(phSendRequest.amount || 100)}</strong></div>
               <div className="pg-modal-line"><span>To address</span><strong>{shortAddress(phSendRequest.address)}</strong></div>
               <div className="pg-modal-line"><span>Network</span><strong>BEP20 · BNB Smart Chain</strong></div>
               <p className="pg-pin-modal-note">Preview only: this button records a simulated completion. It does not open MetaMask or transfer real USDT. A verified USDT token contract and backend transaction validation are required before production use.</p>
-              <div className="pg-modal-actions"><button className="pg-secondary-button" onClick={() => setPhSendRequest(null)}>Cancel</button><button className="pg-gold-button" onClick={confirmDemoPHSend}>Close</button></div>
+              <div className="pg-modal-actions"><button className="pg-secondary-button" onClick={() => setPhSendRequest(null)}>Cancel</button><button className="pg-gold-button" onClick={confirmDemoPHSend}>Confirm simulated PH payment</button></div>
             </div>
           </div>}
           <section className="pg-gh-activity-page" aria-labelledby="pg-gh-activity-title">
@@ -401,7 +455,7 @@ export default function Dashboard({ user, onLogout }) {
 
             <div className="pg-gh-metrics">
               <article className="pg-gh-metric"><span>ACTIVE GH</span><strong>{ghActivity.length}</strong><small>Upcoming · Due · Matched</small></article>
-              <article className="pg-gh-metric"><span>COMPLETED GH</span><strong>{ghHistory.length}</strong><small>Verified completed records</small></article>
+              <article className="pg-gh-metric"><span>COMPLETED GH</span><strong>{ghHistory.length}</strong><small>Simulated payment records</small></article>
               <article className="pg-gh-metric"><span>ENTITLEMENTS / PH</span><strong>02</strong><small>One on day 8, one on day 16</small></article>
             </div>
 
@@ -421,46 +475,74 @@ export default function Dashboard({ user, onLogout }) {
                   const deadline = row.deadlineAt ? new Date(row.deadlineAt).getTime() : null;
                   const timer = (target) => { if (!target || !Number.isFinite(target)) return "—"; const ms=Math.max(0,target-now); const d=Math.floor(ms/86400000), h=Math.floor(ms%86400000/3600000), m=Math.floor(ms%3600000/60000); return d ? `${d}d ${h}h ${m}m` : `${h}h ${m}m`; };
                   const status = String(row.status || "UPCOMING").toUpperCase();
-                  const dueLabel = status === "UPCOMING" ? timer(due) : status === "DUE" || status === "MATCHED" ? "Due now" : timer(due);
-                  const actionLabel = status === "MATCHED" ? timer(deadline) : status === "DUE" ? timer(deadline || (due ? due+86400000 : null)) : "Starts when due";
+                  const dueLabel = status === "UPCOMING" ? timer(due) : status === "OVERDUE" ? "Overdue" : "Due now";
+                  const actionLabel = status === "MATCHED" || status === "DUE" ? timer(deadline || (due ? due+86400000 : null)) : status === "OVERDUE" ? "Window expired" : "Starts when due";
                   return <article className="pg-gh-record" key={row.id || `${row.phId}-${row.sequence}`}>
                     <div className="pg-gh-record-top"><div className="pg-gh-record-index">{String(index+1).padStart(2,"0")}</div><div className="pg-gh-record-title"><span>{`GH ENTITLEMENT ${row.sequence || (index%2+1)}`}</span><strong>{row.phId || "PH ID pending"}</strong></div><span className={`pg-gh-status-pill status-${status.toLowerCase()}`}>{status.replaceAll("_"," ")}</span></div>
-                    <div className="pg-gh-member-details"><div><small>GH USER ID</small><strong>{row.ghUserId || "Awaiting match"}</strong></div><div><small>GH USERNAME</small><strong>{row.ghUsername || "Not assigned yet"}</strong></div></div>
-                    <div className="pg-gh-countdowns"><div className="pg-gh-countdown-box"><span><Icon name="calendar-clock" size={14}/> 8-DAY SCHEDULE</span><strong>{dueLabel}</strong><small>{status === "UPCOMING" ? "Time until this GH is due" : "Scheduled release"}</small></div><div className="pg-gh-countdown-box pg-gh-countdown-deadline"><span><Icon name="timer" size={14}/> 24-HOUR ACTION WINDOW</span><strong>{actionLabel}</strong><small>{status === "MATCHED" || status === "DUE" ? "Time remaining to complete action" : "Begins when GH becomes due"}</small></div></div>
+                    {status !== "UPCOMING" && <div className="pg-gh-member-details"><div><small>GH USER ID</small><strong>{row.ghUserId || "Awaiting GH payer"}</strong></div><div><small>GH USERNAME</small><strong>{row.ghUsername || "Not assigned yet"}</strong></div>{row.ghWallet && <div><small>GH WALLET ADDRESS</small><strong>{row.ghWallet}</strong></div>}</div>}
+                    <div className="pg-gh-countdowns"><div className="pg-gh-countdown-box"><span><Icon name="calendar-clock" size={14}/> {row.sequence === 2 ? "16-DAY SCHEDULE" : "8-DAY SCHEDULE"}</span><strong>{dueLabel}</strong><small>{status === "UPCOMING" ? "Time until this GH is due" : "Scheduled release"}</small></div><div className="pg-gh-countdown-box pg-gh-countdown-deadline"><span><Icon name="timer" size={14}/> 24-HOUR ACTION WINDOW</span><strong>{actionLabel}</strong><small>{status === "MATCHED" || status === "DUE" ? "24-hour window after due time" : status === "OVERDUE" ? "24-hour window has ended" : "Begins when GH becomes due"}</small></div></div>
+                    {status === "MATCHED" && <button type="button" className="pg-gold-button pg-gh-received-button" onClick={() => confirmGHReceived(row.id)}>Confirm GH Received · 100 USDT</button>}
                   </article>;
                 }) : <div className="pg-gh-empty-state"><span><Icon name="calendar-check" size={24}/></span><strong>No active GH schedules</strong><p>Your two GH records will appear here after an eligible PH payment is recorded as sent.</p></div>}
               </div> : <div className="pg-gh-history-list">
-                {ghHistory.length ? ghHistory.map((row,index)=><article className="pg-gh-history-card" key={row.id || index}><span className="pg-gh-history-icon"><Icon name="check" size={18}/></span><div className="pg-gh-history-info"><strong>{row.phId || "PH record"} <span>· GH {row.sequence || "—"}</span></strong><small>{row.ghUserId || "—"} · {row.ghUsername || "Member"}</small><small>Completed {formatPHDate(row.completedAt)}</small></div><span className="pg-gh-status-pill status-completed">COMPLETED</span></article>) : <div className="pg-gh-empty-state"><span><Icon name="history" size={24}/></span><strong>No completed GH yet</strong><p>Verified completed GH payments will be listed here with their completion details.</p></div>}
+                {ghHistory.length ? ghHistory.map((row,index)=><article className="pg-gh-history-card" key={row.id || index}><span className="pg-gh-history-icon"><Icon name="check" size={18}/></span><div className="pg-gh-history-info"><strong>{row.phId || "PH record"} <span>· GH {row.sequence || "—"}</span></strong><small>{row.ghUserId || "—"} · {row.ghUsername || "Member"}</small>{row.ghWallet && <small>Wallet: {row.ghWallet}</small>}<small>Received {formatPHDate(row.completedAt)}</small></div><span className="pg-gh-status-pill status-completed">COMPLETED</span></article>) : <div className="pg-gh-empty-state"><span><Icon name="history" size={24}/></span><strong>No completed GH yet</strong><p>Completed simulated GH records will be listed here with their matching member details.</p></div>}
               </div>}
             </div>
-            <p className="pg-gh-footnote"><Icon name="shield" size={15}/> Timers use recorded backend timestamps. Only system-verified completed GH payments appear in History.</p>
+            {ghMessage && <p className="pg-wallet-message" role="status">{ghMessage}</p>}
+            <p className="pg-gh-footnote"><Icon name="shield" size={15}/> Timers use recorded backend timestamps. History shows GH entitlements completed through the practice payment simulation.</p>
           </section>
         </>}
 
-        {page === "My Team" && <section className="pg-page-panel">
-          <div className="pg-section-heading"><div><p className="pg-eyebrow">NETWORK OVERVIEW</p><h2>My team</h2></div><span className="pg-demo-tag">DATABASE RECORDS</span></div>
-          <div className="pg-stats-grid pg-team-stats">
-            <Stat label="Active Members" value="00" note="Currently active members" icon="users" gold/>
-            <Stat label="Total Team" value="00" note="All levels combined" icon="chart"/>
-            <Stat label="Total Income Earned" value={money(levelIncome + walletBalance)} note="Level income earned to date" icon="wallet"/>
+        {page === "History" && <section className="pg-page-panel">
+          <p className="pg-eyebrow">ACCOUNT RECORDS</p><h2>History</h2>
+          <p className="pg-subheading">Your three separate commission histories are available in My Team alongside your 10-level network overview.</p>
+          <button className="pg-gold-button" onClick={()=>setPage("My Team")}>Open My Team <Icon name="arrow" size={17}/></button>
+        </section>}
+
+                {page === "My Team" && <section className="pg-page-panel pg-team-page">
+          <div className="pg-section-heading"><div><p className="pg-eyebrow">NETWORK OVERVIEW</p><h2>My team</h2><p className="pg-subheading">Track your downline, level unlock progress and all three income categories.</p></div><button className="pg-admin-outline" onClick={loadTeamOverview}>Refresh</button></div>
+          {teamError&&<p className="pg-wallet-message" role="alert">{teamError}</p>}
+          <div className="pg-team-metrics">
+            <article><span>DIRECT MEMBERS</span><strong>{teamOverview.team.directMembers}</strong><small>Personally referred members</small></article>
+            <article><span>TOTAL DOWNLINE</span><strong>{teamOverview.team.totalMembers}</strong><small>Members across 10 levels</small></article>
+            <article><span>ACTIVE MEMBERS</span><strong>{teamOverview.team.activeMembers}</strong><small>Currently active team</small></article>
+            <article><span>LEVELS UNLOCKED</span><strong>{teamOverview.team.unlockedLevels}/10</strong><small>Based on active direct members</small></article>
+            <article><span>TODAY'S INCOME</span><strong>{money(teamOverview.income.today_income||0)}</strong><small>All three income types</small></article>
+            <article><span>TOTAL INCOME EARNED</span><strong>{money(teamOverview.income.total_income||0)}</strong><small>All-time ledger credits</small></article>
           </div>
+          <section className="pg-team-income">
+            <div className="pg-section-heading"><div><p className="pg-eyebrow">INCOME DISTRIBUTION</p><h3>My income breakdown</h3><p className="pg-subheading">Separate totals and histories for each income category.</p></div></div>
+            <div className="pg-income-summary-grid">
+              {[['DIRECT_INCOME','Direct Income','5% referral commission',teamOverview.income.direct_income],['LEVEL_INCOME','Level Income','Up to 10 levels',teamOverview.income.level_income],['INCOME_ON_INCOME','Income on Income','30% / 20% / 10% generations',teamOverview.income.income_on_income]].map(([key,label,note,value])=><button type="button" className={`pg-income-summary-card ${incomeTab===key?'selected':''}`} key={key} onClick={()=>setIncomeTab(key)}><span>{label}</span><strong>{money(value||0)}</strong><small>{note}</small></button>)}
+            </div>
+            <div className="pg-income-history-tabs" role="tablist" aria-label="Income history type">{[['DIRECT_INCOME','Direct Income'],['LEVEL_INCOME','Level Income'],['INCOME_ON_INCOME','Income on Income']].map(([key,label])=><button key={key} role="tab" aria-selected={incomeTab===key} className={incomeTab===key?'active':''} onClick={()=>setIncomeTab(key)}>{label}</button>)}</div>
+            <div className="pg-income-history-list">{incomeHistory.filter(row=>row.incomeType===incomeTab).length?incomeHistory.filter(row=>row.incomeType===incomeTab).map(row=><article className="pg-income-history-row" key={row.id}><div><strong>{incomeTab==='DIRECT_INCOME'?'Direct commission':incomeTab==='LEVEL_INCOME'?`Level ${row.metadata?.level||'—'} commission`:`Generation ${row.metadata?.generation||'—'} commission`}</strong><small>{row.metadata?.sourceMemberName||row.metadata?.sourceMemberId||row.source_reference||'Income activity'} · {formatPHDate(row.earned_at)}</small><small>{row.status.toUpperCase()} {row.metadata?.rate!=null?` · ${row.metadata.rate}%`:''}</small></div><b>{money(row.amount)}</b></article>):<div className="pg-empty-state"><span><Icon name="clock" size={25}/></span><b>No {incomeTab==='DIRECT_INCOME'?'Direct Income':incomeTab==='LEVEL_INCOME'?'Level Income':'Income on Income'} records yet</b><p>When an eligible commission is credited, its details will appear here.</p></div>}</div>
+          </section>
+          <section className="pg-team-levels">
+            <div className="pg-section-heading"><div><p className="pg-eyebrow">10-LEVEL NETWORK</p><h3>Level unlock & team chart</h3><p className="pg-subheading">Unlock each level by building the required number of active direct members.</p></div></div>
+            <div className="pg-level-unlock-banner"><strong>{teamOverview.team.unlockedLevels} of 10 levels unlocked</strong><span>{teamOverview.team.activeDirectMembers} active direct members · unlock criteria based on active directs.</span></div>
+            {teamLoading?<p className="pg-notice">Loading your downline...</p>:<div className="pg-team-level-list">{teamOverview.team.levels.map(level=><article className={`pg-team-level-card ${level.unlocked?'is-unlocked':'is-locked'}`} key={level.level}>
+              <button type="button" className="pg-team-level-toggle" aria-expanded={Boolean(expandedLevels[level.level])} onClick={()=>setExpandedLevels(prev=>({...prev,[level.level]:!prev[level.level]}))}>
+                <span className="pg-team-level-badge">L{level.level}</span><span className="pg-team-level-main"><strong>Level {level.level}</strong><small>{level.unlocked?'UNLOCKED':'LOCKED'} · Requires {level.requiredActiveDirects} active direct{level.requiredActiveDirects===1?'':'s'}</small></span>
+                <span className="pg-team-level-count"><strong>{level.memberCount}</strong><small>members</small></span><span className="pg-team-level-income"><strong>{money(level.levelIncome)}</strong><small>level income from this level</small></span><span className="pg-team-chevron">{expandedLevels[level.level]?'−':'+'}</span>
+              </button>
+              <div className="pg-team-level-progress"><i style={{width:`${Math.min(100,(teamOverview.team.directMembers/Math.max(1,level.requiredActiveDirects))*100)}%`}}/></div>
+              {expandedLevels[level.level]&&<div className="pg-team-member-list">{level.members.length?level.members.map(member=><div className="pg-team-member-row" key={member.id}>
+                <div className="pg-team-member-identity"><strong>{member.full_name}</strong><small>{member.user_id} · Joined {formatPHDate(member.created_at)}</small></div>
+                <div><span>Total investment</span><strong>{money(member.total_investment)}</strong></div><div><span>PH done</span><strong>{money(member.total_ph)}</strong></div><div><span>Level income from member</span><strong>{money(member.level_income)}</strong></div>
+                <span className={`pg-team-member-status ${member.status==='active'?'active':'inactive'}`}>{member.status}</span><small className="pg-team-ph-status">Latest PH: {member.ph_status}</small>
+              </div>):<div className="pg-empty-state"><b>No members in Level {level.level}</b><p>New downline members will appear here when they join.</p></div>}</div>}
+            </article>)}</div>}
+          </section>
           <section className="pg-page-panel pg-gh-practice-panel">
-            <p className="pg-eyebrow">GET HELP QUEUE / PRACTICE</p><h3>Create GH Request</h3>
-            <p className="pg-subheading">Create a database-backed practice GH request. It will appear in Admin → Link Swap Management.</p>
+            <p className="pg-eyebrow">GET HELP QUEUE / PRACTICE</p><h3>Create GH Request</h3><p className="pg-subheading">Create a database-backed practice GH request. It will appear in Admin → Link Swap Management.</p>
             <form className="pg-withdraw-form" onSubmit={createGHRequest}><label htmlFor="gh-amount">Requested amount (USDT)</label><input id="gh-amount" type="number" min="0.000001" max="1000000" step="0.000001" required value={ghAmount} onChange={e=>setGhAmount(e.target.value)}/><button type="submit" className="pg-gold-button">Create practice GH request</button></form>
             {ghMessage&&<p className="pg-wallet-message" role="status">{ghMessage}</p>}
             <div className="pg-pin-record-list">{ghRequests.map(row=><div className="pg-pin-record" key={row.id}><span className="pg-pin-record-icon"><Icon name="users"/></span><div><strong>{row.id}</strong><small>{new Date(row.createdAt).toLocaleString()} · {row.unmatched.toFixed(2)} USDT unmatched</small></div><span className="pg-pin-pending">{row.status}</span></div>)}</div>
           </section>
-          <div className="pg-income-panel">
-            <div><span className="pg-detail-kicker">AVAILABLE TO WITHDRAW</span><h3>{money(levelIncome)}</h3><p>Level income earned and ready to transfer into your wallet.</p></div>
-            <button className="pg-gold-button" onClick={transferToWallet} disabled={levelIncome <= 0}>Transfer to wallet <Icon name="arrow" size={17}/></button>
-          </div>
-          <h3 className="pg-subsection-title">Level overview</h3>
-          <div className="pg-level-list">{Array.from({length:10},(_,i)=><div className="pg-level-row" key={i}><span className="pg-level-number">L{i+1}</span><span>Level {i+1}</span><strong>0 active members</strong><span className="pg-level-track"><i/></span></div>)}</div>
-          <p className="pg-notice"><Icon name="shield" size={17}/> Member counts and level income are demo values until connected to your backend.</p>
         </section>}
 
-        {page === "PIN Shop" && <section className="pg-page-panel pg-pin-shop">
+                {page === "PIN Shop" && <section className="pg-page-panel pg-pin-shop">
           <div className="pg-section-heading"><div><p className="pg-eyebrow">PIN PURCHASE CENTRE</p><h2>Buy PINs</h2><p className="pg-subheading">Purchase PINs for your account.</p></div><span className="pg-demo-tag">PRACTICE MODE</span></div>
           <div className="pg-pin-summary-grid">
             <div className="pg-pin-summary"><span>PRICE PER PIN</span><strong>5.00 USDT</strong></div>
@@ -476,12 +558,13 @@ export default function Dashboard({ user, onLogout }) {
           </div>
           <div className="pg-pin-limit"><div><span className="pg-detail-kicker">DAILY LIMIT RESET</span><h3>{countdownText}</h3><p>Time remaining until 12:00 AM midnight IST.</p></div><div className="pg-pin-limit-track"><span style={{width:`${pinCountToday*10}%`}}/></div><small>{pinCountToday} of 10 PINs purchased today</small></div>
           {pinMessage && <p className="pg-wallet-message" role="status">{pinMessage}</p>}
+          <section className="pg-pin-transfer-card"><div className="pg-section-heading"><div><p className="pg-eyebrow">PIN OWNERSHIP</p><h2>Transfer PIN</h2><p className="pg-subheading">Send unused PINs to another registered member using their User ID.</p></div></div><form className="pg-pin-transfer-form" onSubmit={transferPins}><label>Recipient User ID<input value={pinTransferUserId} onChange={e=>setPinTransferUserId(e.target.value)} placeholder="Enter PEERGOLD User ID" required /></label><label>PIN quantity<input type="number" min="1" max="100" value={pinTransferQuantity} onChange={e=>setPinTransferQuantity(Math.max(1,Number(e.target.value)||1))} required /></label><button className="pg-gold-button" type="submit">Transfer PINs</button></form><p className="pg-pin-payment-note">Only unused PINs can be transferred. Requested, consumed or burned PINs cannot be transferred.</p>{pinTransferMessage && <p className="pg-wallet-message" role="status">{pinTransferMessage}</p>}<h3>PIN Transfer History</h3>{pinTransfers.length ? pinTransfers.map(row=><div className="pg-pin-record" key={row.id}><span className="pg-pin-record-icon"><Icon name="arrow"/></span><div><strong>{row.pin_id}</strong><small>{row.sender_user_id} → {row.receiver_user_id} · {formatPHDate(row.transferred_at)}</small></div><span className="pg-pin-pending">{row.status}</span></div>) : <p className="pg-pin-payment-note">No PIN transfers yet.</p>}</section>
           <div className="pg-section-heading pg-pin-list-heading"><div><p className="pg-eyebrow">YOUR PURCHASE RECORDS</p><h2>My PINs</h2></div><span className="pg-demo-tag">{pinRecords.length} RECORDS</span></div>
           {pinRecords.length ? <div className="pg-pin-record-list">{pinRecords.map(pin=><div className="pg-pin-record" key={pin.id}><span className="pg-pin-record-icon"><Icon name="pin"/></span><div><strong>{pin.id}</strong><small>{new Date(pin.createdAt).toLocaleString()}</small></div><span className="pg-pin-pending">{pin.status}</span></div>)}</div> : <div className="pg-empty-state"><span><Icon name="pin" size={25}/></span><b>No PINs purchased yet</b><p>Your PIN purchase records will appear here.</p></div>}
           {pinConfirmOpen && <div className="pg-modal-backdrop" onClick={() => setPinConfirmOpen(false)}><div className="pg-pin-modal" role="dialog" aria-modal="true" aria-labelledby="pg-pin-confirm-title" onClick={e=>e.stopPropagation()}><p className="pg-eyebrow">ORDER SUMMARY</p><h2 id="pg-pin-confirm-title">Confirm PIN purchase</h2><div className="pg-modal-line"><span>Quantity</span><strong>{pinQuantity} PIN{pinQuantity>1?"s":""}</strong></div><div className="pg-modal-line"><span>Price per PIN</span><strong>5.00 USDT</strong></div><div className="pg-modal-line pg-modal-total"><span>Total</span><strong>{money(pinTotal)}</strong></div><p className="pg-pin-modal-note">The collection wallet address and on-chain payment verification will be connected during backend work. This preview does not send USDT or activate PINs.</p><div className="pg-modal-actions"><button className="pg-secondary-button" onClick={()=>setPinConfirmOpen(false)}>Cancel</button><button className="pg-gold-button" onClick={buyDemoPins}>Create practice order</button></div></div></div>}
         </section>}
 
-        {page === "Profile" && <section className="pg-page-panel"><p className="pg-eyebrow">ACCOUNT INFORMATION</p><h2>My profile</h2><div className="pg-profile-avatar">{(user?.fullName || "M").slice(0,1).toUpperCase()}</div><h3 className="pg-profile-name">{user?.fullName || "Member"}</h3><p className="pg-profile-email">{user?.email || "—"}</p><div className="pg-profile-fields">{[["User ID",user?.id || "—"],["Sponsor ID",user?.sponsorCode || "—"],["Referral ID",user?.referralCode || "—"],["Email",user?.email || "—"],["Registered wallet address",walletConnected ? walletAddress : "Not connected"],["Joined since",user?.createdAt ? new Date(user.createdAt).toLocaleDateString("en-IN") : "—"]].map(([k,v])=><div className="pg-profile-field" key={k}><span>{k}</span><strong>{v}</strong></div>)}</div><p className="pg-notice"><Icon name="shield" size={17}/> Account details are loaded from your registered member profile. Wallet details are still local to this demo.</p></section>}
+        {page === "Profile" && <section className="pg-page-panel"><p className="pg-eyebrow">ACCOUNT INFORMATION</p><h2>My profile</h2><div className="pg-profile-avatar">{(user?.fullName || "M").slice(0,1).toUpperCase()}</div><h3 className="pg-profile-name">{user?.fullName || "Member"}</h3><p className="pg-profile-email">{user?.email || "—"}</p><div className="pg-profile-fields">{[["User ID",user?.userId || user?.publicId || user?.id || "—"],["Sponsor ID",user?.sponsorCode || "—"],["Referral ID",user?.referralCode || "—"],["Email",user?.email || "—"],["Registered wallet address",walletConnected ? walletAddress : "Not connected"],["Joined since",user?.createdAt ? new Date(user.createdAt).toLocaleDateString("en-IN") : "—"]].map(([k,v])=><div className="pg-profile-field" key={k}><span>{k}</span><strong>{v}</strong></div>)}</div><p className="pg-notice"><Icon name="shield" size={17}/> Account details are loaded from your registered member profile. Wallet details are still local to this demo.</p></section>}
 
         {page === "Wallet" && <section className="pg-page-panel">
           <p className="pg-eyebrow">WALLET CENTRE</p><h2>My wallet</h2>

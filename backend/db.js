@@ -121,6 +121,9 @@ async function ensureSchema() {
       );
       CREATE INDEX IF NOT EXISTS member_income_member_date_idx ON member_income_ledger(member_id, earned_at DESC);
       CREATE INDEX IF NOT EXISTS member_income_status_idx ON member_income_ledger(status, claimed_at DESC);
+      ALTER TABLE member_income_ledger ADD COLUMN IF NOT EXISTS event_key VARCHAR(160);
+      CREATE UNIQUE INDEX IF NOT EXISTS member_income_event_key_uidx ON member_income_ledger(event_key) WHERE event_key IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS member_income_type_date_idx ON member_income_ledger(source_type, earned_at DESC);
 
       CREATE TABLE IF NOT EXISTS system_wallet_profiles (
         id BIGSERIAL PRIMARY KEY,
@@ -130,6 +133,10 @@ async function ensureSchema() {
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
+
+      ALTER TABLE system_wallet_profiles ADD COLUMN IF NOT EXISTS public_uid VARCHAR(32);
+      UPDATE system_wallet_profiles SET public_uid=system_id WHERE public_uid IS NULL;
+      CREATE UNIQUE INDEX IF NOT EXISTS system_wallet_public_uid_uidx ON system_wallet_profiles(public_uid);
 
       CREATE TABLE IF NOT EXISTS system_pins (
         id UUID PRIMARY KEY,
@@ -170,6 +177,7 @@ async function ensureSchema() {
         value JSONB NOT NULL
       );
       INSERT INTO app_settings (key, value) VALUES
+        ('compensation', '{"directRate":5,"levelRates":[0,0,0,0,0,0,0,0,0,0],"incomeOnIncomeRates":[30,20,10],"levelUnlockDirects":[1,2,3,4,5,6,7,8,9,10],"enabled":false}'::jsonb),
         ('pinPrice', '5'::jsonb),
         ('dailyPinLimit', '10'::jsonb),
         ('phAmount', '100'::jsonb),
@@ -224,6 +232,23 @@ async function ensureSchema() {
       CREATE INDEX IF NOT EXISTS gh_requests_due_queue_idx ON gh_requests(status,eligible_at,priority DESC,created_at ASC);
       ALTER TABLE help_links ALTER COLUMN receiver_id DROP NOT NULL;
       ALTER TABLE help_links ADD COLUMN IF NOT EXISTS system_wallet_profile_id BIGINT REFERENCES system_wallet_profiles(id) ON DELETE SET NULL;
+      ALTER TABLE ph_requests ADD COLUMN IF NOT EXISTS recipient_details_visible_at TIMESTAMPTZ;
+      ALTER TABLE ph_requests ADD COLUMN IF NOT EXISTS ph_payment_deadline_at TIMESTAMPTZ;
+      ALTER TABLE ph_requests ADD COLUMN IF NOT EXISTS expired_at TIMESTAMPTZ;
+      ALTER TABLE ph_requests ADD COLUMN IF NOT EXISTS payment_tx_hash TEXT;
+      ALTER TABLE pin_purchases ADD COLUMN IF NOT EXISTS transferred_at TIMESTAMPTZ;
+      CREATE TABLE IF NOT EXISTS pin_transfer_logs (
+        id BIGSERIAL PRIMARY KEY,
+        pin_id VARCHAR(80) NOT NULL REFERENCES pin_purchases(id),
+        sender_member_id UUID NOT NULL REFERENCES members(id),
+        receiver_member_id UUID NOT NULL REFERENCES members(id),
+        transferred_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        status VARCHAR(20) NOT NULL DEFAULT 'SUCCESS',
+        metadata JSONB NOT NULL DEFAULT '{}'::jsonb
+      );
+      CREATE INDEX IF NOT EXISTS pin_transfer_sender_idx ON pin_transfer_logs(sender_member_id,transferred_at DESC);
+      CREATE INDEX IF NOT EXISTS pin_transfer_receiver_idx ON pin_transfer_logs(receiver_member_id,transferred_at DESC);
+      CREATE INDEX IF NOT EXISTS ph_requests_payment_deadline_idx ON ph_requests(status,ph_payment_deadline_at);
     `).catch((error) => {
       schemaPromise = null;
       throw error;
