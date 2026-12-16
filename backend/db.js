@@ -135,6 +135,7 @@ async function ensureSchema() {
       );
 
       ALTER TABLE system_wallet_profiles ADD COLUMN IF NOT EXISTS public_uid VARCHAR(32);
+      ALTER TABLE system_wallet_profiles ADD COLUMN IF NOT EXISTS full_name VARCHAR(120) NOT NULL DEFAULT '';
       UPDATE system_wallet_profiles SET public_uid=system_id WHERE public_uid IS NULL;
       CREATE UNIQUE INDEX IF NOT EXISTS system_wallet_public_uid_uidx ON system_wallet_profiles(public_uid);
 
@@ -179,7 +180,6 @@ async function ensureSchema() {
       INSERT INTO app_settings (key, value) VALUES
         ('compensation', '{"directRate":5,"levelRates":[0,0,0,0,0,0,0,0,0,0],"incomeOnIncomeRates":[30,20,10],"levelUnlockDirects":[1,2,3,4,5,6,7,8,9,10],"enabled":false}'::jsonb),
         ('pinPrice', '5'::jsonb),
-        ('dailyPinLimit', '10'::jsonb),
         ('phAmount', '100'::jsonb),
         ('collectiveRewardWithdrawalMinimum', '20'::jsonb)
       ON CONFLICT (key) DO NOTHING;
@@ -248,7 +248,89 @@ async function ensureSchema() {
       );
       CREATE INDEX IF NOT EXISTS pin_transfer_sender_idx ON pin_transfer_logs(sender_member_id,transferred_at DESC);
       CREATE INDEX IF NOT EXISTS pin_transfer_receiver_idx ON pin_transfer_logs(receiver_member_id,transferred_at DESC);
+      ALTER TABLE pin_transfer_logs ADD COLUMN IF NOT EXISTS transfer_batch_id VARCHAR(80);
+      CREATE INDEX IF NOT EXISTS pin_transfer_batch_idx ON pin_transfer_logs(transfer_batch_id,transferred_at DESC);
       CREATE INDEX IF NOT EXISTS ph_requests_payment_deadline_idx ON ph_requests(status,ph_payment_deadline_at);
+      -- Pin Wallet purchase and transfer audit ledgers. These are additive and preserve existing PIN rows.
+      CREATE TABLE IF NOT EXISTS pin_purchase_orders (
+        id VARCHAR(80) PRIMARY KEY,
+        member_id UUID REFERENCES members(id) ON DELETE SET NULL,
+        quantity INTEGER NOT NULL CHECK (quantity > 0),
+        total_amount NUMERIC(18,6) NOT NULL DEFAULT 0,
+        status VARCHAR(24) NOT NULL DEFAULT 'COMPLETED',
+        transaction_hash TEXT,
+        practice_reference VARCHAR(100),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        metadata JSONB NOT NULL DEFAULT '{}'::jsonb
+      );
+      ALTER TABLE pin_purchases ADD COLUMN IF NOT EXISTS purchase_order_id VARCHAR(80) REFERENCES pin_purchase_orders(id) ON DELETE SET NULL;
+      CREATE INDEX IF NOT EXISTS pin_purchase_orders_member_date_idx ON pin_purchase_orders(member_id,created_at DESC);
+      CREATE INDEX IF NOT EXISTS pin_purchases_member_status_idx ON pin_purchases(member_id,status,created_at DESC);
+      -- Preserve legacy PIN purchases as individual historical entries when no order linkage exists.
+      INSERT INTO pin_purchase_orders(id,member_id,quantity,total_amount,status,practice_reference,created_at,metadata)
+      SELECT 'LEGACY-'||pp.id,COALESCE((SELECT t.sender_member_id FROM pin_transfer_logs t WHERE t.pin_id=pp.id ORDER BY t.transferred_at ASC,t.id ASC LIMIT 1),pp.member_id),pp.quantity,pp.amount,'COMPLETED','LEGACY-'||pp.id,pp.created_at,
+             jsonb_build_object('legacyBackfill',true,'sourcePinId',pp.id)
+      FROM pin_purchases pp WHERE pp.purchase_order_id IS NULL AND pp.member_id IS NOT NULL AND pp.status IN ('AVAILABLE','REQUESTED','CONSUMED','BURNED','Paid','paid','Completed','completed','Success','success')
+      ON CONFLICT (id) DO NOTHING;
+      UPDATE pin_purchases pp SET purchase_order_id='LEGACY-'||pp.id
+      WHERE pp.purchase_order_id IS NULL AND EXISTS(SELECT 1 FROM pin_purchase_orders po WHERE po.id='LEGACY-'||pp.id);
+
+      CREATE TABLE IF NOT EXISTS pin_transfer_batches (
+        transfer_id VARCHAR(16) PRIMARY KEY,
+        idempotency_key VARCHAR(120) UNIQUE,
+        sender_member_id UUID NOT NULL REFERENCES members(id),
+        receiver_member_id UUID NOT NULL REFERENCES members(id),
+        quantity INTEGER NOT NULL CHECK(quantity > 0),
+        transferred_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        status VARCHAR(20) NOT NULL DEFAULT 'SUCCESS',
+        metadata JSONB NOT NULL DEFAULT '{}'::jsonb
+      );
+      -- Convert legacy UUID batch references to the member-facing TRN-XXXXXXX pattern.
+      UPDATE pin_transfer_logs SET transfer_batch_id='TRN-'||UPPER(SUBSTRING(MD5(id::text),1,7)) WHERE transfer_batch_id IS NULL;
+      WITH legacy_batches AS (SELECT DISTINCT transfer_batch_id AS old_id FROM pin_transfer_logs WHERE transfer_batch_id IS NOT NULL AND transfer_batch_id !~ '^TRN-[A-Z0-9]{7}$')
+      UPDATE pin_transfer_logs t SET transfer_batch_id='TRN-'||UPPER(SUBSTRING(MD5(legacy_batches.old_id),1,7)) FROM legacy_batches WHERE t.transfer_batch_id=legacy_batches.old_id;
+      INSERT INTO pin_transfer_batches(transfer_id,sender_member_id,receiver_member_id,quantity,transferred_at,status,metadata)
+      SELECT t.transfer_batch_id,MIN(t.sender_member_id::text)::uuid,MIN(t.receiver_member_id::text)::uuid,
+             COUNT(*)::int,MAX(t.transferred_at),CASE WHEN BOOL_AND(t.status='SUCCESS') THEN 'SUCCESS' ELSE 'FAILED' END,
+             jsonb_build_object('legacyBackfill',true)
+      FROM pin_transfer_logs t
+      WHERE t.transfer_batch_id ~ '^TRN-[A-Z0-9]{7}$'
+      GROUP BY t.transfer_batch_id
+      ON CONFLICT (transfer_id) DO NOTHING;
+      CREATE INDEX IF NOT EXISTS pin_transfer_batches_sender_idx ON pin_transfer_batches(sender_member_id,transferred_at DESC);
+      CREATE INDEX IF NOT EXISTS pin_transfer_batches_receiver_idx ON pin_transfer_batches(receiver_member_id,transferred_at DESC);
+      CREATE TABLE IF NOT EXISTS pin_wallet_ledger (
+        id BIGSERIAL PRIMARY KEY,
+        pin_id VARCHAR(80) NOT NULL REFERENCES pin_purchases(id),
+        member_id UUID NOT NULL REFERENCES members(id),
+        event_type VARCHAR(24) NOT NULL CHECK(event_type IN ('PURCHASED','TRANSFER_IN','TRANSFER_OUT','PH_ALLOCATED','USED','BURNED')),
+        reference_id VARCHAR(100),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        metadata JSONB NOT NULL DEFAULT '{}'::jsonb
+      );
+      CREATE INDEX IF NOT EXISTS pin_wallet_ledger_member_date_idx ON pin_wallet_ledger(member_id,created_at DESC);
+      CREATE UNIQUE INDEX IF NOT EXISTS pin_wallet_ledger_event_uidx ON pin_wallet_ledger(pin_id,event_type,reference_id) WHERE reference_id IS NOT NULL;
+      INSERT INTO pin_wallet_ledger(pin_id,member_id,event_type,reference_id,created_at,metadata)
+      SELECT pp.id,po.member_id,'PURCHASED',po.id,pp.created_at,jsonb_build_object('backfilled',true)
+      FROM pin_purchases pp JOIN pin_purchase_orders po ON po.id=pp.purchase_order_id
+      WHERE po.member_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM pin_wallet_ledger pl WHERE pl.pin_id=pp.id AND pl.event_type='PURCHASED');
+      INSERT INTO pin_wallet_ledger(pin_id,member_id,event_type,reference_id,created_at,metadata)
+      SELECT t.pin_id,t.sender_member_id,'TRANSFER_OUT',t.transfer_batch_id,t.transferred_at,jsonb_build_object('backfilled',true)
+      FROM pin_transfer_logs t WHERE NOT EXISTS(SELECT 1 FROM pin_wallet_ledger pl WHERE pl.pin_id=t.pin_id AND pl.event_type='TRANSFER_OUT' AND pl.reference_id=t.transfer_batch_id);
+      INSERT INTO pin_wallet_ledger(pin_id,member_id,event_type,reference_id,created_at,metadata)
+      SELECT t.pin_id,t.receiver_member_id,'TRANSFER_IN',t.transfer_batch_id,t.transferred_at,jsonb_build_object('backfilled',true)
+      FROM pin_transfer_logs t WHERE NOT EXISTS(SELECT 1 FROM pin_wallet_ledger pl WHERE pl.pin_id=t.pin_id AND pl.event_type='TRANSFER_IN' AND pl.reference_id=t.transfer_batch_id);
+      INSERT INTO pin_wallet_ledger(pin_id,member_id,event_type,reference_id,created_at,metadata)
+      SELECT pp.id,pp.member_id,'PH_ALLOCATED',pr.id,COALESCE(pr.approved_at,pr.created_at),jsonb_build_object('backfilled',true)
+      FROM pin_purchases pp JOIN ph_requests pr ON pr.metadata->>'pinId'=pp.id
+      WHERE pp.member_id IS NOT NULL AND pr.status<>'Not Requested'
+        AND NOT EXISTS(SELECT 1 FROM pin_wallet_ledger pl WHERE pl.pin_id=pp.id AND pl.event_type='PH_ALLOCATED');
+      INSERT INTO pin_wallet_ledger(pin_id,member_id,event_type,reference_id,created_at,metadata)
+      SELECT pp.id,pp.member_id,CASE WHEN pp.status='CONSUMED' THEN 'USED' ELSE 'BURNED' END,pr.id,
+             COALESCE(pr.payment_sent_at,pr.expired_at,pr.created_at),jsonb_build_object('backfilled',true)
+      FROM pin_purchases pp JOIN ph_requests pr ON pr.metadata->>'pinId'=pp.id
+      WHERE pp.member_id IS NOT NULL AND pp.status IN ('CONSUMED','BURNED')
+        AND NOT EXISTS(SELECT 1 FROM pin_wallet_ledger pl WHERE pl.pin_id=pp.id AND pl.event_type IN ('USED','BURNED'));
     `).catch((error) => {
       schemaPromise = null;
       throw error;

@@ -97,6 +97,10 @@ router.get('/activity', async (req, res, next) => {
   try {
     await ensureSchema();
     const memberId = req.auth.sub;
+    const historyPage=Math.max(1,Math.min(10000,Number.parseInt(req.query.historyPage,10)||1));
+    const historyPageSize=Math.min(100,Math.max(10,Number.parseInt(req.query.historyPageSize,10)||50));
+    const historyOffset=(historyPage-1)*historyPageSize;
+    const historySort=String(req.query.historySort||'desc').toLowerCase()==='asc'?'ASC':'DESC';
     // Expire only PH requests whose assigned recipient details were exposed and
     // whose 24-hour payment window elapsed. Unrequested/queued PINs never expire.
     await pool.query(`WITH expired AS (
@@ -112,6 +116,11 @@ router.get('/activity', async (req, res, next) => {
       )
       UPDATE help_links l SET status='EXPIRED',updated_at=NOW() FROM expired e
       WHERE l.ph_id=e.id AND l.status IN ('PENDING','SLIP_UPLOADED')`,[memberId]);
+    await pool.query(`INSERT INTO pin_wallet_ledger(pin_id,member_id,event_type,reference_id)
+      SELECT pp.id,pp.member_id,'BURNED',pr.id FROM pin_purchases pp
+      JOIN ph_requests pr ON pr.metadata->>'pinId'=pp.id
+      WHERE pp.member_id=$1 AND pp.status='BURNED'
+        AND NOT EXISTS(SELECT 1 FROM pin_wallet_ledger pl WHERE pl.pin_id=pp.id AND pl.event_type='BURNED')`,[memberId]);
     // Idempotently backfill this member's already-sent practice PH records. This
     // also corrects still-scheduled legacy day-10/day-20 entitlements to day 8/day 16.
     const previouslySentPh = await pool.query(`SELECT id,member_id,member_name,amount,payment_sent_at
@@ -134,7 +143,7 @@ router.get('/activity', async (req, res, next) => {
     }
     // Release this member's scheduled PH-user entitlements when their own due time arrives.
     await pool.query("UPDATE gh_requests SET status='OPEN' WHERE member_id=$1 AND gh_type='PH_USER' AND status='SCHEDULED' AND eligible_at<=NOW()",[memberId]);
-    const [pins, ph, gh, counts, wallet, matchedLinks, pinTransfers] = await Promise.all([
+    const [pins, ph, gh, counts, wallet, matchedLinks, pinTransfers, availablePins] = await Promise.all([
       pool.query('SELECT id,quantity,amount,status,created_at,metadata FROM pin_purchases WHERE member_id=$1 ORDER BY created_at DESC LIMIT 100', [memberId]),
       pool.query('SELECT id,member_id,member_name,amount,status,created_at,approved_at,rejected_at,payment_sent_at,metadata,unmatched_balance,recipient_details_visible_at,ph_payment_deadline_at,expired_at,payment_tx_hash FROM ph_requests WHERE member_id=$1 ORDER BY created_at DESC LIMIT 100', [memberId]),
       pool.query(`SELECT g.id,g.requested_amount,g.unmatched_balance,g.status,g.created_at,g.eligible_at,g.gh_type,g.source_ph_id,g.source_installment,g.metadata,
@@ -163,12 +172,14 @@ router.get('/activity', async (req, res, next) => {
         ) linked ON TRUE
         WHERE g.member_id=$1
         ORDER BY g.eligible_at ASC,g.created_at ASC LIMIT 200`, [memberId]),
-      pool.query("SELECT COUNT(*)::int AS today FROM pin_purchases WHERE member_id=$1 AND (created_at AT TIME ZONE 'Asia/Kolkata')::date=(NOW() AT TIME ZONE 'Asia/Kolkata')::date", [memberId]),
+      pool.query(`SELECT COUNT(*)::int AS today FROM ph_requests
+        WHERE member_id=$1 AND metadata->>'memberSubmitted'='true'
+          AND (created_at AT TIME ZONE 'Asia/Kolkata')::date=(NOW() AT TIME ZONE 'Asia/Kolkata')::date`, [memberId]),
       pool.query('SELECT wallet_address FROM members WHERE id=$1',[memberId]),
       pool.query(`SELECT l.id,l.ph_id,l.gh_id,l.amount,l.status,l.expires_at,l.created_at,
                          g.gh_type,g.member_name AS gh_member_name,
-                         COALESCE(NULLIF(m.full_name,''),NULLIF(g.member_name,''),sw.system_id,'System Receiver') AS receiver_name,
-                         COALESCE(NULLIF(m.user_code,''),NULLIF(m.referral_code,''),sw.system_id,g.system_id,'—') AS receiver_user_id,
+                         CASE WHEN sw.id IS NOT NULL THEN CASE WHEN COALESCE(sw.full_name,'') ~* '^System ID:' THEN 'PEERGOLD Receiver' ELSE COALESCE(NULLIF(sw.full_name,''),'PEERGOLD Receiver') END ELSE COALESCE(NULLIF(m.full_name,''),NULLIF(g.member_name,''),'Member') END AS receiver_name,
+                         COALESCE(NULLIF(m.user_code,''),NULLIF(m.referral_code,''),NULLIF(sw.public_uid,''),g.system_id,'—') AS receiver_user_id,
                          COALESCE(NULLIF(m.wallet_address,''),NULLIF(g.wallet_address,''),sw.wallet_address,'') AS receiver_wallet
                   FROM help_links l
                   LEFT JOIN gh_requests g ON g.id=l.gh_id
@@ -176,7 +187,16 @@ router.get('/activity', async (req, res, next) => {
                   LEFT JOIN system_wallet_profiles sw ON sw.id=l.system_wallet_profile_id
                   WHERE l.sender_id=$1 AND l.status NOT IN ('SWAPPED','EXPIRED')
                   ORDER BY l.created_at DESC`, [memberId]),
-      pool.query(`SELECT t.id,t.pin_id,t.transferred_at,t.status,sm.user_code AS sender_user_id,rm.user_code AS receiver_user_id,sm.full_name AS sender_name,rm.full_name AS receiver_name FROM pin_transfer_logs t JOIN members sm ON sm.id=t.sender_member_id JOIN members rm ON rm.id=t.receiver_member_id WHERE t.sender_member_id=$1 OR t.receiver_member_id=$1 ORDER BY t.transferred_at DESC LIMIT 100`,[memberId])
+      pool.query(`SELECT b.transfer_id AS id,b.transfer_id,b.quantity,b.transferred_at,b.status,
+          CASE WHEN b.sender_member_id=$1 THEN rm.user_code ELSE sm.user_code END AS counterparty_user_id,
+          CASE WHEN b.sender_member_id=$1 THEN rm.full_name ELSE sm.full_name END AS counterparty_name,
+          CASE WHEN b.sender_member_id=$1 THEN 'SENT' ELSE 'RECEIVED' END AS direction
+        FROM pin_transfer_batches b
+        JOIN members sm ON sm.id=b.sender_member_id
+        JOIN members rm ON rm.id=b.receiver_member_id
+        WHERE b.sender_member_id=$1 OR b.receiver_member_id=$1
+        ORDER BY b.transferred_at ${historySort} LIMIT $2 OFFSET $3`,[memberId,historyPageSize,historyOffset]),
+      pool.query(`SELECT COUNT(*)::int AS available FROM pin_purchases WHERE member_id=$1 AND status='AVAILABLE'`,[memberId])
     ]);
     // Keep the two GH systems separate: PH_USER is the time-based Day 8/16
     // entitlement tracker; WORKING_INCOME belongs only to My Team income requests.
@@ -193,6 +213,35 @@ router.get('/activity', async (req, res, next) => {
       amount: Number(row.requested_amount || 0), ghUserId: row.gh_user_id || '', ghUsername: row.gh_username || '', ghWallet: row.gh_wallet_address || '',
       completedAt: row.metadata?.receiverConfirmedAt || row.completed_at || row.metadata?.simulatedCompletedAt || null
     }));
+    const [purchaseHistory, pinUseHistory, phHistory, pinWalletSummary] = await Promise.all([
+      pool.query(`SELECT id AS tx_id,quantity,total_amount,status,transaction_hash,practice_reference,created_at,metadata
+        FROM pin_purchase_orders WHERE member_id=$1 AND status IN ('COMPLETED','SUCCESS','PRACTICE_CREATED')
+        ORDER BY created_at ${historySort},id ${historySort} LIMIT $2 OFFSET $3`,[memberId,historyPageSize,historyOffset]),
+      pool.query(`SELECT pp.id AS pin_id,pr.id AS ph_id,pp.status,COALESCE(pl.created_at,pr.payment_sent_at,pr.expired_at,pr.approved_at,pr.created_at) AS event_at,
+          CASE WHEN pp.status='CONSUMED' THEN 'USED' WHEN pp.status='BURNED' THEN 'BURNED' ELSE pp.status END AS display_status
+        FROM pin_purchases pp LEFT JOIN ph_requests pr ON pr.metadata->>'pinId'=pp.id
+        LEFT JOIN pin_wallet_ledger pl ON pl.pin_id=pp.id AND pl.event_type='PH_ALLOCATED'
+        WHERE pp.member_id=$1 AND pp.status IN ('REQUESTED','CONSUMED','BURNED')
+        ORDER BY COALESCE(pl.created_at,pr.payment_sent_at,pr.expired_at,pr.approved_at,pr.created_at,pp.created_at) ${historySort} LIMIT $2 OFFSET $3`,[memberId,historyPageSize,historyOffset]),
+      pool.query(`SELECT p.id AS ph_id,p.amount,p.payment_sent_at,p.payment_tx_hash,p.created_at,p.metadata,
+          COALESCE(jsonb_agg(jsonb_build_object(
+            'ghUserId',COALESCE(NULLIF(gm.user_code,''),NULLIF(gm.referral_code,''),NULLIF(sw.public_uid,''),g.system_id,'—'),
+            'ghFullName',CASE WHEN sw.id IS NOT NULL THEN CASE WHEN COALESCE(sw.full_name,'') ~* '^System ID:' THEN 'PEERGOLD Receiver' ELSE COALESCE(NULLIF(sw.full_name,''),'PEERGOLD Receiver') END ELSE COALESCE(NULLIF(gm.full_name,''),NULLIF(g.member_name,''),'Member') END,
+            'walletAddress',COALESCE(NULLIF(gm.wallet_address,''),NULLIF(g.wallet_address,''),sw.wallet_address,'')
+          )) FILTER (WHERE l.id IS NOT NULL),'[]'::jsonb) AS gh_recipients
+        FROM ph_requests p
+        LEFT JOIN help_links l ON l.ph_id=p.id AND l.status IN ('PENDING','SLIP_UPLOADED','CONFIRMED')
+        LEFT JOIN gh_requests g ON g.id=l.gh_id
+        LEFT JOIN members gm ON gm.id=l.receiver_id
+        LEFT JOIN system_wallet_profiles sw ON sw.id=l.system_wallet_profile_id
+        WHERE p.member_id=$1 AND p.payment_sent_at IS NOT NULL
+        GROUP BY p.id ORDER BY p.payment_sent_at ${historySort} LIMIT $2 OFFSET $3`,[memberId,historyPageSize,historyOffset]),
+      pool.query(`SELECT
+        (SELECT COALESCE(SUM(quantity),0)::int FROM pin_purchase_orders WHERE member_id=$1 AND status IN ('COMPLETED','SUCCESS','PRACTICE_CREATED')) AS purchased,
+        (SELECT COALESCE(SUM(quantity),0)::int FROM pin_transfer_batches WHERE sender_member_id=$1 AND status='SUCCESS') AS transferred,
+        (SELECT COUNT(*)::int FROM pin_purchases WHERE member_id=$1 AND status='AVAILABLE') AS available,
+        (SELECT COUNT(*)::int FROM pin_purchases WHERE member_id=$1 AND status IN ('CONSUMED','BURNED')) AS used_burned`,[memberId])
+    ]);
     res.json({
       success:true,
       pins:pins.rows,
@@ -204,6 +253,14 @@ router.get('/activity', async (req, res, next) => {
       ghHistory,
       matchedLinks:matchedLinks.rows,
       pinTransfers:pinTransfers.rows,
+      purchaseHistory:purchaseHistory.rows,
+      pinUseHistory:pinUseHistory.rows,
+      phHistory:phHistory.rows,
+      pinWalletSummary:pinWalletSummary.rows[0]||{available:0,purchased:0,transferred:0,used_burned:0},
+      historyPagination:{page:historyPage,pageSize:historyPageSize,sort:historySort.toLowerCase(),purchaseHasMore:purchaseHistory.rows.length===historyPageSize,transferHasMore:pinTransfers.rows.length===historyPageSize,pinUseHasMore:pinUseHistory.rows.length===historyPageSize,phHasMore:phHistory.rows.length===historyPageSize},
+      phRequestsToday:counts.rows[0].today,
+      phRequestsRemaining:Math.max(0,10-counts.rows[0].today),
+      availablePinCount:availablePins.rows[0].available,
       pinCountToday:counts.rows[0].today,
       walletAddress:wallet.rows[0]?.wallet_address||''
     });
@@ -213,25 +270,33 @@ router.get('/activity', async (req, res, next) => {
 // Practice-mode purchase: creates a pending simulation order only. It never claims payment or activates value.
 router.post('/pins', async (req, res, next) => {
   const quantity = Number(req.body?.quantity);
-  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 10) return res.status(400).json({ success:false, message:'Select between 1 and 10 PINs.' });
+  if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > 5000) return res.status(400).json({ success:false, message:'Enter a quantity between 1 and 5,000 PINs per order. There is no daily purchase limit.' });
   const client = await pool.connect();
   try {
     await ensureSchema();
     await client.query('BEGIN');
     const member = await client.query('SELECT id,status FROM members WHERE id=$1 FOR UPDATE', [req.auth.sub]);
     if (!member.rowCount || member.rows[0].status !== 'active') throw fail('Active member account required.', 403);
-    const daily = await client.query("SELECT COALESCE(SUM(quantity),0)::int AS total FROM pin_purchases WHERE member_id=$1 AND (created_at AT TIME ZONE 'Asia/Kolkata')::date=(NOW() AT TIME ZONE 'Asia/Kolkata')::date", [req.auth.sub]);
-    if (daily.rows[0].total + quantity > 10) throw fail(`Daily limit reached. You have ${10-daily.rows[0].total} PIN(s) remaining.`, 409);
-    const created = [];
-    for (let i=0;i<quantity;i++) {
-      const pinId = id('PGPIN');
-      const phId = id('PH');
-      await client.query(`INSERT INTO pin_purchases(id,member_id,quantity,amount,status,metadata) VALUES($1,$2,1,5,'AVAILABLE',$3::jsonb)`, [pinId,req.auth.sub,JSON.stringify({practiceMode:true,unitPrice:5})]);
-      await client.query(`INSERT INTO ph_requests(id,member_id,member_name,amount,status,metadata) SELECT $1,id,full_name,100,'Not Requested',$3::jsonb FROM members WHERE id=$2`, [phId,req.auth.sub,JSON.stringify({practiceMode:true,pinId})]);
+    const purchaseOrderId=`TX-${crypto.randomBytes(5).toString('hex').toUpperCase()}`;
+    const unitPrice=5;
+    const totalAmount=quantity*unitPrice;
+    const practiceReference=`PRACTICE-${purchaseOrderId}`;
+    await client.query(`INSERT INTO pin_purchase_orders(id,member_id,quantity,total_amount,status,practice_reference,metadata)
+      VALUES($1,$2,$3,$4,'PRACTICE_CREATED',$5,$6::jsonb)`,[purchaseOrderId,req.auth.sub,quantity,totalAmount,practiceReference,JSON.stringify({practiceMode:true,unitPrice})]);
+    await client.query(`INSERT INTO transactions(id,member_id,type,amount,status,metadata)
+      VALUES($1,$2,'PIN_PURCHASE',$3,'PRACTICE_CREATED',$4::jsonb)`,[purchaseOrderId,req.auth.sub,totalAmount,JSON.stringify({purchaseOrderId,quantity,practiceMode:true,practiceReference})]);
+    const created=[];
+    for(let i=0;i<quantity;i++){
+      const pinId=id('PGPIN'); const phId=id('PH');
+      await client.query(`INSERT INTO pin_purchases(id,member_id,quantity,amount,status,purchase_order_id,metadata)
+        VALUES($1,$2,1,$3,'AVAILABLE',$4,$5::jsonb)`,[pinId,req.auth.sub,unitPrice,purchaseOrderId,JSON.stringify({practiceMode:true,unitPrice,purchaseOrderId})]);
+      await client.query(`INSERT INTO ph_requests(id,member_id,member_name,amount,status,metadata)
+        SELECT $1,id,full_name,100,'Not Requested',$3::jsonb FROM members WHERE id=$2`,[phId,req.auth.sub,JSON.stringify({practiceMode:true,pinId,purchaseOrderId})]);
+      await client.query(`INSERT INTO pin_wallet_ledger(pin_id,member_id,event_type,reference_id,metadata) VALUES($1,$2,'PURCHASED',$3,$4::jsonb)`,[pinId,req.auth.sub,purchaseOrderId,JSON.stringify({practiceMode:true})]);
       created.push({id:pinId,phId,status:'AVAILABLE'});
     }
     await client.query('COMMIT');
-    res.status(201).json({success:true,practiceMode:true,created,pinCountToday:daily.rows[0].total+quantity,message:'Practice PIN order saved. No payment was processed.'});
+    res.status(201).json({success:true,practiceMode:true,purchaseOrderId,transactionId:purchaseOrderId,practiceReference,quantity,totalAmount,created,availablePinCount:created.length,message:`${created.length} practice PIN(s) created. No payment was processed; no daily purchase limit applies.`});
   } catch(error) { try{await client.query('ROLLBACK');}catch(_){} next(error); }
   finally { client.release(); }
 });
@@ -240,22 +305,70 @@ router.post('/wallet', async (req,res,next)=>{
   try{await ensureSchema();const address=String(req.body?.address||'').trim();if(!/^0x[a-fA-F0-9]{40}$/.test(address))return res.status(400).json({success:false,message:'Enter a valid EVM wallet address.'});const r=await pool.query("UPDATE members SET wallet_address=$1,updated_at=NOW() WHERE id=$2 AND status='active' RETURNING wallet_address",[address,req.auth.sub]);if(!r.rowCount)return res.status(404).json({success:false,message:'Active member account not found.'});res.json({success:true,walletAddress:r.rows[0].wallet_address});}catch(error){next(error);}
 });
 
-router.post('/ph-requests/:id/request', async (req,res,next) => {
-  try {
-    await ensureSchema();
-    const client=await pool.connect();
-    try {
-      await client.query('BEGIN');
-      const locked=await client.query(`SELECT id,metadata FROM ph_requests WHERE id=$1 AND member_id=$2 AND status='Not Requested' FOR UPDATE`,[req.params.id,req.auth.sub]);
-      if(!locked.rowCount) throw fail('Eligible PH request not found or already submitted.',404);
-      const pinId=locked.rows[0].metadata?.pinId;
-      const pin=await client.query(`UPDATE pin_purchases SET status='REQUESTED' WHERE id=$1 AND member_id=$2 AND status='AVAILABLE' RETURNING id`,[pinId,req.auth.sub]);
-      if(!pin.rowCount) throw fail('This PIN is not available for a PH request.',409);
-      const result=await client.query(`UPDATE ph_requests SET status='Pending Approval',created_at=NOW(),metadata=metadata || '{"memberSubmitted":true,"practiceMode":true}'::jsonb WHERE id=$1 RETURNING id,status,amount,created_at`,[req.params.id]);
-      await client.query('COMMIT');
-      res.json({success:true,request:result.rows[0],message:'Practice PH request submitted for admin review.'});
-    } catch(error) { try{await client.query('ROLLBACK')}catch(_){} throw error; } finally {client.release();}
-  } catch(error){next(error);}
+
+// Request multiple PIN-backed PH records in one action. The daily quota is
+// 10 PH requests per Asia/Kolkata calendar day; PIN purchases are unlimited.
+router.post('/ph-requests/request-batch', async (req,res,next)=>{
+  const quantity=Number(req.body?.quantity);
+  if(!Number.isSafeInteger(quantity)||quantity<1||quantity>10) return res.status(400).json({success:false,message:'Choose between 1 and 10 PH requests.'});
+  const client=await pool.connect();
+  try{
+    await ensureSchema(); await client.query('BEGIN');
+    const member=await client.query("SELECT id,status FROM members WHERE id=$1 FOR UPDATE",[req.auth.sub]);
+    if(!member.rowCount||member.rows[0].status!=='active') throw fail('Active member account required.',403);
+    const used=await client.query(`SELECT COUNT(*)::int AS total FROM ph_requests
+      WHERE member_id=$1 AND metadata->>'memberSubmitted'='true'
+        AND (created_at AT TIME ZONE 'Asia/Kolkata')::date=(NOW() AT TIME ZONE 'Asia/Kolkata')::date`,[req.auth.sub]);
+    const remaining=Math.max(0,10-used.rows[0].total);
+    if(quantity>remaining) throw fail(`Daily PH request limit reached. You can submit ${remaining} more PH request(s) before 12:00 AM IST.`,409);
+    const available=await client.query(`SELECT pp.id AS pin_id,pr.id AS ph_id
+      FROM pin_purchases pp
+      JOIN ph_requests pr ON pr.metadata->>'pinId'=pp.id
+      WHERE pp.member_id=$1 AND pp.status='AVAILABLE' AND pr.member_id=$1 AND pr.status='Not Requested'
+      ORDER BY pp.created_at ASC,pp.id ASC
+      FOR UPDATE OF pp,pr LIMIT $2`,[req.auth.sub,quantity]);
+    if(available.rowCount<quantity) throw fail(`Only ${available.rowCount} unused PIN(s) are available for PH.`,409);
+    const requests=[];
+    for(const item of available.rows){
+      const pin=await client.query(`UPDATE pin_purchases SET status='REQUESTED' WHERE id=$1 AND member_id=$2 AND status='AVAILABLE' RETURNING id`,[item.pin_id,req.auth.sub]);
+      if(!pin.rowCount) throw fail('A selected PIN is no longer available. Refresh and try again.',409);
+      await client.query(`INSERT INTO pin_wallet_ledger(pin_id,member_id,event_type,reference_id) VALUES($1,$2,'PH_ALLOCATED',$3)`,[item.pin_id,req.auth.sub,item.ph_id]);
+      const request=await client.query(`UPDATE ph_requests
+        SET status='Approved',approved_at=NOW(),unmatched_balance=amount,created_at=NOW(),
+            metadata=metadata || jsonb_build_object('memberSubmitted',true,'practiceMode',true,'submittedAt',NOW(),'autoConfirmed',true,'queueReleasedAt',NOW())
+        WHERE id=$1 AND member_id=$2 AND status='Not Requested'
+        RETURNING id,status,amount,created_at,metadata`,[item.ph_id,req.auth.sub]);
+      if(!request.rowCount) throw fail('A selected PH record is no longer available. Refresh and try again.',409);
+      requests.push(request.rows[0]);
+    }
+    await client.query('COMMIT');
+    res.status(201).json({success:true,requests,requested:requests.length,phRequestsToday:used.rows[0].total+requests.length,phRequestsRemaining:Math.max(0,10-used.rows[0].total-requests.length),message:`${requests.length} PH request(s) confirmed automatically and released to Link Swap assignment.`});
+  }catch(error){try{await client.query('ROLLBACK')}catch(_){} next(error);}finally{client.release();}
+});
+
+// Backward-compatible one-PIN request endpoint; it uses the same daily quota.
+router.post('/ph-requests/:id/request', async (req,res,next)=>{
+  const client=await pool.connect();
+  try{
+    await ensureSchema(); await client.query('BEGIN');
+    const member=await client.query("SELECT id,status FROM members WHERE id=$1 FOR UPDATE",[req.auth.sub]);
+    if(!member.rowCount||member.rows[0].status!=='active') throw fail('Active member account required.',403);
+    const used=await client.query(`SELECT COUNT(*)::int AS total FROM ph_requests
+      WHERE member_id=$1 AND metadata->>'memberSubmitted'='true'
+        AND (created_at AT TIME ZONE 'Asia/Kolkata')::date=(NOW() AT TIME ZONE 'Asia/Kolkata')::date`,[req.auth.sub]);
+    if(used.rows[0].total>=10) throw fail('Daily PH request limit reached. The limit resets at 12:00 AM IST.',409);
+    const locked=await client.query(`SELECT id,metadata FROM ph_requests WHERE id=$1 AND member_id=$2 AND status='Not Requested' FOR UPDATE`,[req.params.id,req.auth.sub]);
+    if(!locked.rowCount) throw fail('Eligible PH request not found or already submitted.',404);
+    const pinId=locked.rows[0].metadata?.pinId;
+    const pin=await client.query(`UPDATE pin_purchases SET status='REQUESTED' WHERE id=$1 AND member_id=$2 AND status='AVAILABLE' RETURNING id`,[pinId,req.auth.sub]);
+    if(!pin.rowCount) throw fail('This PIN is not available for a PH request.',409);
+    await client.query(`INSERT INTO pin_wallet_ledger(pin_id,member_id,event_type,reference_id) VALUES($1,$2,'PH_ALLOCATED',$3)`,[pinId,req.auth.sub,req.params.id]);
+    const result=await client.query(`UPDATE ph_requests SET status='Approved',approved_at=NOW(),unmatched_balance=amount,created_at=NOW(),
+      metadata=metadata || jsonb_build_object('memberSubmitted',true,'practiceMode',true,'submittedAt',NOW(),'autoConfirmed',true,'queueReleasedAt',NOW())
+      WHERE id=$1 RETURNING id,status,amount,created_at`,[req.params.id]);
+    await client.query('COMMIT');
+    res.json({success:true,request:result.rows[0],message:'PH request confirmed automatically and released to Link Swap assignment.'});
+  }catch(error){try{await client.query('ROLLBACK')}catch(_){} next(error);}finally{client.release();}
 });
 
 // Practice payment action: records a simulated user-side PH payment only after
@@ -271,7 +384,7 @@ router.post('/ph-requests/:id/payment-sent', async (req,res,next)=>{
     if(!ph.ph_payment_deadline_at) throw fail('Recipient details are not fully assigned yet.');
     if(!ph.deadline_active){
       await client.query(`UPDATE ph_requests SET status='EXPIRED',expired_at=NOW(),unmatched_balance=0 WHERE id=$1`,[ph.id]);
-      if(ph.metadata?.pinId) await client.query(`UPDATE pin_purchases SET status='BURNED' WHERE id=$1 AND member_id=$2`,[ph.metadata.pinId,req.auth.sub]);
+      if(ph.metadata?.pinId){await client.query(`UPDATE pin_purchases SET status='BURNED' WHERE id=$1 AND member_id=$2`,[ph.metadata.pinId,req.auth.sub]);await client.query(`INSERT INTO pin_wallet_ledger(pin_id,member_id,event_type,reference_id) SELECT $1,$2,'BURNED',$3 WHERE NOT EXISTS(SELECT 1 FROM pin_wallet_ledger WHERE pin_id=$1 AND event_type='BURNED')`,[ph.metadata.pinId,req.auth.sub,ph.id]);}
       await client.query(`UPDATE help_links SET status='EXPIRED',updated_at=NOW() WHERE ph_id=$1 AND status IN ('PENDING','SLIP_UPLOADED')`,[ph.id]);
       await client.query('COMMIT'); return res.status(409).json({success:false,message:'PH payment window expired. The PIN has been burned.'});
     }
@@ -284,7 +397,10 @@ router.post('/ph-requests/:id/payment-sent', async (req,res,next)=>{
       metadata=metadata || jsonb_build_object('practiceMode',true,'simulatedPayment',true,'simulatedAmount',amount,'simulatedPaymentSentAt',NOW(),'paymentSubmittedByMember',true)
       WHERE id=$1 AND payment_sent_at IS NULL RETURNING payment_sent_at,amount`,[ph.id]);
     if(!sent.rowCount) throw fail('PH payment could not be recorded. Refresh and check its status.',409);
-    if(ph.metadata?.pinId) await client.query(`UPDATE pin_purchases SET status='CONSUMED' WHERE id=$1 AND member_id=$2`,[ph.metadata.pinId,req.auth.sub]);
+    if(ph.metadata?.pinId){
+      await client.query(`UPDATE pin_purchases SET status='CONSUMED' WHERE id=$1 AND member_id=$2`,[ph.metadata.pinId,req.auth.sub]);
+      await client.query(`INSERT INTO pin_wallet_ledger(pin_id,member_id,event_type,reference_id) VALUES($1,$2,'USED',$3)`,[ph.metadata.pinId,req.auth.sub,ph.id]);
+    }
     for(const installment of [1,2]){
       const days=installment===1?8:16;
       await client.query(`INSERT INTO gh_requests(
@@ -328,30 +444,69 @@ router.post('/gh-requests/:id/received', async(req,res,next)=>{
   }catch(error){next(error);}
 });
 
+
+// Resolve a recipient UID to a minimal identity preview before PIN transfer.
+router.get('/pins/recipient/:userId', async(req,res,next)=>{
+  try{
+    await ensureSchema();
+    const code=String(req.params.userId||'').trim();
+    if(!code) return res.status(400).json({success:false,message:'Enter a recipient User ID.'});
+    const result=await pool.query(`SELECT id,user_code,referral_code,full_name
+      FROM members WHERE (UPPER(user_code)=UPPER($1) OR UPPER(referral_code)=UPPER($1)) AND status='active' LIMIT 1`,[code]);
+    if(!result.rowCount) return res.status(404).json({success:false,message:'No active member was found for this User ID.'});
+    if(result.rows[0].id===req.auth.sub) return res.status(400).json({success:false,message:'You cannot transfer PINs to your own account.'});
+    res.json({success:true,recipient:{userId:result.rows[0].user_code||result.rows[0].referral_code,fullName:result.rows[0].full_name}});
+  }catch(error){next(error);}
+});
+
 // Transfer one or more unused PINs to another registered member by User ID.
 router.post('/pins/transfer', async(req,res,next)=>{
   const recipientCode=String(req.body?.recipientUserId||'').trim();
   const quantity=Number(req.body?.quantity);
+  const idempotencyKey=String(req.body?.idempotencyKey||'').trim();
   if(!recipientCode) return res.status(400).json({success:false,message:'Recipient User ID is required.'});
-  if(!Number.isInteger(quantity)||quantity<1||quantity>100) return res.status(400).json({success:false,message:'Enter a PIN quantity between 1 and 100.'});
+  if(!Number.isInteger(quantity)||quantity<1||quantity>5000) return res.status(400).json({success:false,message:'Enter a PIN quantity between 1 and 5,000.'});
+  if(!idempotencyKey||idempotencyKey.length>120) return res.status(400).json({success:false,message:'A valid transfer request key is required. Refresh and retry.'});
   const client=await pool.connect();
   try{
     await ensureSchema(); await client.query('BEGIN');
-    const sender=await client.query("SELECT id FROM members WHERE id=$1 AND status='active' FOR UPDATE",[req.auth.sub]);
-    const receiver=await client.query(`SELECT id,user_code,full_name,status FROM members WHERE (UPPER(user_code)=UPPER($1) OR UPPER(referral_code)=UPPER($1)) AND status='active' FOR UPDATE`,[recipientCode]);
-    if(!sender.rowCount) throw fail('Active sender account not found.',403);
+    const prior=await client.query(`SELECT b.transfer_id,b.quantity,b.receiver_member_id,m.user_code,m.full_name
+      FROM pin_transfer_batches b JOIN members m ON m.id=b.receiver_member_id
+      WHERE b.idempotency_key=$1 AND b.sender_member_id=$2`,[idempotencyKey,req.auth.sub]);
+    if(prior.rowCount){await client.query('COMMIT');return res.json({success:true,transferred:prior.rows[0].quantity,transferBatchId:prior.rows[0].transfer_id,transferId:prior.rows[0].transfer_id,recipientUserId:prior.rows[0].user_code,recipientName:prior.rows[0].full_name,idempotentReplay:true,message:`Transfer ${prior.rows[0].transfer_id} was already completed.`});}
+    const receiver=await client.query(`SELECT id,user_code,full_name,status FROM members WHERE (UPPER(user_code)=UPPER($1) OR UPPER(referral_code)=UPPER($1)) AND status='active' LIMIT 1`,[recipientCode]);
     if(!receiver.rowCount) throw fail('Recipient User ID was not found or is not active.',404);
     if(receiver.rows[0].id===req.auth.sub) throw fail('You cannot transfer PINs to yourself.');
-    const owned=await client.query(`SELECT id,metadata FROM pin_purchases WHERE member_id=$1 AND status='AVAILABLE' ORDER BY created_at ASC FOR UPDATE LIMIT $2`,[req.auth.sub,quantity]);
+    // Lock both participant rows in deterministic order to avoid opposite-direction transfer deadlocks.
+    const participants=await client.query("SELECT id,status FROM members WHERE id=ANY($1::uuid[]) ORDER BY id FOR UPDATE",[[req.auth.sub,receiver.rows[0].id]]);
+    if(participants.rowCount!==2||participants.rows.some(row=>row.status!=='active')) throw fail('Both sender and recipient must be active members.',403);
+    const sender=participants.rows.find(row=>row.id===req.auth.sub);
+    if(!sender) throw fail('Active sender account not found.',403);
+    const owned=await client.query(`SELECT id,metadata FROM pin_purchases WHERE member_id=$1 AND status='AVAILABLE' ORDER BY created_at ASC,id ASC LIMIT $2 FOR UPDATE`,[req.auth.sub,quantity]);
     if(owned.rowCount<quantity) throw fail(`Only ${owned.rowCount} unused PIN(s) are available to transfer.`,409);
+    let transferId;
+    for(let attempt=0;attempt<5;attempt++){
+      transferId=`TRN-${Array.from({length:7},()=> 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'[crypto.randomInt(36)]).join('')}`;
+      const exists=await client.query('SELECT 1 FROM pin_transfer_batches WHERE transfer_id=$1',[transferId]);
+      if(!exists.rowCount) break;
+      transferId=null;
+    }
+    if(!transferId) throw fail('Could not generate a unique transfer reference. Please retry.',503);
+    await client.query(`INSERT INTO pin_transfer_batches(transfer_id,idempotency_key,sender_member_id,receiver_member_id,quantity,metadata)
+      VALUES($1,$2,$3,$4,$5,$6::jsonb)`,[transferId,idempotencyKey,req.auth.sub,receiver.rows[0].id,owned.rowCount,JSON.stringify({source:'MEMBER_PIN_TRANSFER'})]);
     for(const pin of owned.rows){
-      await client.query(`UPDATE pin_purchases SET member_id=$1,status='AVAILABLE',transferred_at=NOW(),metadata=metadata || jsonb_build_object('lastTransferredFrom',$2::text,'lastTransferredTo',$1::text) WHERE id=$3`,[receiver.rows[0].id,req.auth.sub,pin.id]);
+      await client.query(`UPDATE pin_purchases SET member_id=$1,status='AVAILABLE',transferred_at=NOW(),
+        metadata=metadata || jsonb_build_object('lastTransferredFrom',$2::text,'lastTransferredTo',$1::text,'lastTransferId',$4::text)
+        WHERE id=$3 AND member_id=$2 AND status='AVAILABLE'`,[receiver.rows[0].id,req.auth.sub,pin.id,transferId]);
       await client.query(`UPDATE ph_requests SET member_id=$1,member_name=$2 WHERE metadata->>'pinId'=$3 AND status='Not Requested'`,[receiver.rows[0].id,receiver.rows[0].full_name,pin.id]);
-      await client.query(`INSERT INTO pin_transfer_logs(pin_id,sender_member_id,receiver_member_id) VALUES($1,$2,$3)`,[pin.id,req.auth.sub,receiver.rows[0].id]);
+      await client.query(`INSERT INTO pin_transfer_logs(pin_id,sender_member_id,receiver_member_id,transfer_batch_id,metadata)
+        VALUES($1,$2,$3,$4,$5::jsonb)`,[pin.id,req.auth.sub,receiver.rows[0].id,transferId,JSON.stringify({transferId})]);
+      await client.query(`INSERT INTO pin_wallet_ledger(pin_id,member_id,event_type,reference_id,metadata)
+        VALUES($1,$2,'TRANSFER_OUT',$3,$4::jsonb),($1,$5,'TRANSFER_IN',$3,$4::jsonb)`,[pin.id,req.auth.sub,transferId,JSON.stringify({transferId}),receiver.rows[0].id]);
     }
     await client.query('COMMIT');
-    res.json({success:true,transferred:owned.rows.length,recipientUserId:receiver.rows[0].user_code,message:`Successfully transferred ${owned.rows.length} PIN(s).`});
-  }catch(error){try{await client.query('ROLLBACK')}catch(_){} next(error);}finally{client.release();}
+    res.json({success:true,transferred:owned.rows.length,transferBatchId:transferId,transferId,recipientUserId:receiver.rows[0].user_code,recipientName:receiver.rows[0].full_name,message:`Successfully transferred ${owned.rows.length} PIN(s) to ${receiver.rows[0].full_name}.`});
+  }catch(error){try{await client.query('ROLLBACK')}catch(_){} if(error.code==='23505'&&error.constraint?.includes('idempotency')) return res.status(409).json({success:false,message:'This transfer request was already submitted. Refresh your Pin Wallet to confirm its status.'}); next(error);}finally{client.release();}
 });
 
 router.post('/gh-requests', async (req,res,next) => {

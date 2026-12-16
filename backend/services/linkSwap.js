@@ -70,7 +70,12 @@ async function getQueues({ phLimit = 50, ghLimit = 50 } = {}) {
     ), burned AS (
       UPDATE pin_purchases pp SET status='BURNED' FROM expired e
       WHERE pp.id=e.metadata->>'pinId' AND pp.member_id=e.member_id AND pp.status='REQUESTED'
-      RETURNING pp.id
+      RETURNING pp.id,pp.member_id
+    ), ledger AS (
+      INSERT INTO pin_wallet_ledger(pin_id,member_id,event_type,reference_id)
+      SELECT b.id,b.member_id,'BURNED',e.id FROM burned b JOIN expired e ON e.metadata->>'pinId'=b.id
+      WHERE NOT EXISTS(SELECT 1 FROM pin_wallet_ledger pl WHERE pl.pin_id=b.id AND pl.event_type='BURNED')
+      RETURNING id
     )
     UPDATE help_links l SET status='EXPIRED',updated_at=NOW() FROM expired e
     WHERE l.ph_id=e.id AND l.status IN ('PENDING','SLIP_UPLOADED')`);

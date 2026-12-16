@@ -234,7 +234,7 @@ router.get("/ph-requests", requireDepartment("ph_requests"), async (req, res, ne
       else if(req.query.status==='Confirmed'){where.push(`p.status IN ('Confirmed','Approved')`);}
       else {values.push(req.query.status);where.push(`p.status=$${values.length}`);}
     }
-    const result = await pool.query(`SELECT p.id,p.member_id,p.member_name,p.amount,p.status,p.created_at,p.approved_at,p.rejected_at,p.rejection_reason,p.payment_sent_at,m.user_code,m.referral_code FROM ph_requests p LEFT JOIN members m ON m.id=p.member_id ${where.length?'WHERE '+where.join(' AND '):''} ORDER BY p.created_at DESC LIMIT 1000`, values);
+    const result = await pool.query(`SELECT p.id,p.member_id,p.member_name,p.amount,p.status,p.created_at,p.approved_at,p.rejected_at,p.rejection_reason,p.payment_sent_at,m.user_code,m.referral_code FROM ph_requests p LEFT JOIN members m ON m.id=p.member_id ${where.length?'WHERE '+where.join(' AND '):''} ORDER BY p.created_at DESC LIMIT 10000`, values);
     res.json({ success: true, requests: result.rows.map((row) => ({ id: row.id, memberId: row.user_code||row.referral_code||row.member_id, memberName: row.member_name, amount: Number(row.amount), status: row.status, createdAt: row.created_at, approvedAt: row.approved_at, paymentSentAt:row.payment_sent_at, rejectedAt:row.rejected_at, rejectionReason:row.rejection_reason })) });
   } catch (error) { next(error); }
 });
@@ -353,7 +353,7 @@ router.put('/compensation-settings', requireDepartment('system_settings'), async
 router.get('/system-wallet', requireDepartment('system_wallet'), async (_req, res, next) => {
   try {
     await ensureSchema();
-    const result = await pool.query("SELECT id,system_id,COALESCE(public_uid,system_id) AS public_uid,wallet_address,active,created_at,updated_at FROM system_wallet_profiles ORDER BY created_at DESC,id DESC");
+    const result = await pool.query("SELECT id,system_id,COALESCE(public_uid,system_id) AS public_uid,full_name,wallet_address,active,created_at,updated_at FROM system_wallet_profiles ORDER BY created_at DESC,id DESC");
     res.json({ success:true, profiles:result.rows, profile:result.rows.find(row=>row.active) || null });
   } catch (error) { next(error); }
 });
@@ -361,6 +361,8 @@ router.post('/system-wallet/generate', requireDepartment('system_wallet'), async
   try {
     await ensureSchema();
     const quantity=Number(req.body?.quantity ?? 1);
+    const fullName=String(req.body?.fullName||'').trim();
+    if(!fullName || fullName.length>120) return res.status(400).json({success:false,message:'Enter the full name for this System ID.'});
     if(!Number.isInteger(quantity)||quantity<1||quantity>100) return res.status(400).json({success:false,message:'Generate between 1 and 100 System IDs at a time.'});
     const client=await pool.connect();
     try {
@@ -371,7 +373,7 @@ router.post('/system-wallet/generate', requireDepartment('system_wallet'), async
         for(let attempt=0;attempt<8&&!saved;attempt++){
           const uid=generateId('UID');
           try {
-            const result=await client.query("INSERT INTO system_wallet_profiles(system_id,public_uid) VALUES($1,$1) RETURNING id,system_id,public_uid,wallet_address,active,created_at,updated_at",[uid]);
+            const result=await client.query("INSERT INTO system_wallet_profiles(system_id,public_uid,full_name) VALUES($1,$1,$2) RETURNING id,system_id,public_uid,full_name,wallet_address,active,created_at,updated_at",[uid,fullName]);
             saved=result.rows[0];
           } catch(error){if(error.code!=='23505') throw error;}
         }
@@ -389,7 +391,7 @@ router.put('/system-wallet/:id/address', requireDepartment('system_wallet'), asy
     await ensureSchema();
     const address=String(req.body?.walletAddress||'').trim();
     if(!/^0x[a-fA-F0-9]{40}$/.test(address)) return res.status(400).json({success:false,message:'Enter a valid BEP-20 wallet address (0x followed by 40 hexadecimal characters).'});
-    const result=await pool.query("UPDATE system_wallet_profiles SET wallet_address=$1,updated_at=NOW() WHERE id=$2 RETURNING id,system_id,COALESCE(public_uid,system_id) AS public_uid,wallet_address,active,created_at,updated_at",[address,req.params.id]);
+    const result=await pool.query("UPDATE system_wallet_profiles SET wallet_address=$1,updated_at=NOW() WHERE id=$2 RETURNING id,system_id,COALESCE(public_uid,system_id) AS public_uid,full_name,wallet_address,active,created_at,updated_at",[address,req.params.id]);
     if(!result.rowCount)return res.status(404).json({success:false,message:'System ID not found.'});
     await audit(req.auth.email,'system_wallet_address_updated',null,{systemId:result.rows[0].public_uid});
     res.json({success:true,profile:result.rows[0]});
@@ -399,7 +401,7 @@ router.patch('/system-wallet/:id/status', requireDepartment('system_wallet'), as
   try{
     await ensureSchema();
     if(typeof req.body?.active!=='boolean')return res.status(400).json({success:false,message:'Active must be true or false.'});
-    const result=await pool.query("UPDATE system_wallet_profiles SET active=$1,updated_at=NOW() WHERE id=$2 RETURNING id,system_id,COALESCE(public_uid,system_id) AS public_uid,wallet_address,active,created_at,updated_at",[req.body.active,req.params.id]);
+    const result=await pool.query("UPDATE system_wallet_profiles SET active=$1,updated_at=NOW() WHERE id=$2 RETURNING id,system_id,COALESCE(public_uid,system_id) AS public_uid,full_name,wallet_address,active,created_at,updated_at",[req.body.active,req.params.id]);
     if(!result.rowCount)return res.status(404).json({success:false,message:'System ID not found.'});
     await audit(req.auth.email,'system_wallet_status_updated',null,{systemId:result.rows[0].public_uid,active:req.body.active});
     res.json({success:true,profile:result.rows[0]});
@@ -413,7 +415,7 @@ router.put('/system-wallet/address', requireDepartment('system_wallet'), async(r
     if(!latest.rowCount)return res.status(404).json({success:false,message:'Generate a System ID first.'});
     const address=String(req.body?.walletAddress||'').trim();
     if(!/^0x[a-fA-F0-9]{40}$/.test(address))return res.status(400).json({success:false,message:'Enter a valid BEP-20 wallet address (0x followed by 40 hexadecimal characters).'});
-    const result=await pool.query("UPDATE system_wallet_profiles SET wallet_address=$1,updated_at=NOW() WHERE id=$2 RETURNING id,system_id,COALESCE(public_uid,system_id) AS public_uid,wallet_address,active,created_at,updated_at",[address,latest.rows[0].id]);
+    const result=await pool.query("UPDATE system_wallet_profiles SET wallet_address=$1,updated_at=NOW() WHERE id=$2 RETURNING id,system_id,COALESCE(public_uid,system_id) AS public_uid,full_name,wallet_address,active,created_at,updated_at",[address,latest.rows[0].id]);
     await audit(req.auth.email,'system_wallet_address_updated',null,{systemId:result.rows[0].public_uid});
     return res.json({success:true,profile:result.rows[0]});
   }catch(error){next(error);}
@@ -423,26 +425,29 @@ router.put('/system-wallet/address', requireDepartment('system_wallet'), async(r
 router.get('/pin-purchases', requireDepartment('pin_management'), async (req, res, next) => {
   try {
     await ensureSchema();
-    const result = await pool.query(`
-      SELECT p.id, p.member_id, p.quantity, p.amount, p.status, p.created_at,
-             COALESCE(NULLIF(m.full_name, ''), 'Member') AS member_name,
-             COALESCE(NULLIF(m.user_code, ''), NULLIF(m.referral_code, ''), '—') AS public_member_id
-      FROM pin_purchases p
-      LEFT JOIN members m ON m.id = p.member_id
-      ORDER BY p.created_at DESC
-      LIMIT 500
-    `);
-    res.json({
-      success: true,
-      purchases: result.rows.map(row => ({
-        id: row.id,
-        memberId: row.public_member_id,
-        memberName: row.member_name,
-        quantity: Number(row.quantity || 0),
-        amount: Number(row.amount || 0),
-        status: row.status,
-        createdAt: row.created_at
-      }))
+    const [orders,transfers,usage] = await Promise.all([
+      pool.query(`SELECT po.id,po.member_id,po.quantity,po.total_amount,po.status,po.transaction_hash,po.practice_reference,po.created_at,
+        COALESCE(NULLIF(m.full_name,''),'Member') AS member_name,
+        COALESCE(NULLIF(m.user_code,''),NULLIF(m.referral_code,''),'—') AS public_member_id
+        FROM pin_purchase_orders po LEFT JOIN members m ON m.id=po.member_id
+        ORDER BY po.created_at DESC LIMIT 500`),
+      pool.query(`SELECT b.transfer_id,b.quantity,b.transferred_at,b.status,
+        COALESCE(sm.user_code,sm.referral_code,'—') AS sender_user_id,COALESCE(sm.full_name,'Member') AS sender_name,
+        COALESCE(rm.user_code,rm.referral_code,'—') AS receiver_user_id,COALESCE(rm.full_name,'Member') AS receiver_name
+        FROM pin_transfer_batches b LEFT JOIN members sm ON sm.id=b.sender_member_id
+        LEFT JOIN members rm ON rm.id=b.receiver_member_id ORDER BY b.transferred_at DESC LIMIT 500`),
+      pool.query(`SELECT pp.id AS pin_id,pr.id AS ph_id,pp.status,pp.member_id,
+        COALESCE(m.user_code,m.referral_code,'—') AS member_user_id,COALESCE(m.full_name,'Member') AS member_name,
+        COALESCE(pl.created_at,pr.payment_sent_at,pr.expired_at,pr.approved_at,pr.created_at) AS event_at
+        FROM pin_purchases pp LEFT JOIN ph_requests pr ON pr.metadata->>'pinId'=pp.id
+        LEFT JOIN members m ON m.id=pp.member_id
+        LEFT JOIN pin_wallet_ledger pl ON pl.pin_id=pp.id AND pl.event_type='PH_ALLOCATED'
+        WHERE pp.status IN ('REQUESTED','CONSUMED','BURNED') ORDER BY event_at DESC NULLS LAST LIMIT 500`)
+    ]);
+    res.json({success:true,
+      purchases:orders.rows.map(row=>({id:row.id,memberId:row.public_member_id,memberName:row.member_name,quantity:Number(row.quantity||0),amount:Number(row.total_amount||0),status:row.status,createdAt:row.created_at,transactionHash:row.transaction_hash,practiceReference:row.practice_reference})),
+      transfers:transfers.rows,
+      pinUsage:usage.rows
     });
   } catch (error) { next(error); }
 });
@@ -516,7 +521,7 @@ router.post('/link-swap/:linkId/mark-payment-sent', requireDepartment('link_swap
     if(!link.payment_sent_at && link.ph_payment_deadline_at && new Date(link.ph_payment_deadline_at).getTime() <= Date.now()){
       await client.query(`UPDATE ph_requests SET status='EXPIRED',expired_at=NOW(),unmatched_balance=0 WHERE id=$1`,[link.ph_id]);
       const pinId=link.metadata?.pinId;
-      if(pinId) await client.query(`UPDATE pin_purchases SET status='BURNED' WHERE id=$1 AND member_id=$2 AND status='REQUESTED'`,[pinId,link.member_id]);
+      if(pinId){await client.query(`UPDATE pin_purchases SET status='BURNED' WHERE id=$1 AND member_id=$2 AND status='REQUESTED'`,[pinId,link.member_id]);await client.query(`INSERT INTO pin_wallet_ledger(pin_id,member_id,event_type,reference_id) SELECT $1,$2,'BURNED',$3 WHERE NOT EXISTS(SELECT 1 FROM pin_wallet_ledger WHERE pin_id=$1 AND event_type='BURNED')`,[pinId,link.member_id,link.ph_id]);}
       await client.query(`UPDATE help_links SET status='EXPIRED',updated_at=NOW() WHERE ph_id=$1 AND status IN ('PENDING','SLIP_UPLOADED')`,[link.ph_id]);
       await client.query('COMMIT');return res.status(409).json({success:false,message:'PH payment deadline expired. The PIN has been burned.'});
     }
@@ -539,7 +544,7 @@ router.post('/link-swap/:linkId/mark-payment-sent', requireDepartment('link_swap
       paymentRecorded = sent.rowCount > 0;
       if(paymentRecorded){
         const pinId = lr.rows[0] && (await client.query(`SELECT metadata->>'pinId' AS pin_id FROM ph_requests WHERE id=$1`,[link.ph_id])).rows[0]?.pin_id;
-        if(pinId) await client.query(`UPDATE pin_purchases SET status='CONSUMED' WHERE id=$1 AND member_id=$2`,[pinId,link.member_id]);
+        if(pinId){await client.query(`UPDATE pin_purchases SET status='CONSUMED' WHERE id=$1 AND member_id=$2`,[pinId,link.member_id]);await client.query(`INSERT INTO pin_wallet_ledger(pin_id,member_id,event_type,reference_id) SELECT $1,$2,'USED',$3 WHERE NOT EXISTS(SELECT 1 FROM pin_wallet_ledger WHERE pin_id=$1 AND event_type='USED')`,[pinId,link.member_id,link.ph_id]);}
         for(const installment of [1,2]){
           const days=installment===1?8:16;
           await client.query(`INSERT INTO gh_requests(id,member_id,member_name,requested_amount,unmatched_balance,status,metadata,gh_type,eligible_at,source_ph_id,source_installment)
