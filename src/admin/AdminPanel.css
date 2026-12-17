@@ -101,7 +101,6 @@
   top: 0;
   height: 100vh;
   z-index: 10;
-  min-height: 0;
 }
 
 .pg-admin-brand {
@@ -159,22 +158,8 @@
 
 .pg-admin-sidebar nav {
   display: grid;
-  grid-auto-rows: min-content;
   gap: 6px;
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
-  overscroll-behavior: contain;
-  padding: 0 4px 10px 0;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(255, 186, 43, 0.55) rgba(255, 255, 255, 0.04);
 }
-.pg-admin-sidebar nav::-webkit-scrollbar { width: 6px; }
-.pg-admin-sidebar nav::-webkit-scrollbar-track { background: rgba(255,255,255,0.035); border-radius: 8px; }
-.pg-admin-sidebar nav::-webkit-scrollbar-thumb { background: rgba(255,186,43,0.42); border-radius: 8px; }
-.pg-admin-sidebar nav button { flex: 0 0 auto; }
-
 
 .pg-admin-sidebar nav button,
 .pg-admin-sidebar-bottom button {
@@ -222,7 +207,6 @@
 
 .pg-admin-sidebar-bottom {
   margin-top: auto;
-  flex: 0 0 auto;
 }
 
 .pg-admin-status {
@@ -1745,9 +1729,3 @@
     flex-direction: column;
   }
 }
-/* System settings sections */
-.pg-admin-settings-block { margin-top: 22px; }
-.pg-admin-settings-block > .pg-admin-panel-head { margin-bottom: 12px; }
-.pg-admin-settings-block > .pg-admin-panel-head h3 { color: var(--mi-ink); margin: 0 0 6px; font: 700 17px var(--mi-font-display); }
-.pg-admin-settings-block > .pg-admin-panel-head p { color: var(--mi-ink-muted); }
-.pg-admin-platform-settings { margin-top: 10px; }

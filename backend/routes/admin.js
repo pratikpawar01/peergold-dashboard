@@ -4,6 +4,7 @@ const bcrypt = require("bcryptjs");
 const { pool, ensureSchema } = require("../db");
 const { createToken, requireAuth, requireAdmin } = require("../auth");
 const { generateId } = require("../idGenerator");
+const { recordIncomeEvent } = require("../services/commissionEngine");
 const router = express.Router();
 
 const DEPARTMENTS = ["members", "pin_management", "ph_requests", "treasury", "reports", "system_settings", "admin_roles", "link_swap", "system_wallet"];
@@ -432,62 +433,57 @@ router.post('/link-swap/expiry-sweep', requireDepartment('link_swap'), async (re
     res.json(result);
   } catch (error) { next(error); }
 });
+// Development-only simulator to exercise the commission engine against a real test member.
+router.post('/compensation/test-event', requireMaster, async(req,res,next)=>{
+  if(process.env.APP_MODE!=='development')return res.status(404).json({success:false,message:'This testing endpoint is available only in development mode.'});
+  const userId=String(req.body?.userId||'').trim();
+  const amount=Number(req.body?.amount);
+  const purchaseAmount=Number(req.body?.purchaseAmount||0);
+  const eventKey=String(req.body?.eventKey||'').trim();
+  const sourceType=String(req.body?.sourceType||'WORKING_INCOME').trim().toUpperCase();
+  if(!userId||!eventKey||eventKey.length>100||!Number.isFinite(amount)||amount<=0||!Number.isFinite(purchaseAmount)||purchaseAmount<0)return res.status(400).json({success:false,message:'Provide a member UID, unique event key, positive credited income and a non-negative purchase amount.'});
+  const client=await pool.connect();
+  try{
+    await ensureSchema();await client.query('BEGIN');
+    const member=await client.query("SELECT id,full_name,user_code FROM members WHERE user_code=$1 OR referral_code=$1 LIMIT 1 FOR UPDATE",[userId]);
+    if(!member.rowCount){await client.query('ROLLBACK');return res.status(404).json({success:false,message:'Test member not found.'});}
+    const result=await recordIncomeEvent(client,{memberId:member.rows[0].id,amount,eventKey,sourceType,purchaseAmount,sourceReference:eventKey,metadata:{memberName:member.rows[0].full_name,simulated:true,adminEmail:req.auth.email}});
+    await client.query('COMMIT');
+    await audit(req.auth.email,'COMPENSATION_TEST_EVENT',member.rows[0].full_name,{userId,amount,purchaseAmount,eventKey,postedCount:result.posted.length,duplicate:result.duplicate}).catch(()=>{});
+    res.status(201).json({success:true,...result,message:result.duplicate?'This event key was already processed; no duplicate commissions were created.':`${result.posted.length} ledger entries recorded.`});
+  }catch(error){await client.query('ROLLBACK').catch(()=>{});next(error);}finally{client.release();}
+});
+
 router.get('/platform-settings', requireDepartment('system_settings'), async(_req,res,next)=>{
   try {
     await ensureSchema();
     const r=await pool.query("SELECT value FROM app_settings WHERE key='platform_settings'");
     const v=r.rows[0]?.value||{};
-    res.json({success:true,settings:{
-      pinPrice:Number(v.pinPrice??5),
-      dailyPhLimit:Math.max(1,Math.min(1000,Math.floor(Number(v.dailyPhLimit??10)))),
-      ghInstallmentDays:Array.isArray(v.ghInstallmentDays)&&v.ghInstallmentDays.length===2?v.ghInstallmentDays.map(Number):[8,16],
-      ghDueHours:Math.max(1,Math.min(720,Math.floor(Number(v.ghDueHours??24))))
-    }});
+    res.json({success:true,settings:{pinPrice:Number(v.pinPrice??5),dailyPhLimit:Number(v.dailyPhLimit??10)}});
   } catch(e){next(e);}
 });
 router.put('/platform-settings', requireDepartment('system_settings'), async(req,res,next)=>{
-  const client=await pool.connect();
   try {
     await ensureSchema();
     const pinPrice=Number(req.body?.pinPrice), dailyPhLimit=Number(req.body?.dailyPhLimit);
-    const days=Array.isArray(req.body?.ghInstallmentDays)?req.body.ghInstallmentDays.map(Number):[];
-    const ghDueHours=Number(req.body?.ghDueHours);
-    if(!Number.isFinite(pinPrice)||pinPrice<=0||pinPrice>100000||!Number.isInteger(dailyPhLimit)||dailyPhLimit<1||dailyPhLimit>1000||
-       days.length!==2||!days.every(v=>Number.isInteger(v)&&v>=1&&v<=365)||days[1]<=days[0]||
-       !Number.isInteger(ghDueHours)||ghDueHours<1||ghDueHours>720)
-      return res.status(400).json({success:false,message:'Enter a valid PIN price, daily PH limit, two increasing GH due days (1–365), and GH due timer (1–720 hours).'});
-    const settings={pinPrice,dailyPhLimit,ghInstallmentDays:days,ghDueHours};
-    await client.query('BEGIN');
-    await client.query("INSERT INTO app_settings(key,value) VALUES('platform_settings',$1::jsonb) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value",[JSON.stringify(settings)]);
-    // Recalculate only still-scheduled/unmatched PH-user entitlements. Never move a GH already linked to a live recipient.
-    await client.query(`UPDATE gh_requests g
-      SET eligible_at=p.payment_sent_at + make_interval(days => CASE WHEN g.source_installment=1 THEN $1::int ELSE $2::int END),
-          status=CASE WHEN p.payment_sent_at + make_interval(days => CASE WHEN g.source_installment=1 THEN $1::int ELSE $2::int END)<=NOW() THEN 'OPEN' ELSE 'SCHEDULED' END
-      FROM ph_requests p
-      WHERE p.id=g.source_ph_id AND g.gh_type='PH_USER' AND g.source_installment IN (1,2)
-        AND g.status IN ('SCHEDULED','OPEN') AND p.payment_sent_at IS NOT NULL
-        AND NOT EXISTS(SELECT 1 FROM help_links l WHERE l.gh_id=g.id AND l.status NOT IN ('SWAPPED','EXPIRED'))`,days);
-    await client.query('COMMIT');
+    if(!Number.isFinite(pinPrice)||pinPrice<=0||pinPrice>100000||!Number.isInteger(dailyPhLimit)||dailyPhLimit<1||dailyPhLimit>1000)
+      return res.status(400).json({success:false,message:'PIN price must be greater than 0 (maximum 100,000 USDT) and daily PH limit must be a whole number from 1 to 1,000.'});
+    const settings={pinPrice,dailyPhLimit};
+    await pool.query("INSERT INTO app_settings(key,value) VALUES('platform_settings',$1::jsonb) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value",[JSON.stringify(settings)]);
     await audit(req.auth.email,'platform_settings_updated',null,settings);
     res.json({success:true,settings});
-  } catch(e){await client.query('ROLLBACK').catch(()=>{});next(e);}
-  finally{client.release();}
+  } catch(e){next(e);}
 });
 
 router.get('/compensation-settings', requireDepartment('system_settings'), async(_req,res,next)=>{
-  try {
-    await ensureSchema();
-    const r=await pool.query("SELECT value FROM app_settings WHERE key='compensation'");
-    const v=r.rows[0]?.value||{};
-    res.json({success:true,settings:{directRate:Number(v.directRate??5),levelRates:Array.isArray(v.levelRates)?v.levelRates:Array(10).fill(0),incomeOnIncomeRates:Array.isArray(v.incomeOnIncomeRates)?v.incomeOnIncomeRates:[30,20,10],levelUnlockDirects:[1,2,3,4,5,6,7,8,9,10]}});
-  } catch(e){next(e);}
+  try{await ensureSchema();const r=await pool.query("SELECT value FROM app_settings WHERE key='compensation'");res.json({success:true,settings:r.rows[0]?.value||{directRate:5,levelRates:Array(10).fill(0),incomeOnIncomeRates:[30,20,10],levelUnlockDirects:[1,2,3,4,5,6,7,8,9,10],enabled:false}});}catch(e){next(e);}
 });
 router.put('/compensation-settings', requireDepartment('system_settings'), async(req,res,next)=>{
   try{
     await ensureSchema();const s=req.body||{};
     const validRate=v=>Number.isFinite(Number(v))&&Number(v)>=0&&Number(v)<=100;
     if(!validRate(s.directRate)||!Array.isArray(s.levelRates)||s.levelRates.length!==10||!s.levelRates.every(validRate)||!Array.isArray(s.incomeOnIncomeRates)||s.incomeOnIncomeRates.length!==3||!s.incomeOnIncomeRates.every(validRate))return res.status(400).json({success:false,message:'Rates must be between 0 and 100. Provide exactly 10 level rates and 3 generation rates.'});
-    const settings={directRate:Number(s.directRate),levelRates:s.levelRates.map(Number),incomeOnIncomeRates:s.incomeOnIncomeRates.map(Number),levelUnlockDirects:[1,2,3,4,5,6,7,8,9,10]};
+    const settings={directRate:Number(s.directRate),levelRates:s.levelRates.map(Number),incomeOnIncomeRates:s.incomeOnIncomeRates.map(Number),levelUnlockDirects:[1,2,3,4,5,6,7,8,9,10],enabled:s.enabled===true};
     await pool.query("INSERT INTO app_settings(key,value) VALUES('compensation',$1::jsonb) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value",[JSON.stringify(settings)]);
     await audit(req.auth.email,'compensation_settings_updated',null,{settings});res.json({success:true,settings});
   }catch(e){next(e);}
@@ -659,9 +655,6 @@ router.post('/link-swap/:linkId/mark-payment-sent', requireDepartment('link_swap
   const client=await pool.connect();
   try {
     await ensureSchema(); await client.query('BEGIN');
-    const platformRow=await client.query("SELECT value FROM app_settings WHERE key='platform_settings'");
-    const platformValue=platformRow.rows[0]?.value||{};
-    const ghInstallmentDays=Array.isArray(platformValue.ghInstallmentDays)&&platformValue.ghInstallmentDays.length===2?platformValue.ghInstallmentDays.map(Number):[8,16];
     const lr=await client.query(`SELECT l.id,l.ph_id,l.status,p.member_id,p.amount,p.payment_sent_at,p.metadata,p.ph_payment_deadline_at FROM help_links l JOIN ph_requests p ON p.id=l.ph_id WHERE l.id=$1 FOR UPDATE OF l,p`,[req.params.linkId]);
     const link=lr.rows[0];
     if(!link){await client.query('ROLLBACK');return res.status(404).json({success:false,message:'Link not found.'});}
@@ -693,7 +686,7 @@ router.post('/link-swap/:linkId/mark-payment-sent', requireDepartment('link_swap
         const pinId = lr.rows[0] && (await client.query(`SELECT metadata->>'pinId' AS pin_id FROM ph_requests WHERE id=$1`,[link.ph_id])).rows[0]?.pin_id;
         if(pinId){await client.query(`UPDATE pin_purchases SET status='CONSUMED' WHERE id=$1 AND member_id=$2`,[pinId,link.member_id]);await client.query(`INSERT INTO pin_wallet_ledger(pin_id,member_id,event_type,reference_id) SELECT $1,$2,'USED',$3 WHERE NOT EXISTS(SELECT 1 FROM pin_wallet_ledger WHERE pin_id=$1 AND event_type='USED')`,[pinId,link.member_id,link.ph_id]);}
         for(const installment of [1,2]){
-          const days=ghInstallmentDays[installment-1];
+          const days=installment===1?8:16;
           await client.query(`INSERT INTO gh_requests(id,member_id,member_name,requested_amount,unmatched_balance,status,metadata,gh_type,eligible_at,source_ph_id,source_installment)
             SELECT $4,m.id,m.full_name,p.amount,p.amount,'SCHEDULED',
               jsonb_build_object('source','PH_USER','practiceMode',true,'simulatedPayment',true,'simulatedAmount',p.amount),
@@ -706,11 +699,11 @@ router.post('/link-swap/:linkId/mark-payment-sent', requireDepartment('link_swap
     }
     // Incoming GH remains MATCHED until its recipient confirms receipt.
     await client.query(`INSERT INTO link_swap_logs(actor_email,action,link_id,details)
-      VALUES($1,'SIMULATED_PH_PAYMENT_SENT',$2,jsonb_build_object('phId',$3::text,'simulatedAmount',$4::numeric,'paymentRecorded',$5::boolean,'scheduleDays',$6::int[]))`,
-      [req.auth.email,link.id,link.ph_id,phTotal.amount,paymentRecorded,ghInstallmentDays]);
+      VALUES($1,'SIMULATED_PH_PAYMENT_SENT',$2,jsonb_build_object('phId',$3::text,'simulatedAmount',$4::numeric,'paymentRecorded',$5::boolean,'scheduleDays',ARRAY[8,16]))`,
+      [req.auth.email,link.id,link.ph_id,phTotal.amount,paymentRecorded]);
     await client.query('COMMIT');
     res.json({success:true,practiceMode:true,paymentRecorded,simulatedAmount:Number(phTotal.amount),message:paymentRecorded
-      ? 'Simulated PH payment recorded in the database. Two GH entitlements were scheduled using the current admin-configured due days. No blockchain transfer occurred.'
+      ? 'Simulated PH payment recorded in the database. Two GH entitlements are scheduled for day 8 and day 16. No blockchain transfer occurred.'
       : 'This link is recorded as simulated payment. The PH amount is not fully covered yet; GH entitlements will be created when all linked amounts reach the full PH amount.'});
   }catch(error){try{await client.query('ROLLBACK');}catch(_){}next(error);}
   finally{client.release();}

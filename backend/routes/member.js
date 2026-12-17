@@ -8,40 +8,7 @@ const router = express.Router();
 router.use(requireAuth);
 const id = (prefix) => generateId(prefix === 'PGPIN' ? 'PIN' : prefix.startsWith('GH') ? 'GH' : prefix);
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
-const getPlatformSettings = async (db=pool) => { const r=await db.query("SELECT value FROM app_settings WHERE key='platform_settings'"); const v=r.rows[0]?.value||{}; const days=Array.isArray(v.ghInstallmentDays)&&v.ghInstallmentDays.length===2?v.ghInstallmentDays.map(Number):[8,16]; return {pinPrice:Number(v.pinPrice??5),dailyPhLimit:Math.max(1,Math.min(1000,Math.floor(Number(v.dailyPhLimit??10)))),ghInstallmentDays:days,ghDueHours:Math.max(1,Math.min(720,Math.floor(Number(v.ghDueHours??24))))}; };
-
-
-router.get('/platform-settings', async (req,res,next)=>{
-  try {
-    await ensureSchema();
-    const settings=await getPlatformSettings();
-    const count=await pool.query(`SELECT COUNT(*)::int AS today FROM ph_requests WHERE member_id=$1 AND metadata->>'memberSubmitted'='true' AND (created_at AT TIME ZONE 'Asia/Kolkata')::date=(NOW() AT TIME ZONE 'Asia/Kolkata')::date`,[req.auth.sub]);
-    const phRequestsToday=Number(count.rows[0]?.today||0);
-    const gh=await pool.query(`SELECT g.id,g.source_ph_id,g.source_installment,g.requested_amount,g.eligible_at,g.status,
-        COALESCE(linked.gh_user_id,'') AS gh_user_id,COALESCE(linked.gh_username,'') AS gh_username,
-        COALESCE(linked.gh_wallet_address,'') AS gh_wallet_address,linked.has_match
-      FROM gh_requests g
-      LEFT JOIN LATERAL (
-        SELECT STRING_AGG(DISTINCT COALESCE(NULLIF(m.user_code,''),NULLIF(m.referral_code,''),l.sender_id::text), ', ') AS gh_user_id,
-          STRING_AGG(DISTINCT COALESCE(NULLIF(m.full_name,''),'Member'), ', ') AS gh_username,
-          STRING_AGG(DISTINCT COALESCE(NULLIF(m.wallet_address,''),''), ', ') AS gh_wallet_address,
-          BOOL_OR(l.id IS NOT NULL) AS has_match
-        FROM help_links l LEFT JOIN members m ON m.id=l.sender_id
-        WHERE l.gh_id=g.id AND l.status IN ('PENDING','SLIP_UPLOADED','CONFIRMED')
-      ) linked ON TRUE
-      WHERE g.member_id=$1 AND g.gh_type='PH_USER' AND g.status NOT IN ('COMPLETED','CANCELLED')
-      ORDER BY g.eligible_at DESC,g.created_at DESC LIMIT 1000`,[req.auth.sub]);
-    const ghActivity=gh.rows.map(row=>({
-      id:row.id,phId:row.source_ph_id||'—',sequence:Number(row.source_installment||0),amount:Number(row.requested_amount||0),
-      ghUserId:new Date(row.eligible_at).getTime()<=Date.now()?(row.gh_user_id||''):'',
-      ghUsername:new Date(row.eligible_at).getTime()<=Date.now()?(row.gh_username||''):'',
-      ghWallet:new Date(row.eligible_at).getTime()<=Date.now()?(row.gh_wallet_address||''):'',
-      dueAt:row.eligible_at,deadlineAt:new Date(new Date(row.eligible_at).getTime()+settings.ghDueHours*60*60*1000).toISOString(),
-      status:row.status==='COMPLETED'?'COMPLETED':new Date(row.eligible_at).getTime()>Date.now()?'UPCOMING':row.has_match?'MATCHED':Date.now()>new Date(row.eligible_at).getTime()+settings.ghDueHours*60*60*1000?'OVERDUE':'DUE'
-    }));
-    res.json({success:true,pinPrice:settings.pinPrice,dailyPhLimit:settings.dailyPhLimit,ghInstallmentDays:settings.ghInstallmentDays,ghDueHours:settings.ghDueHours,phRequestsToday,phRequestsRemaining:Math.max(0,settings.dailyPhLimit-phRequestsToday),ghActivity});
-  } catch(error){next(error);}
-});
+const getPlatformSettings = async (db=pool) => { const r=await db.query("SELECT value FROM app_settings WHERE key='platform_settings'"); const v=r.rows[0]?.value||{}; return {pinPrice:Number(v.pinPrice??5),dailyPhLimit:Math.max(1,Math.min(1000,Math.floor(Number(v.dailyPhLimit??10))))}; };
 
 
 router.get('/team-overview', async (req,res,next)=>{
@@ -133,7 +100,7 @@ router.get('/activity', async (req, res, next) => {
     const memberId = req.auth.sub;
     const platformSettings=await getPlatformSettings();
     const historyPage=Math.max(1,Math.min(10000,Number.parseInt(req.query.historyPage,10)||1));
-    const historyPageSize=Math.min(1000,Math.max(10,Number.parseInt(req.query.historyPageSize,10)||50));
+    const historyPageSize=Math.min(100,Math.max(10,Number.parseInt(req.query.historyPageSize,10)||50));
     const historyOffset=(historyPage-1)*historyPageSize;
     const historySort=String(req.query.historySort||'desc').toLowerCase()==='asc'?'ASC':'DESC';
     // Expire only PH requests whose assigned recipient details were exposed and
@@ -157,13 +124,13 @@ router.get('/activity', async (req, res, next) => {
       WHERE pp.member_id=$1 AND pp.status='BURNED'
         AND NOT EXISTS(SELECT 1 FROM pin_wallet_ledger pl WHERE pl.pin_id=pp.id AND pl.event_type='BURNED')`,[memberId]);
     // Idempotently backfill this member's already-sent practice PH records. This
-    // recalculates still-scheduled entitlements from the current admin-configured GH days.
+    // also corrects still-scheduled legacy day-10/day-20 entitlements to day 8/day 16.
     const previouslySentPh = await pool.query(`SELECT id,member_id,member_name,amount,payment_sent_at
       FROM ph_requests WHERE member_id=$1 AND payment_sent_at IS NOT NULL
         AND COALESCE(metadata->>'practiceMode','false')='true'`,[memberId]);
     for (const paidPh of previouslySentPh.rows) {
       for (const installment of [1,2]) {
-        const days = platformSettings.ghInstallmentDays[installment - 1];
+        const days = installment === 1 ? 8 : 16;
         await pool.query(`INSERT INTO gh_requests(id,member_id,member_name,requested_amount,unmatched_balance,status,metadata,gh_type,eligible_at,source_ph_id,source_installment)
           VALUES($1,$2,$3,$4,$4,'SCHEDULED',jsonb_build_object('source','PH_USER','practiceMode',true,'simulatedPayment',true,'simulatedAmount',$4::numeric),'PH_USER',$5::timestamptz + make_interval(days => $6::int),$7,$8)
           ON CONFLICT (source_ph_id,source_installment) WHERE source_ph_id IS NOT NULL DO NOTHING`,
@@ -179,8 +146,8 @@ router.get('/activity', async (req, res, next) => {
     // Release this member's scheduled PH-user entitlements when their own due time arrives.
     await pool.query("UPDATE gh_requests SET status='OPEN' WHERE member_id=$1 AND gh_type='PH_USER' AND status='SCHEDULED' AND eligible_at<=NOW()",[memberId]);
     const [pins, ph, gh, counts, wallet, matchedLinks, pinTransfers, availablePins] = await Promise.all([
-      pool.query('SELECT id,quantity,amount,status,created_at,metadata FROM pin_purchases WHERE member_id=$1 ORDER BY created_at DESC LIMIT 1000', [memberId]),
-      pool.query('SELECT id,member_id,member_name,amount,status,created_at,approved_at,rejected_at,payment_sent_at,metadata,unmatched_balance,recipient_details_visible_at,ph_payment_deadline_at,expired_at,payment_tx_hash FROM ph_requests WHERE member_id=$1 ORDER BY created_at DESC LIMIT 1000', [memberId]),
+      pool.query('SELECT id,quantity,amount,status,created_at,metadata FROM pin_purchases WHERE member_id=$1 ORDER BY created_at DESC LIMIT 100', [memberId]),
+      pool.query('SELECT id,member_id,member_name,amount,status,created_at,approved_at,rejected_at,payment_sent_at,metadata,unmatched_balance,recipient_details_visible_at,ph_payment_deadline_at,expired_at,payment_tx_hash FROM ph_requests WHERE member_id=$1 ORDER BY created_at DESC LIMIT 100', [memberId]),
       pool.query(`SELECT g.id,g.requested_amount,g.unmatched_balance,g.status,g.created_at,g.eligible_at,g.gh_type,g.source_ph_id,g.source_installment,g.metadata,
           COALESCE(linked.gh_user_id,'') AS gh_user_id, COALESCE(linked.gh_username,'') AS gh_username,
           COALESCE(linked.gh_wallet_address,'') AS gh_wallet_address,
@@ -189,7 +156,7 @@ router.get('/activity', async (req, res, next) => {
             WHEN g.status='COMPLETED' THEN 'COMPLETED'
             WHEN NOW() < g.eligible_at THEN 'UPCOMING'
             WHEN linked.has_match THEN 'MATCHED'
-            WHEN NOW() > g.eligible_at + make_interval(hours => $2::int) THEN 'OVERDUE'
+            WHEN NOW() > g.eligible_at + INTERVAL '24 hours' THEN 'OVERDUE'
             ELSE 'DUE'
           END AS activity_status
         FROM gh_requests g
@@ -206,7 +173,7 @@ router.get('/activity', async (req, res, next) => {
           WHERE l.gh_id=g.id AND l.status IN ('PENDING','SLIP_UPLOADED','CONFIRMED')
         ) linked ON TRUE
         WHERE g.member_id=$1
-        ORDER BY g.eligible_at ASC,g.created_at ASC LIMIT 200`, [memberId, platformSettings.ghDueHours]),
+        ORDER BY g.eligible_at ASC,g.created_at ASC LIMIT 200`, [memberId]),
       pool.query(`SELECT COUNT(*)::int AS today FROM ph_requests
         WHERE member_id=$1 AND metadata->>'memberSubmitted'='true'
           AND (created_at AT TIME ZONE 'Asia/Kolkata')::date=(NOW() AT TIME ZONE 'Asia/Kolkata')::date`, [memberId]),
@@ -238,13 +205,13 @@ router.get('/activity', async (req, res, next) => {
     const timeBasedGhRows = gh.rows.filter(row => row.gh_type === 'PH_USER');
     const workingIncomeGhRows = gh.rows.filter(row => row.gh_type === 'WORKING_INCOME');
     const ghActivity = timeBasedGhRows.filter(row => row.status !== 'COMPLETED' && row.status !== 'CANCELLED').map(row => ({
-      id: row.id, phId: row.source_ph_id || '—', sequence: Number(row.source_installment || 0), createdAt: row.created_at,
+      id: row.id, phId: row.source_ph_id || '—', sequence: Number(row.source_installment || 0),
       amount: Number(row.requested_amount || 0), ghUserId: new Date(row.eligible_at).getTime() <= Date.now() ? (row.gh_user_id || '') : '', ghUsername: new Date(row.eligible_at).getTime() <= Date.now() ? (row.gh_username || '') : '', ghWallet: new Date(row.eligible_at).getTime() <= Date.now() ? (row.gh_wallet_address || '') : '',
-      dueAt: row.eligible_at, deadlineAt: new Date(new Date(row.eligible_at).getTime() + platformSettings.ghDueHours*60*60*1000).toISOString(),
+      dueAt: row.eligible_at, deadlineAt: new Date(new Date(row.eligible_at).getTime() + 24*60*60*1000).toISOString(),
       status: row.activity_status
     }));
     const ghHistory = timeBasedGhRows.filter(row => row.status === 'COMPLETED').map(row => ({
-      id: row.id, phId: row.source_ph_id || '—', sequence: Number(row.source_installment || 0), createdAt: row.created_at,
+      id: row.id, phId: row.source_ph_id || '—', sequence: Number(row.source_installment || 0),
       amount: Number(row.requested_amount || 0), ghUserId: row.gh_user_id || '', ghUsername: row.gh_username || '', ghWallet: row.gh_wallet_address || '',
       completedAt: row.metadata?.receiverConfirmedAt || row.completed_at || row.metadata?.simulatedCompletedAt || null
     }));
@@ -416,7 +383,6 @@ router.post('/ph-requests/:id/payment-sent', async (req,res,next)=>{
   const client=await pool.connect();
   try{
     await ensureSchema(); await client.query('BEGIN');
-    const platformSettings=await getPlatformSettings(client);
     const locked=await client.query(`SELECT id,member_id,amount,status,metadata,ph_payment_deadline_at,payment_sent_at,(ph_payment_deadline_at > NOW()) AS deadline_active FROM ph_requests WHERE id=$1 AND member_id=$2 FOR UPDATE`,[req.params.id,req.auth.sub]);
     const ph=locked.rows[0];
     if(!ph) throw fail('PH request not found.',404);
@@ -442,7 +408,7 @@ router.post('/ph-requests/:id/payment-sent', async (req,res,next)=>{
       await client.query(`INSERT INTO pin_wallet_ledger(pin_id,member_id,event_type,reference_id) VALUES($1,$2,'USED',$3)`,[ph.metadata.pinId,req.auth.sub,ph.id]);
     }
     for(const installment of [1,2]){
-      const days=platformSettings.ghInstallmentDays[installment-1];
+      const days=installment===1?8:16;
       await client.query(`INSERT INTO gh_requests(
           id,member_id,member_name,requested_amount,unmatched_balance,status,metadata,
           gh_type,eligible_at,source_ph_id,source_installment
