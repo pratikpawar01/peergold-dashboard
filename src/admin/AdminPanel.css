@@ -53,3 +53,198 @@
 .pg-admin-compensation-toggle{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-weight:700}.pg-admin-compensation-toggle small{flex-basis:100%;padding-left:26px;color:var(--muted,#9292a2);font-weight:400}
 .pg-admin-compensation-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.pg-admin-compensation-grid label,.pg-admin-compensation-test label{display:flex;flex-direction:column;gap:7px;font-size:12px;font-weight:700;color:var(--text,#e8e8ef)}.pg-admin-compensation-grid input,.pg-admin-compensation-test input{width:100%;min-width:0;border:1px solid rgba(255,255,255,.12);border-radius:9px;background:rgba(0,0,0,.18);padding:10px;color:inherit}.pg-admin-compensation-grid small,.pg-admin-compensation-test small,.pg-admin-compensation-test p{color:var(--muted,#9292a2);font-size:11px;font-weight:400}.pg-admin-compensation-test{max-width:720px}.pg-admin-compensation-test h3{margin:0}.pg-admin-income-history .pg-income-history-tabs{margin:12px 0}
 @media(max-width:800px){.pg-admin-compensation-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:520px){.pg-admin-compensation-grid{grid-template-columns:1fr}}
+
+
+/* Treasury metric digits: explicit Amethyst palette mapping.
+   Scoped to Treasury so other admin statistics retain their existing semantics. */
+.pg-admin-treasury .pg-admin-stat-grid > .pg-admin-stat:nth-child(1) strong { color: #A56DE2 !important; }
+.pg-admin-treasury .pg-admin-stat-grid > .pg-admin-stat:nth-child(2) strong { color: #D6B6F5 !important; }
+.pg-admin-treasury .pg-admin-stat-grid > .pg-admin-stat:nth-child(3) strong { color: #A56DE2 !important; }
+.pg-admin-treasury .pg-admin-stat-grid > .pg-admin-stat:nth-child(4) strong { color: #D6B6F5 !important; }
+.pg-admin-treasury .pg-admin-stat-grid > .pg-admin-stat:nth-child(5) strong { color: #F3E8FF !important; }
+.pg-admin-treasury .pg-admin-stat-grid > .pg-admin-stat:nth-child(6) strong { color: #D6B6F5 !important; }
+.pg-admin-treasury .pg-admin-stat-grid > .pg-admin-stat:nth-child(7) strong { color: #A56DE2 !important; }
+.pg-admin-treasury .pg-admin-stat-grid > .pg-admin-stat:nth-child(8) strong { color: #D6B6F5 !important; }
+
+.pg-admin-treasury .pg-admin-stat-grid > .pg-admin-stat:nth-child(1) .pg-admin-stat-top i,
+.pg-admin-treasury .pg-admin-stat-grid > .pg-admin-stat:nth-child(3) .pg-admin-stat-top i,
+.pg-admin-treasury .pg-admin-stat-grid > .pg-admin-stat:nth-child(5) .pg-admin-stat-top i,
+.pg-admin-treasury .pg-admin-stat-grid > .pg-admin-stat:nth-child(7) .pg-admin-stat-top i {
+  color: #F3E8FF !important;
+  background: rgba(165, 109, 226, 0.20) !important;
+}
+.pg-admin-treasury .pg-admin-stat-grid > .pg-admin-stat:nth-child(2) .pg-admin-stat-top i,
+.pg-admin-treasury .pg-admin-stat-grid > .pg-admin-stat:nth-child(4) .pg-admin-stat-top i,
+.pg-admin-treasury .pg-admin-stat-grid > .pg-admin-stat:nth-child(6) .pg-admin-stat-top i,
+.pg-admin-treasury .pg-admin-stat-grid > .pg-admin-stat:nth-child(8) .pg-admin-stat-top i {
+  color: #D6B6F5 !important;
+  background: rgba(214, 182, 245, 0.14) !important;
+}
+.pg-admin-treasury .pg-admin-stat {
+  border-color: rgba(165, 109, 226, 0.38) !important;
+  box-shadow: 0 0 0 1px rgba(165, 109, 226, 0.05), 0 0 12px rgba(165, 109, 226, 0.10) !important;
+}
+.pg-admin-treasury .pg-admin-stat small { color: #D6B6F5 !important; }
+
+
+/* Compact financial metric cards: Treasury and GH Management */
+.pg-admin-stat-compact {
+  min-width: 0;
+  padding: 13px 15px !important;
+  border-radius: 12px !important;
+}
+.pg-admin-stat-compact .pg-admin-stat-top {
+  gap: 8px;
+  align-items: center;
+  font-size: 10px !important;
+  line-height: 1.35;
+}
+.pg-admin-stat-compact .pg-admin-stat-top i {
+  width: 27px !important;
+  height: 27px !important;
+  flex: 0 0 27px;
+}
+.pg-admin-stat-compact .pg-admin-stat-top i svg { width: 15px; height: 15px; }
+.pg-admin-stat-compact strong {
+  margin: 9px 0 4px !important;
+  font-size: clamp(17px, 1.55vw, 22px) !important;
+  line-height: 1.22 !important;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.pg-admin-stat-compact small {
+  display: block;
+  font-size: 9px !important;
+  line-height: 1.4;
+}
+.pg-admin-treasury .pg-admin-stat-grid,
+.pg-admin-full-panel:has(.pg-admin-stat-compact) .pg-admin-stat-grid {
+  gap: 10px !important;
+}
+.pg-admin-ph-summary .pg-admin-stat { padding: 14px 16px; }
+.pg-admin-ph-summary .pg-admin-stat strong { font-size: 25px; margin: 9px 0 4px; }
+
+/* PH History member rows and full-width expanded details */
+.pg-admin-ph-member-table { overflow-x: auto; }
+.pg-admin-ph-member-table > table { min-width: 760px; }
+.pg-admin-ph-expand-heading,
+.pg-admin-ph-expand-cell { text-align: right !important; }
+.pg-admin-ph-expand-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 7px;
+  padding: 7px 9px;
+  border: 1px solid rgba(165,109,226,.35);
+  border-radius: 8px;
+  background: rgba(165,109,226,.10);
+  color: #D6B6F5;
+  font: 600 10px 'DM Sans',sans-serif;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.pg-admin-ph-expand-button:hover {
+  background: rgba(165,109,226,.18);
+  border-color: #A56DE2;
+}
+.pg-admin-ph-expand-button svg { transition: transform .18s ease; }
+.pg-admin-ph-expand-button svg.rotated { transform: rotate(180deg); }
+.pg-admin-ph-member-row.is-expanded { background: rgba(165,109,226,.07); }
+.pg-admin-ph-expanded-row > td {
+  padding: 0 !important;
+  white-space: normal !important;
+  border-bottom: 1px solid rgba(165,109,226,.3) !important;
+}
+.pg-admin-ph-expanded-content {
+  width: 100%;
+  padding: 14px 16px 17px;
+  background: rgba(36,16,61,.42);
+  border-top: 1px solid rgba(165,109,226,.2);
+  box-shadow: inset 0 5px 14px rgba(0,0,0,.12);
+}
+.pg-admin-ph-expanded-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+  color: #F3E8FF;
+  font-size: 11px;
+}
+.pg-admin-ph-expanded-heading span { color: #D6B6F5; font-size: 10px; }
+.pg-admin-ph-detail-table { width: 100%; overflow-x: auto; }
+.pg-admin-ph-detail-table table { width: 100%; min-width: 1050px; }
+.pg-admin-ph-detail-table th { padding: 9px 8px; font-size: 8px; }
+.pg-admin-ph-detail-table td { padding: 10px 8px; font-size: 9px; }
+@media (max-width: 900px) {
+  .pg-admin-stat-compact strong { font-size: 18px !important; }
+  .pg-admin-ph-expanded-content { padding: 12px 10px; }
+}
+@media (max-width: 520px) {
+  .pg-admin-stat-compact { padding: 11px !important; }
+  .pg-admin-stat-compact .pg-admin-stat-top { font-size: 9px !important; }
+  .pg-admin-stat-compact strong { font-size: 16px !important; }
+  .pg-admin-ph-expand-button { font-size: 9px; padding: 6px; }
+  .pg-admin-ph-expanded-heading { align-items: flex-start; flex-direction: column; }
+}
+
+/* PH History expanded-record pagination */
+.pg-admin-ph-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 2px 0;
+  margin-top: 10px;
+  border-top: 1px solid rgba(165,109,226,.18);
+}
+.pg-admin-ph-page-summary {
+  color: #D6B6F5;
+  font-size: 10px;
+  line-height: 1.5;
+}
+.pg-admin-ph-page-controls {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.pg-admin-ph-page-button {
+  min-width: 30px;
+  height: 30px;
+  padding: 0 9px;
+  border: 1px solid rgba(165,109,226,.32);
+  border-radius: 7px;
+  background: rgba(75,30,122,.42);
+  color: #D6B6F5;
+  font: 600 10px 'DM Sans',sans-serif;
+  cursor: pointer;
+  transition: background .16s ease, border-color .16s ease, color .16s ease;
+}
+.pg-admin-ph-page-button:hover:not(:disabled) {
+  border-color: #A56DE2;
+  background: rgba(165,109,226,.16);
+  color: #F3E8FF;
+}
+.pg-admin-ph-page-button.active {
+  border-color: #A56DE2;
+  background: #A56DE2;
+  color: #24103D;
+  box-shadow: 0 0 9px rgba(165,109,226,.18);
+}
+.pg-admin-ph-page-button:disabled {
+  opacity: .38;
+  cursor: not-allowed;
+}
+.pg-admin-ph-page-ellipsis {
+  color: #D6B6F5;
+  font-size: 11px;
+  padding: 0 2px;
+}
+@media (max-width: 560px) {
+  .pg-admin-ph-pagination { align-items: flex-start; flex-direction: column; }
+  .pg-admin-ph-page-controls { justify-content: flex-start; }
+}
+

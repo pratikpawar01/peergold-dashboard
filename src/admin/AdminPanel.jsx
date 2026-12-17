@@ -147,6 +147,7 @@ export default function AdminPanel() {
     { name: "PH History", icon: Activity, department: "ph_requests" },
     { name: "Link Swap Management", icon: ArrowLeftRight, department: "link_swap" },
     { name: "Treasury", icon: Landmark, department: "treasury" },
+    { name: "GH Management", icon: ArrowLeftRight, department: "treasury" },
     { name: "Admin Roles Workspace", icon: UserPlus, department: "admin_roles", masterOnly: true },
     { name: "System Settings", icon: Settings, department: "system_settings" }
   ];
@@ -200,7 +201,8 @@ export default function AdminPanel() {
         {page === "System ID & Wallet" && <SystemWalletWorkspace/>}
         {page === "PH History" && <PHHistoryWorkspace/>}
         {page === "Link Swap Management" && <LinkSwapWorkspace/>}
-        {page === "Treasury" && <TreasuryWorkspace treasury={treasury} onRefresh={() => fetch(`${API}/admin/treasury`, { headers: adminHeaders() }).then(r => r.json()).then(d => d.success && setTreasury(d.treasury))}/>}
+        {page === "Treasury" && <TreasuryWorkspace/>}
+        {page === "GH Management" && <GHManagementWorkspace/>}
         {page === "Admin Roles Workspace" && <AdminRolesWorkspace/>}
         {page === "System Settings" && <CompensationSettingsWorkspace/>}
         <footer className="pg-admin-footer">PEERGOLD Admin Console <span>Development simulator · Not for real financial operations</span></footer>
@@ -251,79 +253,215 @@ function PHHistoryWorkspace() {
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [status, setStatus] = useState("");
+  const [sort, setSort] = useState("newest");
   const [error, setError] = useState("");
+  const [expandedMember, setExpandedMember] = useState(null);
+  const [expandedPage, setExpandedPage] = useState(1);
 
   async function load() {
     try {
-      const q = new URLSearchParams({ search, from, to, status });
+      const q = new URLSearchParams({ search, from, to, sort });
       const r = await fetch(`${API}/admin/ph-requests?${q}`, { headers: adminHeaders() });
       const d = await r.json();
       if (!r.ok || !d.success) throw new Error(d.message || "Unable to load PH history.");
-      setRows(d.requests || []);
+      setRows(Array.isArray(d.requests) ? d.requests : []);
+      setExpandedMember(null);
+      setExpandedPage(1);
       setError("");
-    } catch (e) { setError(e.message); }
+    } catch (e) {
+      setError(e?.message || "Unable to load PH history.");
+    }
   }
-  useEffect(() => { load(); }, [search, from, to, status]);
 
-  const groups = Object.values(rows.reduce((acc, row) => {
+  useEffect(() => { load(); }, [search, from, to, sort]);
+
+  const approvedRows = rows.filter(row =>
+    ["APPROVED", "PAYMENT SENT", "COMPLETED"].includes(String(row.status || "").trim().toUpperCase())
+  );
+
+  const groups = Object.values(approvedRows.reduce((acc, row) => {
     const key = row.memberId || row.memberName || "unknown";
     if (!acc[key]) acc[key] = { memberId: key, memberName: row.memberName || "Member", items: [] };
     acc[key].items.push(row);
     return acc;
   }, {}));
 
+  const totalPhQty = approvedRows.length;
+  const totalPhValue = approvedRows.reduce((sum, row) => sum + Number(row.amount || 0), 0);
+
   return (
-    <section className="pg-admin-panel pg-admin-full-panel pg-admin-glow-amber">
+    <section className="pg-admin-panel pg-admin-full-panel pg-admin-glow-amber pg-admin-ph-history">
       <div className="pg-admin-panel-head">
-        <div><p className="pg-admin-kicker">PH MANAGEMENT / MEMBER HISTORY</p><h2>PH History</h2>
-          <p>All-time member PH totals with expandable individual request records. New PH requests are automatically confirmed and enter Link Swap assignment.</p>
+        <div>
+          <p className="pg-admin-kicker">PH MANAGEMENT / MEMBER HISTORY</p>
+          <h2>PH History</h2>
+          <p>Approved PH requests only. Unrequested PIN inventory is excluded. Expand a member to inspect PH and GH recipient details.</p>
         </div>
-        <span className="pg-admin-count">{groups.length} members · {rows.length} PH records</span>
+        <span className="pg-admin-count">{groups.length} members · {approvedRows.length} PH records</span>
       </div>
-      <DateSearchBar search={search} setSearch={setSearch} from={from} setFrom={setFrom} to={to} setTo={setTo}
+
+      <DateSearchBar
+        search={search} setSearch={setSearch}
+        from={from} setFrom={setFrom} to={to} setTo={setTo}
         onRefresh={load}
-        onDownload={() => downloadReport(`/admin/ph-requests/export.csv?search=${encodeURIComponent(search)}&from=${from}&to=${to}&status=${encodeURIComponent(status)}`, "peergold-ph-history.csv").catch(e => setError(e.message))}
-        placeholder="Search PH user or request ID..." />
-      <div className="pg-admin-filter-row"><label>Status <select value={status} onChange={e => setStatus(e.target.value)}>
-        <option value="">All statuses</option><option>Approved</option><option>Payment Sent</option><option>EXPIRED</option>
-      </select></label></div>
+        onDownload={() => downloadReport(
+          `/admin/ph-requests/export.csv?search=${encodeURIComponent(search)}&from=${from}&to=${to}&status=${encodeURIComponent(status)}`,
+          "peergold-ph-history.csv"
+        ).catch(e => setError(e?.message || "Report download failed."))}
+        placeholder="Search PH user or request ID..."
+      />
+
+      <div className="pg-admin-filter-row">
+        <label>Sort by <select value={sort} onChange={e => setSort(e.target.value)}>
+          <option value="newest">Newest to oldest</option>
+          <option value="oldest">Oldest to newest</option>
+          <option value="qty_desc">High PH quantity to low</option>
+          <option value="qty_asc">Low PH quantity to high</option>
+        </select></label>
+      </div>
+
+      <div className="pg-admin-stat-grid pg-admin-ph-summary">
+        <Stat icon={Activity} label="Total PH Received" value={String(totalPhQty)} note="Approved PH requests" accent />
+        <Stat icon={CircleDollarSign} label="Total PH Value" value={`${totalPhValue.toFixed(2)} USDT`} note="Approved PH request value" accent />
+      </div>
+
       {error && <div className="pg-admin-alert">{error}</div>}
-      <div className="pg-admin-table-wrap">
+
+      <div className="pg-admin-table-wrap pg-admin-ph-member-table">
         <table>
-          <thead><tr><th>User ID</th><th>User Name</th><th>Completed PH Qty</th><th>Total PH Value</th><th>PH Details</th></tr></thead>
+          <thead>
+            <tr>
+              <th>Sr. No.</th><th>User ID</th><th>User Name</th>
+              <th>Completed PH Qty</th><th>Total PH Value</th><th className="pg-admin-ph-expand-heading">PH Details</th>
+            </tr>
+          </thead>
           <tbody>
-            {groups.map(group => {
-              const completed = group.items.filter(item => item.status === "Payment Sent");
+            {groups.map((group, groupIndex) => {
+              const completed = group.items;
               const total = completed.reduce((sum, item) => sum + Number(item.amount || 0), 0);
+              const isExpanded = expandedMember === group.memberId;
+              const detailPageSize = 10;
+              const detailPageCount = Math.max(1, Math.ceil(completed.length / detailPageSize));
+              const activeDetailPage = Math.min(expandedPage, detailPageCount);
+              const detailStart = (activeDetailPage - 1) * detailPageSize;
+              const visibleDetails = completed.slice(detailStart, detailStart + detailPageSize);
+              const pageNumbers = detailPageCount <= 7
+                ? Array.from({ length: detailPageCount }, (_, index) => index + 1)
+                : [...new Set([1, activeDetailPage - 1, activeDetailPage, activeDetailPage + 1, detailPageCount])]
+                    .filter(pageNumber => pageNumber >= 1 && pageNumber <= detailPageCount)
+                    .sort((a, b) => a - b);
               return (
-                <tr key={group.memberId}>
-                  <td><b>{group.memberId}</b></td><td>{group.memberName}</td>
-                  <td>{completed.length}</td><td>{total.toFixed(2)} USDT</td>
-                  <td><details><summary>View {group.items.length} PH records</summary>
-                    <div className="pg-admin-table-wrap"><table>
-                      <thead><tr><th>PH ID</th><th>Quantity</th><th>Value</th><th>Date & Time (IST)</th><th>Status</th></tr></thead>
-                      <tbody>{group.items.map(item => (
-                        <tr key={item.id}>
-                          <td>{item.id}</td><td>1 PIN</td><td>{Number(item.amount || 0).toFixed(2)} USDT</td>
-                          <td>{item.createdAt ? new Date(item.createdAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) : "—"}</td>
-                          <td><span className={`pg-admin-pill ${item.status === "Payment Sent" ? "green" : /EXPIRED|Reject/i.test(item.status) ? "red" : "amber"}`}>{item.status}</span></td>
-                        </tr>
-                      ))}</tbody>
-                    </table></div>
-                  </details></td>
-                </tr>
+                <React.Fragment key={group.memberId}>
+                  <tr className={isExpanded ? "pg-admin-ph-member-row is-expanded" : "pg-admin-ph-member-row"}>
+                    <td>{groupIndex + 1}</td>
+                    <td><b>{group.memberId}</b></td>
+                    <td>{group.memberName}</td>
+                    <td>{completed.length}</td>
+                    <td>{total.toFixed(2)} USDT</td>
+                    <td className="pg-admin-ph-expand-cell">
+                      <button
+                        type="button"
+                        className="pg-admin-ph-expand-button"
+                        aria-expanded={isExpanded}
+                        onClick={() => {
+                          setExpandedMember(isExpanded ? null : group.memberId);
+                          setExpandedPage(1);
+                        }}
+                      >
+                        <ChevronDown size={15} className={isExpanded ? "rotated" : ""}/>
+                        {isExpanded ? "Hide details" : `View ${completed.length} PH records`}
+                      </button>
+                    </td>
+                  </tr>
+                  {isExpanded && (
+                    <tr className="pg-admin-ph-expanded-row">
+                      <td colSpan={6}>
+                        <div className="pg-admin-ph-expanded-content">
+                          <div className="pg-admin-ph-expanded-heading">
+                            <b>{group.memberName}</b>
+                            <span>{group.memberId} · {completed.length} approved PH records</span>
+                          </div>
+                          <div className="pg-admin-table-wrap pg-admin-ph-detail-table">
+                            <table>
+                              <thead>
+                                <tr>
+                                  <th>Sr. No.</th><th>PH ID</th><th>Quantity</th><th>Value</th>
+                                  <th>Date &amp; Time (IST)</th><th>GH User ID</th><th>GH User Name</th>
+                                  <th>GH Wallet Address</th><th>Status</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {visibleDetails.map((item, itemIndex) => {
+                                  const recipients = Array.isArray(item.ghRecipients) ? item.ghRecipients : [];
+                                  const eventDate = item.paymentSentAt || item.approvedAt || item.createdAt;
+                                  return (
+                                    <tr key={item.id}>
+                                      <td>{detailStart + itemIndex + 1}</td>
+                                      <td>{item.id}</td>
+                                      <td>1 PIN</td>
+                                      <td>{Number(item.amount || 0).toFixed(2)} USDT</td>
+                                      <td>{eventDate ? new Date(eventDate).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) : "—"}</td>
+                                      <td>{recipients.length ? recipients.map(r => r.userId).filter(Boolean).join(", ") : "—"}</td>
+                                      <td>{recipients.length ? recipients.map(r => r.fullName).filter(Boolean).join(", ") : "Not assigned"}</td>
+                                      <td>{recipients.length ? recipients.map(r => r.walletAddress).filter(Boolean).map(address => address.length > 14 ? `${address.slice(0, 5)}…${address.slice(-5)}` : address).join(", ") : "—"}</td>
+                                      <td><span className={`pg-admin-pill ${["PAYMENT SENT", "COMPLETED"].includes(String(item.status || "").toUpperCase()) ? "green" : "amber"}`}>{item.status}</span></td>
+                                    </tr>
+                                  );
+                                })}
+                              </tbody>
+                            </table>
+                          </div>
+                          {detailPageCount > 1 && (
+                            <div className="pg-admin-ph-pagination" aria-label="PH history pages">
+                              <span className="pg-admin-ph-page-summary">
+                                Showing {detailStart + 1}–{Math.min(detailStart + detailPageSize, completed.length)} of {completed.length} records
+                              </span>
+                              <div className="pg-admin-ph-page-controls">
+                                <button
+                                  type="button"
+                                  className="pg-admin-ph-page-button"
+                                  disabled={activeDetailPage === 1}
+                                  onClick={() => setExpandedPage(page => Math.max(1, page - 1))}
+                                >Previous</button>
+                                {pageNumbers.map((pageNumber, pageIndex) => (
+                                  <React.Fragment key={pageNumber}>
+                                    {pageIndex > 0 && pageNumber - pageNumbers[pageIndex - 1] > 1 && (
+                                      <span className="pg-admin-ph-page-ellipsis">…</span>
+                                    )}
+                                    <button
+                                      type="button"
+                                      className={`pg-admin-ph-page-button ${activeDetailPage === pageNumber ? "active" : ""}`}
+                                      aria-current={activeDetailPage === pageNumber ? "page" : undefined}
+                                      onClick={() => setExpandedPage(pageNumber)}
+                                    >{pageNumber}</button>
+                                  </React.Fragment>
+                                ))}
+                                <button
+                                  type="button"
+                                  className="pg-admin-ph-page-button"
+                                  disabled={activeDetailPage === detailPageCount}
+                                  onClick={() => setExpandedPage(page => Math.min(detailPageCount, page + 1))}
+                                >Next</button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  )}
+                </React.Fragment>
               );
             })}
           </tbody>
         </table>
-        {!groups.length && <EmptyState text="No PH history records match these filters." />}
+        {!groups.length && <EmptyState text="No approved PH history records match these filters." />}
       </div>
     </section>
   );
 }
 
-function Stat({ icon: Icon, label, value, note, accent }) {
-  return <article className={`pg-admin-stat ${accent ? "accent" : ""}`}><div className="pg-admin-stat-top"><span>{label}</span><i><Icon size={19}/></i></div><strong>{value}</strong><small>{note}</small></article>;
+function Stat({ icon: Icon, label, value, note, accent, compact }) {
+  return <article className={`pg-admin-stat ${accent ? "accent" : ""} ${compact ? "pg-admin-stat-compact" : ""}`}><div className="pg-admin-stat-top"><span>{label}</span><i><Icon size={19}/></i></div><strong>{value}</strong><small>{note}</small></article>;
 }
 function MemberTable({ members, onToggle, compact = false }) {
   if (!members.length) return <EmptyState text="No members yet. Register a test member from the member portal." />;
@@ -382,16 +520,61 @@ function AdminRolesWorkspace() {
     <p className="pg-admin-note">Passwords are stored as secure hashes and cannot be viewed after creation. To change a password, use a separate password-reset workflow.</p>
   </section>;
 }
-function TreasuryWorkspace({treasury,onRefresh}) {
-  return <section className="pg-admin-panel pg-admin-full-panel">
-    <div className="pg-admin-panel-head"><div><p className="pg-admin-kicker">FINANCIAL CONTROL</p><h2>Treasury</h2><p>Monitor recorded inflows, outflows and reserved transactions.</p></div><button className="pg-admin-outline" onClick={onRefresh}>Refresh</button></div>
+function MetricCard({label,value,note}) {
+  return <Stat icon={CircleDollarSign} label={label} value={value} note={note} compact/>;
+}
+function ReportDateControls({from,setFrom,to,setTo,onRefresh,onDownload,busy}) {
+  return <div className="pg-admin-toolbar pg-admin-report-toolbar">
+    <label className="pg-admin-date"><CalendarDays size={15}/><input type="date" value={from} onChange={e=>setFrom(e.target.value)} aria-label="From date"/></label>
+    <label className="pg-admin-date"><CalendarDays size={15}/><input type="date" value={to} onChange={e=>setTo(e.target.value)} aria-label="To date"/></label>
+    <button className="pg-admin-outline" onClick={onRefresh} disabled={busy}>Refresh</button>
+    <button className="pg-admin-download" onClick={onDownload} disabled={busy}><Download size={15}/> Download CSV</button>
+  </div>;
+}
+function TreasuryWorkspace() {
+  const [data,setData]=useState(null),[from,setFrom]=useState(''),[to,setTo]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
+  async function load(){
+    setBusy(true);setError('');
+    try{const q=new URLSearchParams({from,to});const r=await fetch(`${API}/admin/treasury?${q}`,{headers:adminHeaders()});const d=await r.json();if(!r.ok||!d.success)throw new Error(d.message||'Unable to load Treasury.');setData(d.treasury);}
+    catch(e){setError(e.message);}finally{setBusy(false);}
+  }
+  useEffect(()=>{load();},[]);
+  const n=v=>`${Number(v||0).toFixed(2)} USDT`;
+  return <section className="pg-admin-panel pg-admin-full-panel pg-admin-treasury">
+    <div className="pg-admin-panel-head"><div><p className="pg-admin-kicker">FINANCIAL CONTROL / LEDGER SUMMARY</p><h2>Treasury</h2><p>Recorded practice inflows, PH volume, PIN purchases, GH payouts and current liability.</p></div><span className="pg-admin-count">IST · 12:00 AM reset</span></div>
+    <ReportDateControls from={from} setFrom={setFrom} to={to} setTo={setTo} onRefresh={load} onDownload={()=>downloadReport(`/admin/treasury/export.csv?from=${from}&to=${to}`,'peergold-treasury-ledger.csv').catch(e=>setError(e.message))} busy={busy}/>
+    {error&&<div className="pg-admin-alert">{error}</div>}
     <div className="pg-admin-stat-grid">
-      <Stat icon={ArrowDownRight} label="Total Inflow" value={`${Number(treasury?.totalInflow||0).toFixed(2)} USDT`} note="Completed recorded deposits"/>
-      <Stat icon={ArrowUpRight} label="Total Outflow" value={`${Number(treasury?.totalOutflow||0).toFixed(2)} USDT`} note="Completed recorded withdrawals"/>
-      <Stat icon={CircleDollarSign} label="Reserved Funds" value={`${Number(treasury?.reserved||0).toFixed(2)} USDT`} note="Pending / reserved transactions" accent/>
+      <MetricCard label="Total Inflow" value={n(data?.totalInflow)} note={`24h: ${n(data?.inflow24h)}`}/>
+      <MetricCard label="Total PH Inflow" value={n(data?.totalPHInflow)} note={`24h: ${n(data?.phInflow24h)} · ${data?.totalPHQuantity||0} PH records`}/>
+      <MetricCard label="PIN Purchase Inflow" value={n(data?.totalPinPurchaseInflow)} note={`24h: ${n(data?.pinPurchaseInflow24h)} · ${data?.totalPinPurchaseQuantity||0} orders`}/>
+      <MetricCard label="Total GH Outflow" value={n(data?.totalOutflow)} note={`24h: ${n(data?.totalOutflow24h)} · ${data?.ghPaidQuantity||0} GH paid`}/>
+      <MetricCard label="Funds Available for GH" value={n(data?.fundsAvailableForGH)} note="Estimated recorded inflow less GH paid and reserved transactions"/>
+      <MetricCard label="Current GH Liability" value={n(data?.ghLiability)} note={`${data?.ghPendingQuantity||0} pending GH requests`}/>
+      <MetricCard label="Total PH Quantity" value={data?.totalPHQuantity??0} note="PH payment records recorded"/>
+      <MetricCard label="Reserved Funds" value={n(data?.reserved)} note="Pending / reserved transaction rows"/>
     </div>
-    <div className="pg-admin-note"><ShieldCheck size={17}/>{treasury?.notice||"Treasury figures are based on recorded transaction rows. Available balance must not be inferred until a reconciled ledger is implemented."}</div>
-    <p className="pg-admin-empty-state">Deposit and withdrawal transaction tables, approvals and reconciliation controls will be connected as their backend ledger workflows are implemented.</p>
+    <div className="pg-admin-note"><ShieldCheck size={17}/>{data?.notice||'Treasury values are calculated from stored records. No real funds are processed in this practice environment.'}</div>
+    {busy&&<p className="pg-admin-empty-state">Loading treasury ledger…</p>}
+  </section>;
+}
+function GHManagementWorkspace() {
+  const [data,setData]=useState(null),[from,setFrom]=useState(''),[to,setTo]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
+  async function load(){
+    setBusy(true);setError('');
+    try{const q=new URLSearchParams({from,to});const r=await fetch(`${API}/admin/gh-management?${q}`,{headers:adminHeaders()});const d=await r.json();if(!r.ok||!d.success)throw new Error(d.message||'Unable to load GH Management.');setData(d);}
+    catch(e){setError(e.message);}finally{setBusy(false);}
+  }
+  useEffect(()=>{load();},[]);
+  const n=v=>`${Number(v||0).toFixed(2)} USDT`;
+  const cards=[['Total GH Paid',data?.summary?.totalPaid],['Total GH Pending',data?.summary?.totalPending],['Upcoming GH · 24h',data?.summary?.upcoming24h],['GH Paid · 24h',data?.summary?.paid24h],['Working Income GH Paid',data?.summary?.workingIncomePaid],['System GH Paid',data?.summary?.systemGHPaid],['PH User GH Paid',data?.summary?.phUserGHPaid]];
+  return <section className="pg-admin-panel pg-admin-full-panel">
+    <div className="pg-admin-panel-head"><div><p className="pg-admin-kicker">GH OPERATIONS / PAYOUT TRACKING</p><h2>GH Management</h2><p>Paid, pending and upcoming GH requests with quantity and USDT value.</p></div><span className="pg-admin-count">IST</span></div>
+    <ReportDateControls from={from} setFrom={setFrom} to={to} setTo={setTo} onRefresh={load} onDownload={()=>downloadReport(`/admin/gh-management/export.csv?from=${from}&to=${to}`,'peergold-gh-management.csv').catch(e=>setError(e.message))} busy={busy}/>
+    {error&&<div className="pg-admin-alert">{error}</div>}
+    <div className="pg-admin-stat-grid">{cards.map(([label,item])=><MetricCard key={label} label={label} value={`${item?.quantity??0} · ${n(item?.amount)}`} note="Quantity · recorded USDT value"/>)}</div>
+    <div className="pg-admin-panel-head"><div><h3>GH Records</h3><p>Individual requests from the selected date range.</p></div><span className="pg-admin-count">{data?.records?.length||0} records</span></div>
+    <div className="pg-admin-table-wrap"><table><thead><tr><th>GH ID</th><th>Type</th><th>Member UID</th><th>Member Name</th><th>Amount</th><th>Remaining</th><th>Status</th><th>Eligible At (IST)</th><th>Paid At (IST)</th></tr></thead><tbody>{(data?.records||[]).map(row=><tr key={row.id}><td><code>{row.id}</code></td><td>{row.system?'SYSTEM':row.ghType}</td><td>{row.memberUid}</td><td>{row.memberName}</td><td>{n(row.amount)}</td><td>{n(row.remaining)}</td><td><span className={`pg-admin-pill ${row.status==='COMPLETED'?'green':row.status==='CANCELLED'?'red':'amber'}`}>{row.status}</span></td><td>{row.eligibleAt?new Date(row.eligibleAt).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'}):'—'}</td><td>{row.paidAt?new Date(row.paidAt).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'}):'—'}</td></tr>)}</tbody></table>{!busy&&!data?.records?.length&&<EmptyState text="No GH records found for this date range."/>}</div>
   </section>;
 }
 

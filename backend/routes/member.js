@@ -8,6 +8,7 @@ const router = express.Router();
 router.use(requireAuth);
 const id = (prefix) => generateId(prefix === 'PGPIN' ? 'PIN' : prefix.startsWith('GH') ? 'GH' : prefix);
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
+const getPlatformSettings = async (db=pool) => { const r=await db.query("SELECT value FROM app_settings WHERE key='platform_settings'"); const v=r.rows[0]?.value||{}; return {pinPrice:Number(v.pinPrice??5),dailyPhLimit:Math.max(1,Math.min(1000,Math.floor(Number(v.dailyPhLimit??10))))}; };
 
 
 router.get('/team-overview', async (req,res,next)=>{
@@ -48,7 +49,7 @@ router.get('/team-overview', async (req,res,next)=>{
         ) ph ON TRUE
         LEFT JOIN LATERAL (
           SELECT SUM(amount) AS level_income FROM member_income_ledger
-          WHERE member_id=$1 AND source_type='LEVEL_INCOME'
+          WHERE member_id=d.id AND source_type='LEVEL_INCOME'
             AND metadata->>'sourceMemberId'=d.id::text AND status<>'reversed'
         ) li ON TRUE
         ORDER BY d.level,d.created_at DESC
@@ -97,6 +98,7 @@ router.get('/activity', async (req, res, next) => {
   try {
     await ensureSchema();
     const memberId = req.auth.sub;
+    const platformSettings=await getPlatformSettings();
     const historyPage=Math.max(1,Math.min(10000,Number.parseInt(req.query.historyPage,10)||1));
     const historyPageSize=Math.min(100,Math.max(10,Number.parseInt(req.query.historyPageSize,10)||50));
     const historyOffset=(historyPage-1)*historyPageSize;
@@ -259,7 +261,8 @@ router.get('/activity', async (req, res, next) => {
       pinWalletSummary:pinWalletSummary.rows[0]||{available:0,purchased:0,transferred:0,used_burned:0},
       historyPagination:{page:historyPage,pageSize:historyPageSize,sort:historySort.toLowerCase(),purchaseHasMore:purchaseHistory.rows.length===historyPageSize,transferHasMore:pinTransfers.rows.length===historyPageSize,pinUseHasMore:pinUseHistory.rows.length===historyPageSize,phHasMore:phHistory.rows.length===historyPageSize},
       phRequestsToday:counts.rows[0].today,
-      phRequestsRemaining:Math.max(0,10-counts.rows[0].today),
+      phRequestsRemaining:Math.max(0,platformSettings.dailyPhLimit-counts.rows[0].today),
+      dailyPhLimit:platformSettings.dailyPhLimit,pinPrice:platformSettings.pinPrice,
       availablePinCount:availablePins.rows[0].available,
       pinCountToday:counts.rows[0].today,
       walletAddress:wallet.rows[0]?.wallet_address||''
@@ -278,7 +281,7 @@ router.post('/pins', async (req, res, next) => {
     const member = await client.query('SELECT id,status FROM members WHERE id=$1 FOR UPDATE', [req.auth.sub]);
     if (!member.rowCount || member.rows[0].status !== 'active') throw fail('Active member account required.', 403);
     const purchaseOrderId=`TX-${crypto.randomBytes(5).toString('hex').toUpperCase()}`;
-    const unitPrice=5;
+    const unitPrice=(await getPlatformSettings(client)).pinPrice;
     const totalAmount=quantity*unitPrice;
     const practiceReference=`PRACTICE-${purchaseOrderId}`;
     await client.query(`INSERT INTO pin_purchase_orders(id,member_id,quantity,total_amount,status,practice_reference,metadata)
@@ -310,16 +313,18 @@ router.post('/wallet', async (req,res,next)=>{
 // 10 PH requests per Asia/Kolkata calendar day; PIN purchases are unlimited.
 router.post('/ph-requests/request-batch', async (req,res,next)=>{
   const quantity=Number(req.body?.quantity);
-  if(!Number.isSafeInteger(quantity)||quantity<1||quantity>10) return res.status(400).json({success:false,message:'Choose between 1 and 10 PH requests.'});
+  if(!Number.isSafeInteger(quantity)||quantity<1||quantity>1000) return res.status(400).json({success:false,message:'Choose a valid PH request quantity.'});
   const client=await pool.connect();
   try{
     await ensureSchema(); await client.query('BEGIN');
+    const platformSettings=await getPlatformSettings(client);
+    if(quantity>platformSettings.dailyPhLimit) throw fail(`The current system-wide daily PH limit is ${platformSettings.dailyPhLimit}.`,400);
     const member=await client.query("SELECT id,status FROM members WHERE id=$1 FOR UPDATE",[req.auth.sub]);
     if(!member.rowCount||member.rows[0].status!=='active') throw fail('Active member account required.',403);
     const used=await client.query(`SELECT COUNT(*)::int AS total FROM ph_requests
       WHERE member_id=$1 AND metadata->>'memberSubmitted'='true'
         AND (created_at AT TIME ZONE 'Asia/Kolkata')::date=(NOW() AT TIME ZONE 'Asia/Kolkata')::date`,[req.auth.sub]);
-    const remaining=Math.max(0,10-used.rows[0].total);
+    const remaining=Math.max(0,platformSettings.dailyPhLimit-used.rows[0].total);
     if(quantity>remaining) throw fail(`Daily PH request limit reached. You can submit ${remaining} more PH request(s) before 12:00 AM IST.`,409);
     const available=await client.query(`SELECT pp.id AS pin_id,pr.id AS ph_id
       FROM pin_purchases pp
@@ -342,7 +347,7 @@ router.post('/ph-requests/request-batch', async (req,res,next)=>{
       requests.push(request.rows[0]);
     }
     await client.query('COMMIT');
-    res.status(201).json({success:true,requests,requested:requests.length,phRequestsToday:used.rows[0].total+requests.length,phRequestsRemaining:Math.max(0,10-used.rows[0].total-requests.length),message:`${requests.length} PH request(s) confirmed automatically and released to Link Swap assignment.`});
+    res.status(201).json({success:true,requests,requested:requests.length,phRequestsToday:used.rows[0].total+requests.length,phRequestsRemaining:Math.max(0,platformSettings.dailyPhLimit-used.rows[0].total-requests.length),message:`${requests.length} PH request(s) confirmed automatically and released to Link Swap assignment.`});
   }catch(error){try{await client.query('ROLLBACK')}catch(_){} next(error);}finally{client.release();}
 });
 
@@ -351,12 +356,13 @@ router.post('/ph-requests/:id/request', async (req,res,next)=>{
   const client=await pool.connect();
   try{
     await ensureSchema(); await client.query('BEGIN');
+    const platformSettings=await getPlatformSettings(client);
     const member=await client.query("SELECT id,status FROM members WHERE id=$1 FOR UPDATE",[req.auth.sub]);
     if(!member.rowCount||member.rows[0].status!=='active') throw fail('Active member account required.',403);
     const used=await client.query(`SELECT COUNT(*)::int AS total FROM ph_requests
       WHERE member_id=$1 AND metadata->>'memberSubmitted'='true'
         AND (created_at AT TIME ZONE 'Asia/Kolkata')::date=(NOW() AT TIME ZONE 'Asia/Kolkata')::date`,[req.auth.sub]);
-    if(used.rows[0].total>=10) throw fail('Daily PH request limit reached. The limit resets at 12:00 AM IST.',409);
+    if(used.rows[0].total>=platformSettings.dailyPhLimit) throw fail(`Daily PH request limit reached (${platformSettings.dailyPhLimit}). The limit resets at 12:00 AM IST.`,409);
     const locked=await client.query(`SELECT id,metadata FROM ph_requests WHERE id=$1 AND member_id=$2 AND status='Not Requested' FOR UPDATE`,[req.params.id,req.auth.sub]);
     if(!locked.rowCount) throw fail('Eligible PH request not found or already submitted.',404);
     const pinId=locked.rows[0].metadata?.pinId;
@@ -496,8 +502,9 @@ router.post('/pins/transfer', async(req,res,next)=>{
       VALUES($1,$2,$3,$4,$5,$6::jsonb)`,[transferId,idempotencyKey,req.auth.sub,receiver.rows[0].id,owned.rowCount,JSON.stringify({source:'MEMBER_PIN_TRANSFER'})]);
     for(const pin of owned.rows){
       await client.query(`UPDATE pin_purchases SET member_id=$1,status='AVAILABLE',transferred_at=NOW(),
-        metadata=metadata || jsonb_build_object('lastTransferredFrom',$2::text,'lastTransferredTo',$1::text,'lastTransferId',$4::text)
-        WHERE id=$3 AND member_id=$2 AND status='AVAILABLE'`,[receiver.rows[0].id,req.auth.sub,pin.id,transferId]);
+        metadata=metadata || jsonb_build_object('lastTransferredFrom',$5::text,'lastTransferredTo',$6::text,'lastTransferId',$4::text)
+        WHERE id=$3 AND member_id=$2 AND status='AVAILABLE'`,
+        [receiver.rows[0].id,req.auth.sub,pin.id,transferId,String(req.auth.sub),String(receiver.rows[0].id)]);
       await client.query(`UPDATE ph_requests SET member_id=$1,member_name=$2 WHERE metadata->>'pinId'=$3 AND status='Not Requested'`,[receiver.rows[0].id,receiver.rows[0].full_name,pin.id]);
       await client.query(`INSERT INTO pin_transfer_logs(pin_id,sender_member_id,receiver_member_id,transfer_batch_id,metadata)
         VALUES($1,$2,$3,$4,$5::jsonb)`,[pin.id,req.auth.sub,receiver.rows[0].id,transferId,JSON.stringify({transferId})]);

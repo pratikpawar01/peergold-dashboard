@@ -103,12 +103,118 @@ router.put("/roles/:id",requireMaster,async(req,res,next)=>{
     res.json({success:true,admin:r.rows[0]});
   }catch(e){next(e);}
 });
-router.get("/treasury",requireDepartment("treasury"),async(_req,res,next)=>{
-  try{await ensureSchema();const [inflow,outflow,reserved]=await Promise.all([
-    pool.query("SELECT COALESCE(SUM(amount),0)::numeric AS total FROM transactions WHERE type IN ('deposit','inflow') AND status IN ('Completed','completed','Success','success')"),
-    pool.query("SELECT COALESCE(SUM(amount),0)::numeric AS total FROM transactions WHERE type IN ('withdrawal','outflow') AND status IN ('Completed','completed','Success','success')"),
-    pool.query("SELECT COALESCE(SUM(amount),0)::numeric AS total FROM transactions WHERE status IN ('Pending','pending','Reserved','reserved')")
-  ]);res.json({success:true,treasury:{totalInflow:Number(inflow.rows[0].total),totalOutflow:Number(outflow.rows[0].total),reserved:Number(reserved.rows[0].total),available:null,notice:"Treasury totals reflect recorded transaction rows; available balance requires a reconciled ledger."}});}catch(e){next(e);}
+function adminDateRange(req) {
+  const from = String(req.query.from || "").trim();
+  const to = String(req.query.to || "").trim();
+  const valid = value => !value || /^\d{4}-\d{2}-\d{2}$/.test(value);
+  if (!valid(from) || !valid(to)) throw Object.assign(new Error("Use valid From and To dates (YYYY-MM-DD)."), { status: 400 });
+  if (from && to && from > to) throw Object.assign(new Error("From date must be on or before To date."), { status: 400 });
+  return { from: from || null, to: to || null };
+}
+function reportDateWhere(column, range, values) {
+  const clauses = [];
+  if (range.from) { values.push(range.from); clauses.push(`${column} >= $${values.length}::date`); }
+  if (range.to) { values.push(range.to); clauses.push(`${column} < ($${values.length}::date + INTERVAL '1 day')`); }
+  return clauses.length ? ` AND ${clauses.join(" AND ")}` : "";
+}
+router.get("/treasury",requireDepartment("treasury"),async(req,res,next)=>{
+  try {
+    await ensureSchema();
+    const range=adminDateRange(req);
+    const txValues=[],phValues=[],pinValues=[],ghValues=[];
+    const txDate=reportDateWhere("t.created_at",range,txValues);
+    const phDate=reportDateWhere("p.payment_sent_at",range,phValues);
+    const pinDate=reportDateWhere("o.created_at",range,pinValues);
+    const ghDate=reportDateWhere("COALESCE(NULLIF(g.metadata->>'receiverConfirmedAt','')::timestamptz,g.created_at)",range,ghValues);
+    const [flow,ph,pins,gh,reserved]=await Promise.all([
+      pool.query(`SELECT
+        COALESCE(SUM(amount) FILTER(WHERE UPPER(type) IN ('DEPOSIT','INFLOW','PIN_PURCHASE') AND UPPER(status) IN ('COMPLETED','SUCCESS','PRACTICE_CREATED')),0)::numeric AS total_inflow,
+        COALESCE(SUM(amount) FILTER(WHERE UPPER(type) IN ('DEPOSIT','INFLOW','PIN_PURCHASE') AND UPPER(status) IN ('COMPLETED','SUCCESS','PRACTICE_CREATED') AND (created_at AT TIME ZONE 'Asia/Kolkata')::date=(NOW() AT TIME ZONE 'Asia/Kolkata')::date),0)::numeric AS inflow_24h
+        FROM transactions t WHERE 1=1${txDate}`,txValues),
+      pool.query(`SELECT COUNT(*)::int AS quantity,COALESCE(SUM(amount),0)::numeric AS total,
+        COALESCE(SUM(amount) FILTER(WHERE (payment_sent_at AT TIME ZONE 'Asia/Kolkata')::date=(NOW() AT TIME ZONE 'Asia/Kolkata')::date),0)::numeric AS total_24h
+        FROM ph_requests p WHERE payment_sent_at IS NOT NULL${phDate}`,phValues),
+      pool.query(`SELECT COUNT(*)::int AS quantity,COALESCE(SUM(total_amount),0)::numeric AS total,
+        COALESCE(SUM(total_amount) FILTER(WHERE (created_at AT TIME ZONE 'Asia/Kolkata')::date=(NOW() AT TIME ZONE 'Asia/Kolkata')::date),0)::numeric AS total_24h
+        FROM pin_purchase_orders o WHERE status IN ('COMPLETED','SUCCESS','PRACTICE_CREATED')${pinDate}`,pinValues),
+      pool.query(`SELECT
+        COUNT(*) FILTER(WHERE status='COMPLETED')::int AS paid_quantity,
+        COALESCE(SUM(requested_amount) FILTER(WHERE status='COMPLETED'),0)::numeric AS paid_amount,
+        COALESCE(SUM(requested_amount) FILTER(WHERE status='COMPLETED' AND (COALESCE(NULLIF(metadata->>'receiverConfirmedAt','')::timestamptz,created_at) AT TIME ZONE 'Asia/Kolkata')::date=(NOW() AT TIME ZONE 'Asia/Kolkata')::date),0)::numeric AS paid_24h,
+        COALESCE(SUM(requested_amount) FILTER(WHERE status NOT IN ('COMPLETED','CANCELLED')),0)::numeric AS liability,
+        COUNT(*) FILTER(WHERE status NOT IN ('COMPLETED','CANCELLED'))::int AS pending_quantity
+        FROM gh_requests g WHERE 1=1${ghDate}`,ghValues),
+      pool.query(`SELECT COALESCE(SUM(amount),0)::numeric AS total FROM transactions t WHERE UPPER(status) IN ('PENDING','RESERVED')${txDate}`,txValues)
+    ]);
+    const totalPHInflow=Number(ph.rows[0].total||0), phInflow24h=Number(ph.rows[0].total_24h||0);
+    const totalInflow=Number(flow.rows[0].total_inflow||0)+totalPHInflow, inflow24h=Number(flow.rows[0].inflow_24h||0)+phInflow24h;
+    const totalOutflow=Number(gh.rows[0].paid_amount||0);
+    const reservedAmount=Number(reserved.rows[0].total||0), ghLiability=Number(gh.rows[0].liability||0);
+    res.json({success:true,treasury:{
+      totalInflow,inflow24h,
+      totalPHInflow,phInflow24h,totalPHQuantity:Number(ph.rows[0].quantity||0),
+      totalPinPurchaseInflow:Number(pins.rows[0].total||0),pinPurchaseInflow24h:Number(pins.rows[0].total_24h||0),totalPinPurchaseQuantity:Number(pins.rows[0].quantity||0),
+      totalOutflow,totalOutflow24h:Number(gh.rows[0].paid_24h||0),ghPaidQuantity:Number(gh.rows[0].paid_quantity||0),
+      reserved:reservedAmount,ghLiability,ghPendingQuantity:Number(gh.rows[0].pending_quantity||0),
+      fundsAvailableForGH:Math.max(0,totalInflow-totalOutflow-reservedAmount),
+      dateRange:range,timezone:"Asia/Kolkata",
+      notice:"Practice ledger metrics. Total inflow combines recorded member PH volume and PIN purchase transactions; these are not platform-owned cash receipts. Funds available is an estimated recorded inflow less GH paid and reserved transactions, not a verified bank or blockchain balance."
+    }});
+  } catch(e){next(e);}
+});
+router.get("/treasury/export.csv",requireDepartment("treasury"),async(req,res,next)=>{
+  try {
+    const range=adminDateRange(req);
+    const q=await pool.query(`SELECT 'PIN_PURCHASE' AS category,o.id AS reference,o.total_amount AS amount,o.quantity,o.status,o.created_at AS event_at
+      FROM pin_purchase_orders o WHERE o.status IN ('COMPLETED','SUCCESS','PRACTICE_CREATED')
+      UNION ALL
+      SELECT 'PH_INFLOW',p.id,p.amount,1,p.status,p.payment_sent_at FROM ph_requests p WHERE p.payment_sent_at IS NOT NULL
+      UNION ALL
+      SELECT 'GH_OUTFLOW',g.id,g.requested_amount,1,g.status,COALESCE(NULLIF(g.metadata->>'receiverConfirmedAt','')::timestamptz,g.created_at) FROM gh_requests g WHERE g.status='COMPLETED'
+      ORDER BY event_at DESC`,[]);
+    const rows=q.rows.filter(r=>(!range.from||new Date(r.event_at)>=new Date(`${range.from}T00:00:00+05:30`))&&(!range.to||new Date(r.event_at)<new Date(`${range.to}T00:00:00+05:30`)));
+    sendCsv(res,"peergold-treasury-ledger.csv",["Category","Reference","Amount USDT","Quantity","Status","Date Time IST"],rows.map(r=>[r.category,r.reference,r.amount,r.quantity,r.status,new Date(r.event_at).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"})]));
+  }catch(e){next(e);}
+});
+router.get("/gh-management",requireDepartment("treasury"),async(req,res,next)=>{
+  try {
+    await ensureSchema();
+    const range=adminDateRange(req);
+    const values=[];
+    const dateFilter=reportDateWhere("COALESCE(NULLIF(g.metadata->>'receiverConfirmedAt','')::timestamptz,g.created_at)",range,values);
+    const q=await pool.query(`SELECT g.id,g.gh_type,g.requested_amount,g.unmatched_balance,g.status,g.eligible_at,g.created_at,
+      g.system_wallet_profile_id,g.system_id,g.metadata,
+      COALESCE(NULLIF(g.member_name,''),m.full_name,'Member') AS member_name,
+      COALESCE(m.user_code,m.referral_code,g.system_id,'—') AS member_uid,
+      COALESCE(NULLIF(g.metadata->>'receiverConfirmedAt','')::timestamptz,g.created_at) AS paid_at
+      FROM gh_requests g LEFT JOIN members m ON m.id=g.member_id
+      WHERE 1=1${dateFilter} ORDER BY COALESCE(NULLIF(g.metadata->>'receiverConfirmedAt','')::timestamptz,g.created_at) DESC LIMIT 5000`,values);
+    const rows=q.rows;
+    const paid=rows.filter(r=>r.status==='COMPLETED');
+    const pending=rows.filter(r=>!['COMPLETED','CANCELLED'].includes(r.status));
+    const upcoming=rows.filter(r=>!['COMPLETED','CANCELLED'].includes(r.status)&&r.eligible_at&&new Date(r.eligible_at)>=new Date()&&new Date(r.eligible_at)<=new Date(Date.now()+24*60*60*1000));
+    const paid24=paid.filter(r=>new Date(r.paid_at)>=new Date(new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Kolkata'})+'T00:00:00+05:30'));
+    const isSystem=r=>Boolean(r.system_wallet_profile_id||r.system_id||r.metadata?.source==='SYSTEM');
+    const sum=items=>items.reduce((n,r)=>n+Number(r.requested_amount||0),0);
+    const bucket=(items)=>({quantity:items.length,amount:sum(items)});
+    const working=paid.filter(r=>r.gh_type==='WORKING_INCOME');
+    const system=paid.filter(isSystem);
+    const phUser=paid.filter(r=>r.gh_type==='PH_USER'&&!isSystem(r));
+    res.json({success:true,summary:{
+      totalPaid:bucket(paid),totalPending:bucket(pending),upcoming24h:bucket(upcoming),paid24h:bucket(paid24),
+      workingIncomePaid:bucket(working),systemGHPaid:bucket(system),phUserGHPaid:bucket(phUser)
+    },records:rows.map(r=>({id:r.id,ghType:r.gh_type,amount:Number(r.requested_amount||0),remaining:Number(r.unmatched_balance||0),status:r.status,eligibleAt:r.eligible_at,createdAt:r.created_at,paidAt:r.status==='COMPLETED'?r.paid_at:null,memberName:r.member_name,memberUid:r.member_uid,system:isSystem(r)})),dateRange:range,timezone:"Asia/Kolkata"});
+  }catch(e){next(e);}
+});
+router.get("/gh-management/export.csv",requireDepartment("treasury"),async(req,res,next)=>{
+  try{
+    const range=adminDateRange(req),values=[],dateFilter=reportDateWhere("COALESCE(NULLIF(g.metadata->>'receiverConfirmedAt','')::timestamptz,g.created_at)",range,values);
+    const q=await pool.query(`SELECT g.id,g.gh_type,g.requested_amount,g.unmatched_balance,g.status,g.eligible_at,g.created_at,
+      COALESCE(NULLIF(g.metadata->>'receiverConfirmedAt','')::timestamptz,g.created_at) AS paid_at,
+      COALESCE(NULLIF(g.member_name,''),m.full_name,'Member') AS member_name,COALESCE(m.user_code,m.referral_code,g.system_id,'—') AS member_uid
+      FROM gh_requests g LEFT JOIN members m ON m.id=g.member_id WHERE 1=1${dateFilter} ORDER BY g.created_at DESC`,values);
+    sendCsv(res,"peergold-gh-management.csv",["GH ID","GH Type","Member UID","Member Name","Amount USDT","Remaining USDT","Status","Eligible At","Paid At"],q.rows.map(r=>[r.id,r.gh_type,r.member_uid,r.member_name,r.requested_amount,r.unmatched_balance,r.status,r.eligible_at?new Date(r.eligible_at).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"}):"",r.status==="COMPLETED"?new Date(r.paid_at).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"}):""]));
+  }catch(e){next(e);}
 });
 router.get("/audit",requireDepartment("admin_roles"),async(_req,res,next)=>{try{const r=await pool.query("SELECT id,actor_email,action,target_email,details,created_at FROM admin_audit_log ORDER BY created_at DESC LIMIT 200");res.json({success:true,events:r.rows});}catch(e){next(e);}});
 router.get("/overview", requireDepartment("reports"), async (_req, res, next) => {
@@ -209,36 +315,49 @@ router.patch("/members/:id/status", requireDepartment("members"), async (req, re
 router.get("/ph-requests/export.csv", requireDepartment("ph_requests"), async(req,res,next)=>{
   try{
     await ensureSchema();
-    const values=[];const where=[];
+    const values=[];const where=[`p.status IN ('Approved','Payment Sent','COMPLETED','Completed')`];
     if(req.query.search){values.push(`%${String(req.query.search).slice(0,100)}%`);where.push(`(p.id ILIKE $${values.length} OR p.member_name ILIKE $${values.length} OR p.member_id::text ILIKE $${values.length})`);}
     if(req.query.from){values.push(req.query.from);where.push(`p.created_at >= $${values.length}::date`);}
     if(req.query.to){values.push(req.query.to);where.push(`p.created_at < ($${values.length}::date + INTERVAL '1 day')`);}
-    if(req.query.status){
-      if(req.query.status==='Pending'){where.push(`p.status IN ('Pending','Pending Approval')`);}
-      else if(req.query.status==='Confirmed'){where.push(`p.status IN ('Confirmed','Approved')`);}
-      else {values.push(req.query.status);where.push(`p.status=$${values.length}`);}
-    }
-    const q=await pool.query(`SELECT p.id,p.member_id,p.member_name,p.amount,p.status,p.created_at,p.approved_at,p.payment_sent_at FROM ph_requests p ${where.length?'WHERE '+where.join(' AND '):''} ORDER BY p.created_at DESC`,values);
-    sendCsv(res,'peergold-ph-history.csv',['PH ID','User ID','User Name','Requested At','Confirmed At','PH Payment Sent At','Amount','Status'],q.rows.map(r=>[r.id,r.member_id,r.member_name,r.created_at,r.approved_at,r.payment_sent_at,r.amount,r.status]));
+    const q=await pool.query(`SELECT p.id,p.member_id,p.member_name,p.amount,p.status,p.created_at,p.approved_at,p.payment_sent_at
+      FROM ph_requests p WHERE ${where.join(' AND ')} ORDER BY p.created_at DESC`,values);
+    sendCsv(res,'peergold-ph-history.csv',['PH ID','User ID','User Name','Requested At','Approved At','Payment Sent At','Amount','Status'],q.rows.map(r=>[r.id,r.member_id,r.member_name,r.created_at,r.approved_at,r.payment_sent_at,r.amount,r.status]));
   }catch(e){next(e);}
 });
 router.get("/ph-requests", requireDepartment("ph_requests"), async (req, res, next) => {
   try {
     await ensureSchema();
-    const values=[];const where=[];
+    const values=[];const where=[`p.status IN ('Approved','Payment Sent','COMPLETED','Completed')`];
     if(req.query.search){values.push(`%${String(req.query.search).slice(0,100)}%`);where.push(`(p.id ILIKE $${values.length} OR p.member_name ILIKE $${values.length} OR p.member_id::text ILIKE $${values.length})`);}
     if(req.query.from){values.push(req.query.from);where.push(`p.created_at >= $${values.length}::date`);}
     if(req.query.to){values.push(req.query.to);where.push(`p.created_at < ($${values.length}::date + INTERVAL '1 day')`);}
-    if(req.query.status){
-      if(req.query.status==='Pending'){where.push(`p.status IN ('Pending','Pending Approval')`);}
-      else if(req.query.status==='Confirmed'){where.push(`p.status IN ('Confirmed','Approved')`);}
-      else {values.push(req.query.status);where.push(`p.status=$${values.length}`);}
-    }
-    const result = await pool.query(`SELECT p.id,p.member_id,p.member_name,p.amount,p.status,p.created_at,p.approved_at,p.rejected_at,p.rejection_reason,p.payment_sent_at,m.user_code,m.referral_code FROM ph_requests p LEFT JOIN members m ON m.id=p.member_id ${where.length?'WHERE '+where.join(' AND '):''} ORDER BY p.created_at DESC LIMIT 10000`, values);
-    res.json({ success: true, requests: result.rows.map((row) => ({ id: row.id, memberId: row.user_code||row.referral_code||row.member_id, memberName: row.member_name, amount: Number(row.amount), status: row.status, createdAt: row.created_at, approvedAt: row.approved_at, paymentSentAt:row.payment_sent_at, rejectedAt:row.rejected_at, rejectionReason:row.rejection_reason })) });
+    const sortMap={newest:"p.created_at DESC",oldest:"p.created_at ASC",qty_desc:"member_ph_qty DESC,p.created_at DESC",qty_asc:"member_ph_qty ASC,p.created_at DESC"};
+    const sort=sortMap[String(req.query.sort||"newest")]||sortMap.newest;
+    const result = await pool.query(`SELECT p.id,p.member_id,p.member_name,p.amount,p.status,p.created_at,p.approved_at,p.payment_sent_at,
+      COUNT(*) OVER (PARTITION BY p.member_id) AS member_ph_qty,
+      COALESCE(NULLIF(m.user_code,''),NULLIF(m.referral_code,''),p.member_id::text) AS member_user_id,
+      COALESCE(recipients.gh_recipients,'[]'::jsonb) AS gh_recipients
+      FROM ph_requests p
+      LEFT JOIN members m ON m.id=p.member_id
+      LEFT JOIN LATERAL (
+        SELECT jsonb_agg(jsonb_build_object(
+          'userId',COALESCE(NULLIF(gm.user_code,''),NULLIF(gm.referral_code,''),NULLIF(sw.public_uid,''),g.system_id,'—'),
+          'fullName',CASE WHEN sw.id IS NOT NULL THEN COALESCE(NULLIF(sw.full_name,''),'PEERGOLD Receiver') ELSE COALESCE(NULLIF(gm.full_name,''),NULLIF(g.member_name,''),'Member') END,
+          'walletAddress',COALESCE(NULLIF(gm.wallet_address,''),NULLIF(g.wallet_address,''),sw.wallet_address,'')
+        ) ORDER BY l.created_at) AS gh_recipients
+        FROM help_links l
+        LEFT JOIN gh_requests g ON g.id=l.gh_id
+        LEFT JOIN members gm ON gm.id=l.receiver_id
+        LEFT JOIN system_wallet_profiles sw ON sw.id=l.system_wallet_profile_id
+        WHERE l.ph_id=p.id AND l.status IN ('PENDING','SLIP_UPLOADED','CONFIRMED','COMPLETED')
+      ) recipients ON TRUE
+      WHERE ${where.join(' AND ')}
+      ORDER BY ${sort},p.id DESC LIMIT 10000`, values);
+    const rows=result.rows.map(row=>({id:row.id,memberId:row.member_user_id,memberName:row.member_name,amount:Number(row.amount),status:row.status,createdAt:row.created_at,approvedAt:row.approved_at,paymentSentAt:row.payment_sent_at,ghRecipients:row.gh_recipients||[]}));
+    const totals=rows.reduce((acc,row)=>{acc.quantity+=1;acc.value+=row.amount;return acc;},{quantity:0,value:0});
+    res.json({success:true,requests:rows,totals});
   } catch (error) { next(error); }
 });
-
 
 // PH approval no longer assigns a recipient or asks the admin to enter a wallet address.
 router.post('/ph-requests/:id/confirm', requireDepartment('ph_requests'), async (req,res,next) => {
@@ -333,6 +452,27 @@ router.post('/compensation/test-event', requireMaster, async(req,res,next)=>{
     await audit(req.auth.email,'COMPENSATION_TEST_EVENT',member.rows[0].full_name,{userId,amount,purchaseAmount,eventKey,postedCount:result.posted.length,duplicate:result.duplicate}).catch(()=>{});
     res.status(201).json({success:true,...result,message:result.duplicate?'This event key was already processed; no duplicate commissions were created.':`${result.posted.length} ledger entries recorded.`});
   }catch(error){await client.query('ROLLBACK').catch(()=>{});next(error);}finally{client.release();}
+});
+
+router.get('/platform-settings', requireDepartment('system_settings'), async(_req,res,next)=>{
+  try {
+    await ensureSchema();
+    const r=await pool.query("SELECT value FROM app_settings WHERE key='platform_settings'");
+    const v=r.rows[0]?.value||{};
+    res.json({success:true,settings:{pinPrice:Number(v.pinPrice??5),dailyPhLimit:Number(v.dailyPhLimit??10)}});
+  } catch(e){next(e);}
+});
+router.put('/platform-settings', requireDepartment('system_settings'), async(req,res,next)=>{
+  try {
+    await ensureSchema();
+    const pinPrice=Number(req.body?.pinPrice), dailyPhLimit=Number(req.body?.dailyPhLimit);
+    if(!Number.isFinite(pinPrice)||pinPrice<=0||pinPrice>100000||!Number.isInteger(dailyPhLimit)||dailyPhLimit<1||dailyPhLimit>1000)
+      return res.status(400).json({success:false,message:'PIN price must be greater than 0 (maximum 100,000 USDT) and daily PH limit must be a whole number from 1 to 1,000.'});
+    const settings={pinPrice,dailyPhLimit};
+    await pool.query("INSERT INTO app_settings(key,value) VALUES('platform_settings',$1::jsonb) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value",[JSON.stringify(settings)]);
+    await audit(req.auth.email,'platform_settings_updated',null,settings);
+    res.json({success:true,settings});
+  } catch(e){next(e);}
 });
 
 router.get('/compensation-settings', requireDepartment('system_settings'), async(_req,res,next)=>{

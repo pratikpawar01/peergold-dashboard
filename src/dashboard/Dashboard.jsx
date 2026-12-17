@@ -50,6 +50,7 @@ export default function Dashboard({ user, onLogout }) {
   const [pinTransferUserId, setPinTransferUserId] = useState("");
   const [pinTransferQuantity, setPinTransferQuantity] = useState(1);
   const [pinTransferMessage, setPinTransferMessage] = useState("");
+  const [pinTransferSuccess, setPinTransferSuccess] = useState(null);
   const [pinTransferRecipient, setPinTransferRecipient] = useState(null);
   const [pinTransferLookupBusy, setPinTransferLookupBusy] = useState(false);
   const [pinTransferBusy, setPinTransferBusy] = useState(false);
@@ -73,6 +74,8 @@ export default function Dashboard({ user, onLogout }) {
   const [phBatchQuantity, setPhBatchQuantity] = useState(1);
   const [phRequestsToday, setPhRequestsToday] = useState(0);
   const [phRequestsRemaining, setPhRequestsRemaining] = useState(10);
+  const [dailyPhLimit,setDailyPhLimit]=useState(10);
+  const [pinPrice,setPinPrice]=useState(5);
   const [availablePinCount, setAvailablePinCount] = useState(0);
   const [phLinks, setPhLinks] = useState([]);
   const [copiedPH, setCopiedPH] = useState("");
@@ -106,10 +109,10 @@ export default function Dashboard({ user, onLogout }) {
     setPinWalletHistoryHasMore(Boolean(hp.purchaseHasMore||hp.transferHasMore||hp.pinUseHasMore||hp.phHasMore));
     setPinWalletSummary(data.pinWalletSummary || { available: Number(data.availablePinCount || 0), purchased: 0, transferred: 0, used_burned: 0 });
     setPhLinks(Array.isArray(data.matchedLinks) ? data.matchedLinks : []);
-    setPhRequests((data.phRequests || []).map(row => ({
+    setPhRequests((data.phRequests || []).filter(row => row.status !== "Not Requested").map(row => ({
       id: row.id, pinId: row.metadata?.pinId || "—", status: row.status,
       amount: Number(row.amount || 0), address: row.address || "",
-      requestedAt: row.status === "Not Requested" ? null : row.created_at,
+      requestedAt: row.created_at,
       approvedAt: row.approved_at, sentAt: row.payment_sent_at || row.metadata?.simulatedPaymentSentAt || null,
       paymentDeadline: row.ph_payment_deadline_at, detailsVisibleAt: row.recipient_details_visible_at, expiredAt: row.expired_at, txHash: row.payment_tx_hash || "", demo: Boolean(row.metadata?.practiceMode || row.metadata?.simulatedPayment)
     })));
@@ -117,7 +120,9 @@ export default function Dashboard({ user, onLogout }) {
     setGhActivity(Array.isArray(data.ghActivity) ? data.ghActivity : []);
     setGhHistory(Array.isArray(data.ghHistory) ? data.ghHistory : []);
     setPhRequestsToday(Number(data.phRequestsToday ?? data.pinCountToday ?? 0));
-    setPhRequestsRemaining(Number(data.phRequestsRemaining ?? Math.max(0,10-Number(data.phRequestsToday ?? data.pinCountToday ?? 0))));
+    setDailyPhLimit(Number(data.dailyPhLimit||10));
+    setPinPrice(Number(data.pinPrice||5));
+    setPhRequestsRemaining(Number(data.phRequestsRemaining ?? Math.max(0,Number(data.dailyPhLimit||10)-Number(data.phRequestsToday ?? data.pinCountToday ?? 0))));
     setAvailablePinCount(Number(data.availablePinCount ?? (data.pins || []).filter(row=>row.status==='AVAILABLE').length));
   };
   useEffect(() => { loadMemberActivity(1,false).catch(error => setPinMessage(error.message)); }, [pinWalletHistorySort]);
@@ -128,7 +133,7 @@ export default function Dashboard({ user, onLogout }) {
   useEffect(()=>{apiRequest("/member/income-history").then(data=>{setIncomeHistory(data.history||[]);setIncomeSummary(data.summary||{DIRECT_INCOME:0,LEVEL_INCOME:0,INCOME_ON_INCOME:0});}).catch(error=>setPinMessage(error.message));},[]);
   const loadTeamOverview=async()=>{setTeamLoading(true);setTeamError("");try{const data=await apiRequest("/member/team-overview");setTeamOverview(data);}catch(error){setTeamError(error.message||"Unable to load team overview.");}finally{setTeamLoading(false);}};
   useEffect(()=>{loadTeamOverview();},[]);
-  const pinTotal = pinQuantity * 5;
+  const pinTotal = pinQuantity * pinPrice;
   const buyDemoPins = async () => {
     if (!Number.isSafeInteger(Number(pinQuantity)) || pinQuantity < 1 || pinQuantity > 5000) return;
     try {
@@ -150,7 +155,7 @@ export default function Dashboard({ user, onLogout }) {
 
   const requestPHBatch = async () => {
     const quantity=Number(phBatchQuantity);
-    if(!Number.isInteger(quantity)||quantity<1||quantity>10||quantity>phRequestsRemaining||quantity>availablePinCount) return;
+    if(!Number.isInteger(quantity)||quantity<1||quantity>dailyPhLimit||quantity>phRequestsRemaining||quantity>availablePinCount) return;
     try {
       const result=await apiRequest("/member/ph-requests/request-batch",{method:"POST",body:JSON.stringify({quantity})});
       setPhMessage(result.message||`${quantity} PH request(s) submitted.`);
@@ -182,7 +187,7 @@ export default function Dashboard({ user, onLogout }) {
 
   const phCounts = {
     all: phRequests.length,
-    pending: phRequests.filter((item) => item.status === "Pending Approval").length,
+    pending: phRequests.filter((item) => item.status !== "Payment Sent" && item.status !== "EXPIRED" && item.status !== "Rejected By Admin").length,
     approved: phRequests.filter((item) => item.status === "Approved").length,
     completed: phRequests.filter((item) => item.status === "Payment Sent").length
   };
@@ -222,7 +227,14 @@ export default function Dashboard({ user, onLogout }) {
     pinTransferLock.current = true; setPinTransferBusy(true);
     try {
       const result = await apiRequest("/member/pins/transfer", { method: "POST", body: JSON.stringify({ recipientUserId: pinTransferUserId.trim(), quantity: Number(pinTransferQuantity), idempotencyKey: pinTransferIdempotencyKey }) });
-      setPinTransferMessage(result.message || `PIN transfer ${result.transferId || result.transferBatchId || "completed"}.`); setPinTransferUserId(""); setPinTransferQuantity(1); setPinTransferRecipient(null);
+      setPinTransferMessage("");
+      setPinTransferSuccess({
+        quantity: Number(result.quantity ?? pinTransferQuantity),
+        recipientName: result.recipientName || result.recipient?.fullName || pinTransferRecipient.fullName || "PEERGOLD member",
+        recipientUserId: result.recipientUserId || result.recipient?.userId || pinTransferRecipient.userId || pinTransferUserId.trim(),
+        transferId: result.transferId || result.transferBatchId || result.transfer?.transferId || "",
+      });
+      setPinTransferUserId(""); setPinTransferQuantity(1); setPinTransferRecipient(null);
       const nextTransferKey = window.crypto?.randomUUID?.() || `pin-${Date.now()}-${Math.random().toString(36).slice(2)}`;
       sessionStorage.setItem("pg-pin-transfer-idempotency-key", nextTransferKey);
       setPinTransferIdempotencyKey(nextTransferKey);
@@ -307,6 +319,46 @@ export default function Dashboard({ user, onLogout }) {
 
   return (
     <div className="pg-shell">
+      {pinTransferSuccess && (
+        <div
+          className="pg-transfer-success-backdrop"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setPinTransferSuccess(null);
+          }}
+        >
+          <section
+            className="pg-transfer-success-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="pg-transfer-success-title"
+          >
+            <button
+              type="button"
+              className="pg-transfer-success-close"
+              aria-label="Close success message"
+              onClick={() => setPinTransferSuccess(null)}
+            >×</button>
+            <div className="pg-transfer-success-icon"><Icon name="check" size={30} /></div>
+            <p className="pg-transfer-success-eyebrow">PIN OWNERSHIP UPDATED</p>
+            <h2 id="pg-transfer-success-title">PIN Transfer Successful</h2>
+            <p className="pg-transfer-success-copy">Your PINs have been transferred successfully.</p>
+            <div className="pg-transfer-success-details">
+              <div><span>PINs transferred</span><strong>{pinTransferSuccess.quantity}</strong></div>
+              <div><span>Recipient</span><strong>{pinTransferSuccess.recipientName}</strong></div>
+              <div><span>Recipient User ID</span><strong>{pinTransferSuccess.recipientUserId}</strong></div>
+              {pinTransferSuccess.transferId && (
+                <div><span>Transfer ID</span><strong>{pinTransferSuccess.transferId}</strong></div>
+              )}
+            </div>
+            <button
+              type="button"
+              className="pg-transfer-success-button"
+              onClick={() => setPinTransferSuccess(null)}
+            >Done</button>
+          </section>
+        </div>
+      )}
       <header className="pg-topbar">
         <div className="pg-brand"><span className="pg-brand-mark">P</span><span><b>PEER<span>GOLD</span></b><small>HELPING NETWORK</small></span></div>
         <div className="pg-top-actions">
@@ -348,24 +400,11 @@ export default function Dashboard({ user, onLogout }) {
             <div><p className="pg-eyebrow">GROW YOUR NETWORK</p><h2>Your invite link</h2><p>Share your referral link to invite new members to PEERGOLD.</p></div>
             <div className="pg-referral-copy"><span>{`${window.location.origin}/?ref=${user?.referralCode || ""}`}</span><button type="button" onClick={copyReferral}><Icon name="copy" size={16}/>{copied ? "Copied" : "Copy link"}</button></div>
           </section>
-          <section className="pg-hero">
-            <div className="pg-orb pg-orb-one"/><div className="pg-orb pg-orb-two"/>
-            <div className="pg-hero-content"><span className="pg-hero-label">MEMBER ACCOUNT SUMMARY</span><p className="pg-hero-title">Your progress,<br/><em>at a glance.</em></p><p className="pg-hero-copy">A clear view of your demo activity, team and wallet records.</p><button className="pg-gold-button" onClick={() => setPage("Wallet")}>View wallet <Icon name="arrow" size={17}/></button></div>
-            <div className="pg-hero-seal"><span>PG</span><small>MEMBER</small></div>
-          </section>
           <section className="pg-stats-grid">
             <Stat label="Total Profit" value={money(0)} note="Demo value only" icon="chart" gold/>
             <Stat label="Total Income" value={money(Number(incomeSummary.DIRECT_INCOME||0)+Number(incomeSummary.LEVEL_INCOME||0)+Number(incomeSummary.INCOME_ON_INCOME||0))} note="Direct + Level + Income on Income" icon="wallet"/>
             <Stat label="Active Members" value="00" note="Active team members" icon="users"/>
             <Stat label="PIN Balance" value="00" note="Available demo PINs" icon="shield"/>
-          </section>
-          <section className="pg-section-block">
-            <div className="pg-section-heading"><div><p className="pg-eyebrow">ACTIVITY CENTRE</p><h2>Plan overview</h2></div><span className="pg-demo-tag">DATABASE RECORDS</span></div>
-            <div className="pg-details-grid">
-              <DetailCard title="PIN DETAILS" value="No PIN activity" description="Your PIN records will appear here." status="No activity"/>
-              <DetailCard title="PH DETAILS" value="No PH requests" description="Outgoing-help records will appear here." status="No activity"/>
-              <DetailCard title="GH DETAILS" value="No GH requests" description="Incoming-help records will appear here." status="No activity"/>
-            </div>
           </section>
           <section className="pg-section-block pg-special-ph">
             <div className="pg-ph-heading">
@@ -387,14 +426,14 @@ export default function Dashboard({ user, onLogout }) {
             {phTab === "Activity" && <>
             <div className="pg-ph-stats">
               <div className="pg-ph-stat"><span>Available PINs</span><strong>{availablePinCount}</strong></div>
-              <div className="pg-ph-stat is-pending"><span>PH requests today</span><strong>{phRequestsToday}/10</strong></div>
+              <div className="pg-ph-stat is-pending"><span>PH requests today</span><strong>{phRequestsToday}/{dailyPhLimit}</strong></div>
               <div className="pg-ph-stat is-approved"><span>Approved</span><strong>{phCounts.approved}</strong></div>
               <div className="pg-ph-stat is-complete"><span>Payment completed</span><strong>{phCounts.completed}</strong></div>
             </div>
 
             <div className="pg-ph-bulk-request">
-              <div><span className="pg-eyebrow">BULK PH REQUEST</span><h3>Select PIN quantity</h3><p>{phRequestsRemaining} of 10 daily PH requests remaining. The quota resets at 12:00 AM IST.</p></div>
-              <label>PINs to use<input type="number" min="1" max={Math.max(1,Math.min(10,phRequestsRemaining,availablePinCount))} value={phBatchQuantity} onChange={e=>setPhBatchQuantity(Math.max(1,Number(e.target.value)||1))} disabled={!phRequestsRemaining||!availablePinCount}/></label>
+              <div><span className="pg-eyebrow">BULK PH REQUEST</span><h3>Select PIN quantity</h3><p>{phRequestsRemaining} of {dailyPhLimit} daily PH requests remaining. The quota resets at 12:00 AM IST.</p></div>
+              <label>PINs to use<input type="number" min="1" max={Math.max(1,Math.min(dailyPhLimit,phRequestsRemaining,availablePinCount))} value={phBatchQuantity} onChange={e=>setPhBatchQuantity(Math.max(1,Number(e.target.value)||1))} disabled={!phRequestsRemaining||!availablePinCount}/></label>
               <button type="button" className="pg-ph-request-button" onClick={requestPHBatch} disabled={!availablePinCount||!phRequestsRemaining||phBatchQuantity>availablePinCount||phBatchQuantity>phRequestsRemaining}><Icon name="arrow" size={16}/> Request {phBatchQuantity} PH</button>
             </div>
             <div className="pg-ph-toolbar">
@@ -405,7 +444,7 @@ export default function Dashboard({ user, onLogout }) {
             <div className="pg-ph-filters" role="group" aria-label="Filter PH requests">
               {["Pending", "Completed"].map((filter) => (
                 <button key={filter} type="button" className={phFilter === filter ? "pg-ph-filter is-active" : "pg-ph-filter"} onClick={() => setPhFilter(filter)}>
-                  {filter}<span>{filter === "Pending" ? phCounts.all - phCounts.completed : phCounts.completed}</span>
+                  {filter}<span>{filter === "Pending" ? phCounts.pending : phCounts.completed}</span>
                 </button>
               ))}
             </div>
@@ -607,18 +646,17 @@ export default function Dashboard({ user, onLogout }) {
                 {page === "PIN Shop" && <section className="pg-page-panel pg-pin-shop">
           <div className="pg-section-heading"><div><p className="pg-eyebrow">PIN PURCHASE CENTRE</p><h2>Buy PINs</h2><p className="pg-subheading">Purchase PINs for your account.</p></div><span className="pg-demo-tag">PRACTICE MODE</span></div>
           <div className="pg-pin-summary-grid">
-            <div className="pg-pin-summary"><span>PRICE PER PIN</span><strong>5.00 USDT</strong></div>
+            <div className="pg-pin-summary"><span>PRICE PER PIN</span><strong>{pinPrice.toFixed(2)} USDT</strong></div>
             <div className="pg-pin-summary"><span>DAILY PURCHASE LIMIT</span><strong>No daily limit</strong></div>
             <div className="pg-pin-summary"><span>AVAILABLE PINs</span><strong>{availablePinCount}</strong></div>
           </div>
           <div className="pg-pin-buy-card">
-            <div className="pg-pin-card-heading"><span className="pg-pin-icon"><Icon name="pin" size={25}/></span><div><h3>Standard PIN</h3><p>Each PIN is priced at 5 USDT.</p></div></div>
+            <div className="pg-pin-card-heading"><span className="pg-pin-icon"><Icon name="pin" size={25}/></span><div><h3>Standard PIN</h3><p>Each PIN is priced at {pinPrice.toFixed(2)} USDT.</p></div></div>
             <div className="pg-pin-quantity"><span>Select quantity</span><div><button type="button" aria-label="Decrease quantity" onClick={() => setPinQuantity(q => Math.max(1,q-1))} disabled={pinQuantity<=1}><Icon name="minus"/></button><input aria-label="PIN purchase quantity" type="number" min="1" max="5000" step="1" value={pinQuantity} onChange={e=>setPinQuantity(Math.min(5000,Math.max(1,Number.parseInt(e.target.value,10)||1)))}/><button type="button" aria-label="Increase quantity" onClick={() => setPinQuantity(q => Math.min(5000,q+1))} disabled={pinQuantity>=5000}><Icon name="plus"/></button></div></div>
             <div className="pg-pin-total"><span>Total payment</span><strong>{money(pinTotal)}</strong></div>
             <button className="pg-gold-button pg-pin-buy-button" onClick={() => { setPinMessage(""); setPinConfirmOpen(true); }} disabled={pinQuantity<1||pinQuantity>5000}>Continue to payment <Icon name="arrow" size={17}/></button>
             <p className="pg-pin-payment-note"><Icon name="shield" size={16}/> Payment destination: PIN Fund Collection Wallet (address will be configured during backend integration).</p>
           </div>
-          <div className="pg-pin-limit pg-pin-no-daily-limit"><div><span className="pg-detail-kicker">PURCHASE POLICY</span><h3>No daily PIN purchase limit</h3><p>No daily purchase limit. A single practice order can contain up to 5,000 PINs; the 10-per-day limit applies only to PH requests.</p></div></div>
           {pinMessage && <p className="pg-wallet-message" role="status">{pinMessage}</p>}
           <section className="pg-pin-transfer-card">
             <div className="pg-section-heading"><div><p className="pg-eyebrow">PIN OWNERSHIP</p><h2>Transfer PIN</h2><p className="pg-subheading">Verify the recipient's User ID and full name before sending unused PINs.</p></div></div>
@@ -632,7 +670,7 @@ export default function Dashboard({ user, onLogout }) {
             <p className="pg-pin-payment-note">Only unused PINs can be transferred. Requested, consumed or burned PINs cannot be transferred.</p>
             {pinTransferMessage && <p className="pg-wallet-message" role="status">{pinTransferMessage}</p>}
             <h3>PIN Transfer History</h3>
-            {pinTransfers.length ? <div className="pg-pin-transfer-history-wrap"><table className="pg-pin-transfer-history"><thead><tr><th>Sr. No.</th><th>User ID</th><th>Name</th><th>Direction</th><th>Quantity</th><th>Date &amp; Time</th><th>Status</th></tr></thead><tbody>{pinTransfers.map((row,index)=><tr key={row.id}><td>{index+1}</td><td>{row.counterparty_user_id||"—"}</td><td>{row.counterparty_name||"Member"}</td><td>{row.direction}</td><td>{row.quantity}</td><td>{formatPHDate(row.transferred_at)}</td><td><span className="pg-pin-transfer-status">{row.status}</span></td></tr>)}</tbody></table></div> : <p className="pg-pin-payment-note">No PIN transfers yet.</p>}
+            {pinTransfers.length ? <div className="pg-pin-transfer-history-wrap"><table className="pg-pin-transfer-history"><thead><tr><th>Sr. No.</th><th>Transfer ID</th><th>Direction</th><th>To / From User ID</th><th>Name</th><th>Quantity</th><th>Date &amp; Time</th><th>Status</th></tr></thead><tbody>{pinTransfers.map((row,index)=><tr key={row.id}><td>{index+1}</td><td>{row.transfer_id||row.id||"—"}</td><td>{row.direction}</td><td>{row.counterparty_user_id||"—"}</td><td>{row.counterparty_name||"Member"}</td><td>{row.quantity}</td><td>{formatPHDate(row.transferred_at)}</td><td><span className="pg-pin-transfer-status">{row.status}</span></td></tr>)}</tbody></table></div> : <p className="pg-pin-payment-note">No PIN transfers yet.</p>}
           </section>
           <section className="pg-pin-wallet-history-section pg-shop-purchase-history">
             <div className="pg-pin-wallet-section-head"><div><p className="pg-eyebrow">ORDER RECORDS</p><h3>Purchase History</h3><p>These are the same purchase transactions displayed in your Pin Wallet.</p></div></div>
@@ -640,7 +678,7 @@ export default function Dashboard({ user, onLogout }) {
           </section>
           <div className="pg-section-heading pg-pin-list-heading"><div><p className="pg-eyebrow">YOUR PIN INVENTORY</p><h2>My PINs</h2></div><span className="pg-demo-tag">{pinRecords.length} RECORDS</span></div>
           {pinRecords.length ? <div className="pg-pin-record-list">{pinRecords.map(pin=><div className="pg-pin-record" key={pin.id}><span className="pg-pin-record-icon"><Icon name="pin"/></span><div><strong>{pin.id}</strong><small>{new Date(pin.createdAt).toLocaleString()}</small></div><span className="pg-pin-pending">{pin.status}</span></div>)}</div> : <div className="pg-empty-state"><span><Icon name="pin" size={25}/></span><b>No PINs purchased yet</b><p>Your PIN purchase records will appear here.</p></div>}
-          {pinConfirmOpen && <div className="pg-modal-backdrop" onClick={() => setPinConfirmOpen(false)}><div className="pg-pin-modal" role="dialog" aria-modal="true" aria-labelledby="pg-pin-confirm-title" onClick={e=>e.stopPropagation()}><p className="pg-eyebrow">ORDER SUMMARY</p><h2 id="pg-pin-confirm-title">Confirm PIN purchase</h2><div className="pg-modal-line"><span>Quantity</span><strong>{pinQuantity} PIN{pinQuantity>1?"s":""}</strong></div><div className="pg-modal-line"><span>Price per PIN</span><strong>5.00 USDT</strong></div><div className="pg-modal-line pg-modal-total"><span>Total</span><strong>{money(pinTotal)}</strong></div><p className="pg-pin-modal-note">Practice-mode order only. This records PINs in the local simulator; it does not send or verify real USDT.</p><div className="pg-modal-actions"><button className="pg-secondary-button" onClick={()=>setPinConfirmOpen(false)}>Cancel</button><button className="pg-gold-button" onClick={buyDemoPins}>Create practice order</button></div></div></div>}
+          {pinConfirmOpen && <div className="pg-modal-backdrop" onClick={() => setPinConfirmOpen(false)}><div className="pg-pin-modal" role="dialog" aria-modal="true" aria-labelledby="pg-pin-confirm-title" onClick={e=>e.stopPropagation()}><p className="pg-eyebrow">ORDER SUMMARY</p><h2 id="pg-pin-confirm-title">Confirm PIN purchase</h2><div className="pg-modal-line"><span>Quantity</span><strong>{pinQuantity} PIN{pinQuantity>1?"s":""}</strong></div><div className="pg-modal-line"><span>Price per PIN</span><strong>{pinPrice.toFixed(2)} USDT</strong></div><div className="pg-modal-line pg-modal-total"><span>Total</span><strong>{money(pinTotal)}</strong></div><p className="pg-pin-modal-note">Practice-mode order only. This records PINs in the local simulator; it does not send or verify real USDT.</p><div className="pg-modal-actions"><button className="pg-secondary-button" onClick={()=>setPinConfirmOpen(false)}>Cancel</button><button className="pg-gold-button" onClick={buyDemoPins}>Create practice order</button></div></div></div>}
         </section>}
 
         {page === "Profile" && <section className="pg-page-panel"><p className="pg-eyebrow">ACCOUNT INFORMATION</p><h2>My profile</h2><div className="pg-profile-avatar">{(user?.fullName || "M").slice(0,1).toUpperCase()}</div><h3 className="pg-profile-name">{user?.fullName || "Member"}</h3><p className="pg-profile-email">{user?.email || "—"}</p><div className="pg-profile-fields">{[["User ID",user?.userId || user?.publicId || user?.id || "—"],["Sponsor ID",user?.sponsorCode || "—"],["Referral ID",user?.referralCode || "—"],["Email",user?.email || "—"],["Registered wallet address",walletConnected ? walletAddress : "Not connected"],["Joined since",user?.createdAt ? new Date(user.createdAt).toLocaleDateString("en-IN") : "—"]].map(([k,v])=><div className="pg-profile-field" key={k}><span>{k}</span><strong>{v}</strong></div>)}</div><p className="pg-notice"><Icon name="shield" size={17}/> Account details are loaded from your registered member profile. Wallet details are still local to this demo.</p></section>}
