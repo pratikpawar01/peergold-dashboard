@@ -30,6 +30,9 @@ app.use(cors({
 app.use(express.json({ limit: "1mb" }));
 
 app.get("/", (_req, res) => res.json({ success: true, message: "PEERGOLD backend is running." }));
+app.get("/api/health/live", (_req, res) => {
+  res.json({ success: true, status: "Alive", service: "PEERGOLD API" });
+});
 app.get("/api/health", async (_req, res) => {
   try {
     await pool.query("SELECT 1");
@@ -54,7 +57,18 @@ app.get("/api/member/me", requireAuth, async (req, res, next) => {
 });
 
 
-app.use((err, req, res, _next) => {
+// Keep unknown API paths machine-readable. This prevents Vercel/Express HTML
+// 404 pages from being mistaken for JSON by the frontend.
+app.use("/api", (req, res) => {
+  res.status(404).json({
+    success: false,
+    code: "API_ROUTE_NOT_FOUND",
+    message: `API route not found: ${req.method} ${req.originalUrl}`
+  });
+});
+
+app.use((err, req, res, next) => {
+  if (res.headersSent) return next(err);
   console.error("PEERGOLD API ERROR:", {
     path: req.originalUrl,
     message: err.message,
@@ -98,9 +112,12 @@ app.use((err, req, res, _next) => {
     });
   }
 
-  return res.status(err.status || 500).json({
+  const status = Number(err.status || err.statusCode || 500);
+  const safeStatus = status >= 400 && status <= 599 ? status : 500;
+  return res.status(safeStatus).json({
     success: false,
-    message: err.status
+    code: err.code || "INTERNAL_SERVER_ERROR",
+    message: safeStatus < 500
       ? err.message
       : "Internal server error. Please contact support."
   });

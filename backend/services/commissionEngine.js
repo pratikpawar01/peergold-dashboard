@@ -8,7 +8,6 @@ async function getSettings(client) {
     levelRates: Array(10).fill(0),
     incomeOnIncomeRates: [30, 20, 10],
     levelUnlockDirects: [1,2,3,4,5,6,7,8,9,10],
-    enabled: false
   };
 }
 
@@ -46,7 +45,7 @@ async function insertLedger(client, { memberId, sourceType, sourceReference, amo
 }
 
 async function distributeIncomeOnIncome(client, { earningMemberId, earningAmount, eventKey, sourceReference, sourceMemberName, sourceType, settings }) {
-  if (sourceType === 'INCOME_ON_INCOME' || !settings.enabled) return [];
+  if (sourceType === 'INCOME_ON_INCOME') return [];
   const uplines = await getUplines(client, earningMemberId, 3);
   const posted = [];
   for (const upline of uplines) {
@@ -101,7 +100,6 @@ async function recordIncomeEvent(client, {
   });
   if (!base) return { duplicate: true, posted: [] };
   const posted = [base];
-  if (!settings.enabled) return { duplicate: false, posted, commissionsDisabled: true };
 
   const uplines = await getUplines(client, memberId, 10);
   const direct = uplines.find(row => row.generation === 1);

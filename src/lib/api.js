@@ -27,11 +27,30 @@ export async function apiRequest(path, options = {}) {
   const headers = { ...(options.headers || {}) };
   if (options.body && !headers["Content-Type"]) headers["Content-Type"] = "application/json";
   if (session?.token) headers.Authorization = `Bearer ${session.token}`;
+
   const response = await fetch(`${API}${path}`, { ...options, headers });
-  const data = await response.json().catch(() => ({}));
+  const responseText = response.status === 204 ? "" : await response.text();
+  let data = {};
+
+  if (responseText) {
+    try {
+      data = JSON.parse(responseText);
+    } catch {
+      const contentType = response.headers.get("content-type") || "unknown content type";
+      const message = contentType.includes("text/html")
+        ? `The server returned an HTML page instead of API JSON (HTTP ${response.status}). Check the Vercel deployment and API routing.`
+        : `The server returned an invalid API response (HTTP ${response.status}; ${contentType}).`;
+      const error = new Error(message);
+      error.status = response.status;
+      error.responseType = contentType;
+      throw error;
+    }
+  }
+
   if (!response.ok) {
-    const error = new Error(data.message || `Request failed (${response.status}).`);
+    const error = new Error(data.message || data.error || `Request failed (${response.status}).`);
     error.status = response.status;
+    error.code = data.code;
     throw error;
   }
   return data;
