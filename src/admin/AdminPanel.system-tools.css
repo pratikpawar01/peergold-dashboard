@@ -1,15 +1,772 @@
-/* Additive styles for System ID & Wallet and System PIN Management */
-.pg-admin-system-wallet,.pg-admin-system-pins{display:flex;flex-direction:column;gap:22px}
-.pg-admin-system-warning{display:flex;gap:13px;align-items:flex-start;padding:16px 18px;border:1px solid rgba(201,163,83,.24);border-radius:14px;background:rgba(201,163,83,.07);color:#d7b86e}
-.pg-admin-system-warning svg{flex:0 0 auto;margin-top:2px}.pg-admin-system-warning div{display:grid;gap:5px}.pg-admin-system-warning b{color:#f3dfaa;font-size:13px}.pg-admin-system-warning span{color:#a9a5a0;font-size:12px;line-height:1.6}
-.pg-admin-system-empty{min-height:280px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:35px;border:1px dashed rgba(202,166,91,.35);border-radius:18px;background:linear-gradient(145deg,rgba(202,166,91,.07),rgba(18,20,26,.2))}.pg-admin-system-icon,.pg-admin-pin-card-icon{width:52px;height:52px;display:grid;place-items:center;border-radius:15px;color:#e1bd69;background:rgba(209,171,91,.12);border:1px solid rgba(209,171,91,.24)}.pg-admin-system-empty h3{margin:17px 0 5px;color:#f4f0e8}.pg-admin-system-empty p{max-width:440px;margin:0 0 20px;color:#9b9ca2;font-size:13px;line-height:1.6}
-.pg-admin-system-card{padding:24px;border:1px solid rgba(201,163,83,.25);border-radius:18px;background:linear-gradient(145deg,rgba(30,32,38,.96),rgba(16,18,23,.98));box-shadow:0 16px 40px rgba(0,0,0,.16)}.pg-admin-system-card-top{display:flex;justify-content:space-between;align-items:center;gap:16px;padding-bottom:20px;border-bottom:1px solid rgba(255,255,255,.07)}.pg-admin-system-card-top h3{margin:8px 0 0;color:#f2d48c;font-size:26px;letter-spacing:1.2px}.pg-admin-system-green{display:inline-flex;align-items:center;gap:8px;padding:8px 12px;border-radius:999px;background:rgba(38,185,111,.13);border:1px solid rgba(38,185,111,.35);color:#61d99a;font-size:10px;font-weight:800;letter-spacing:.7px;white-space:nowrap}.pg-admin-system-green i{width:7px;height:7px;border-radius:50%;background:#35d486;box-shadow:0 0 10px rgba(53,212,134,.5)}.pg-admin-system-form{display:grid;gap:10px;padding-top:20px}.pg-admin-system-form label,.pg-admin-pin-card label{color:#d9d4ca;font-size:12px;font-weight:700}.pg-admin-system-input{display:flex;gap:10px}.pg-admin-system-input input,.pg-admin-pin-card input{min-width:0;width:100%;padding:13px 14px;border-radius:10px;border:1px solid rgba(255,255,255,.12);background:#101217;color:#f4f1e9;outline:none}.pg-admin-system-input input:focus,.pg-admin-pin-card input:focus{border-color:#c9a45d}.pg-admin-system-input .pg-admin-primary{white-space:nowrap}.pg-admin-system-form small,.pg-admin-pin-card small{color:#898c94;font-size:11px;line-height:1.5}.pg-admin-system-meta{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:19px;color:#898c94;font-size:11px}
-.pg-admin-success{padding:12px 15px;border:1px solid rgba(45,190,119,.28);border-radius:10px;background:rgba(45,190,119,.09);color:#76dda8;font-size:12px;line-height:1.5}.pg-admin-pin-stats{grid-template-columns:repeat(4,minmax(0,1fr))}.pg-admin-pin-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}.pg-admin-pin-card{display:flex;flex-direction:column;align-items:flex-start;gap:11px;padding:22px;border:1px solid rgba(201,163,83,.2);border-radius:17px;background:linear-gradient(145deg,rgba(29,31,37,.98),rgba(17,19,24,.98))}.pg-admin-pin-card-icon.gold{color:#d7b66d;background:rgba(215,182,109,.12)}.pg-admin-pin-card h3{margin:0;color:#f4f0e8;font-size:19px}.pg-admin-pin-card p:not(.pg-admin-kicker){margin:0 0 5px;color:#999ba2;font-size:12px;line-height:1.6}.pg-admin-pin-card label{margin-top:3px}.pg-admin-pin-card .pg-admin-primary{width:100%;justify-content:center;margin-top:7px}.pg-admin-pin-results,.pg-admin-pin-inventory{padding:19px;border:1px solid rgba(255,255,255,.08);border-radius:15px;background:rgba(15,17,22,.55)}.pg-admin-pin-code-list{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:14px}.pg-admin-pin-code-list code{display:block;overflow-wrap:anywhere;padding:10px 11px;border:1px solid rgba(201,163,83,.17);border-radius:8px;background:rgba(201,163,83,.06);color:#e5cb8c;font-size:11px}.pg-admin-subline{display:block;margin-top:4px;color:#8e9199;font-size:10px}.pg-admin-pill.blue{background:rgba(83,151,225,.12);color:#85b9f0}
-@media(max-width:900px){.pg-admin-pin-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.pg-admin-pin-grid{grid-template-columns:1fr}.pg-admin-pin-code-list{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(max-width:600px){.pg-admin-system-card-top,.pg-admin-system-input{align-items:stretch;flex-direction:column}.pg-admin-system-card-top h3{font-size:21px}.pg-admin-pin-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.pg-admin-pin-code-list{grid-template-columns:1fr}.pg-admin-system-empty{padding:24px 16px}}
+/* =========================================================================
+   AdminPanel.system-tools.css — Patch #3 (Midnight Indigo × Molten Saffron)
+   Drop-in replacement for src/admin/AdminPanel.system-tools.css
+   Theme: Midnight Indigo × Molten Saffron (v2 Refined)
+   Typography: Imperial Neo (Cinzel · Plus Jakarta Sans · JetBrains Mono)
+   Inner Borders: Sculpted Antique Bronze · Backlight: Unclipped 3-Layer Halo
+   Zero -webkit-mask / mask-composite rules -> zero VS Code CSS warnings
+   ========================================================================= */
 
-.pg-admin-system-green.pending{background:rgba(214,166,64,.1);border-color:rgba(214,166,64,.3);color:#e2bd69}.pg-admin-system-green.pending i{background:#d6a640;box-shadow:none}
+:root {
+  /* Core Palette Fallbacks (inherits seamlessly from AdminPanel.css) */
+  --mi-bg-void: #050714;
+  --mi-bg-base: #080b1d;
+  --mi-bg-surface: #0d122b;
+  --mi-bg-elevated: #12183a;
+  --mi-bg-inset: #060919;
 
-/* Global platform settings + Amethyst Treasury metric hierarchy */
-.pg-platform-settings{margin-bottom:22px}.pg-platform-settings-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;padding:20px;border:1px solid #7038A5;border-radius:16px;background:#4B1E7A}.pg-platform-settings-grid label{display:grid;gap:8px;color:#F3E8FF;font-weight:750;font-size:13px}.pg-platform-settings-grid input{width:100%;padding:13px 14px;border:1px solid #D6B6F5;border-radius:10px;background:#24103D;color:#F3E8FF;font:700 16px inherit;outline:none}.pg-platform-settings-grid input:focus{border-color:#A56DE2;box-shadow:0 0 0 2px rgba(165,109,226,.22),0 0 14px rgba(165,109,226,.18)}.pg-platform-settings-grid small{color:#D6B6F5;font-weight:500}.pg-platform-settings-grid button{grid-column:1/-1;justify-self:start}.pg-treasury-stat-grid>.pg-admin-stat-card:nth-child(1){border-color:rgba(165,109,226,.7);box-shadow:0 0 0 1px rgba(165,109,226,.12),0 5px 18px rgba(165,109,226,.12)}.pg-treasury-stat-grid>.pg-admin-stat-card:nth-child(2),.pg-treasury-stat-grid>.pg-admin-stat-card:nth-child(3){border-color:rgba(214,182,245,.55)}.pg-treasury-stat-grid>.pg-admin-stat-card:nth-child(4),.pg-treasury-stat-grid>.pg-admin-stat-card:nth-child(6){border-color:rgba(220,125,145,.48)}.pg-treasury-stat-grid>.pg-admin-stat-card:nth-child(5){border-color:rgba(112,190,160,.55)}.pg-treasury-stat-grid>.pg-admin-stat-card:nth-child(7),.pg-treasury-stat-grid>.pg-admin-stat-card:nth-child(8){border-color:rgba(112,56,165,.9)}.pg-treasury-stat-grid strong,.pg-treasury-stat-grid .pg-admin-stat-value{font-variant-numeric:tabular-nums;font-weight:850;letter-spacing:-.025em;color:#F3E8FF}.pg-treasury-stat-grid>.pg-admin-stat-card:nth-child(1) strong,.pg-treasury-stat-grid>.pg-admin-stat-card:nth-child(1) .pg-admin-stat-value{color:#A56DE2}.pg-treasury-stat-grid>.pg-admin-stat-card:nth-child(2) strong,.pg-treasury-stat-grid>.pg-admin-stat-card:nth-child(3) strong{color:#D6B6F5}.pg-treasury-stat-grid>.pg-admin-stat-card:nth-child(4) strong,.pg-treasury-stat-grid>.pg-admin-stat-card:nth-child(6) strong{color:#e5a0b0}.pg-treasury-stat-grid>.pg-admin-stat-card:nth-child(5) strong{color:#8fd4b7}
-@media(max-width:640px){.pg-platform-settings-grid{grid-template-columns:1fr}.pg-platform-settings-grid button{grid-column:auto}}
+  --mi-indigo: #4f5bff;
+  --mi-indigo-bright: #7c8aff;
+  --mi-saffron: #ffba2b;
+  --mi-saffron-deep: #d47b00;
+  --mi-saffron-soft: #ffe08a;
+
+  /* Typography — Imperial Neo */
+  --mi-font-display: 'Cinzel', Georgia, serif;
+  --mi-font-body: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  --mi-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+  /* Ink Hierarchy */
+  --mi-ink: #f3f5ff;
+  --mi-ink-soft: #c9d0ec;
+  --mi-ink-muted: #8a94bd;
+  --mi-ink-dim: #68729a;
+
+  /* Sculpted Dark Inner Borders — Antique Bronze */
+  --mi-border-bronze: #5c3d1e;
+  --mi-border-bronze-deep: #3d2712;
+  --mi-border-bronze-hi: #8a5e2f;
+
+  /* Semantic Status Colors */
+  --mi-green: #42d99a;
+  --mi-green-bg: rgba(16, 62, 46, 0.72);
+  --mi-red: #ff8e96;
+  --mi-red-bg: rgba(74, 22, 31, 0.76);
+  --mi-blue: #7ac7ff;
+  --mi-blue-bg: rgba(18, 45, 84, 0.78);
+
+  /* Backlight Halo Tuning (matches AdminPanel.css) */
+  --mi-halo-spread: -8px;
+  --mi-halo-blur: 18px;
+  --mi-halo-opacity: 0.62;
+  --mi-halo-opacity-hover: 0.94;
+}
+
+/* -------------------------------------------------------------------------
+   Workspace Stacks (generous gaps keep unclipped halos distinct)
+   ------------------------------------------------------------------------- */
+.pg-admin-system-wallet,
+.pg-admin-system-pins {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+/* -------------------------------------------------------------------------
+   Unclipped 3-Layer Backlight Engine for System-Tools Surfaces
+   Layer 0 (root): transparent + border: 0 + isolation: isolate
+   Layer 1 (::before, z-index: -2): blurred ambient radial glow OUTSIDE card
+   Layer 2 (::after,  z-index: -1): opaque face + dual-tone rim + bronze edge
+   (Overrides .pg-bl-sub border on compound selectors so glow never bleeds
+    across the card interior or paints over the card background.)
+   ------------------------------------------------------------------------- */
+.pg-admin-system-empty,
+.pg-admin-system-card,
+.pg-admin-pin-card,
+.pg-admin-pin-card.pg-bl-sub,
+.pg-admin-pin-results,
+.pg-admin-pin-results.pg-bl-sub,
+.pg-admin-pin-inventory,
+.pg-admin-pin-inventory.pg-bl-sub,
+.pg-platform-settings-grid {
+  position: relative;
+  isolation: isolate;
+  overflow: visible;
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  z-index: 0;
+  transition: transform 0.18s ease, z-index 0s;
+}
+
+.pg-admin-system-empty:hover,
+.pg-admin-system-card:hover,
+.pg-admin-pin-card:hover,
+.pg-admin-pin-results:hover,
+.pg-admin-pin-inventory:hover,
+.pg-platform-settings-grid:hover {
+  z-index: 3;
+}
+
+/* Layer 1: Outer Blurred Backlight Halo (strictly behind opaque face) */
+.pg-admin-system-empty::before,
+.pg-admin-system-card::before,
+.pg-admin-pin-card::before,
+.pg-admin-pin-results::before,
+.pg-admin-pin-inventory::before,
+.pg-platform-settings-grid::before {
+  content: '';
+  position: absolute;
+  inset: var(--st-halo-spread, -7px);
+  z-index: -2;
+  border-radius: calc(var(--st-radius, 16px) + 6px);
+  background:
+    radial-gradient(62% 58% at 14% 12%, rgba(79, 91, 255, 0.44) 0%, transparent 66%),
+    radial-gradient(58% 54% at 88% 88%, rgba(255, 186, 43, 0.32) 0%, transparent 66%);
+  filter: blur(var(--st-halo-blur, 16px));
+  opacity: var(--st-halo-opacity, 0.56);
+  pointer-events: none;
+  transition: opacity 0.22s ease, filter 0.22s ease;
+}
+
+.pg-admin-system-empty:hover::before,
+.pg-admin-system-card:hover::before,
+.pg-admin-pin-card:hover::before,
+.pg-admin-pin-results:hover::before,
+.pg-admin-pin-inventory:hover::before,
+.pg-platform-settings-grid:hover::before {
+  opacity: var(--mi-halo-opacity-hover, 0.94);
+  filter: blur(calc(var(--st-halo-blur, 16px) + 3px));
+}
+
+/* Layer 2: Opaque Midnight Indigo Face + Dual-Tone Rim + Antique Bronze Edge */
+.pg-admin-system-card::after,
+.pg-admin-pin-card::after,
+.pg-admin-pin-results::after,
+.pg-admin-pin-inventory::after,
+.pg-platform-settings-grid::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  border: 1.5px solid transparent;
+  background:
+    linear-gradient(150deg, var(--st-bg1, rgba(17, 23, 54, 0.97)), var(--st-bg2, rgba(8, 11, 29, 0.99))) padding-box,
+    linear-gradient(135deg, var(--st-rim-a, rgba(79, 91, 255, 0.78)), var(--mi-border-bronze, #5c3d1e) 48%, var(--st-rim-b, rgba(255, 186, 43, 0.80))) border-box;
+  box-shadow:
+    inset 0 0 0 1px var(--mi-border-bronze-deep, #3d2712),
+    inset 0 1px 0 rgba(255, 224, 138, 0.14),
+    0 14px 32px -12px rgba(2, 4, 14, 0.88);
+  pointer-events: none;
+  transition: box-shadow 0.22s ease;
+}
+
+.pg-admin-system-card:hover::after,
+.pg-admin-pin-card:hover::after,
+.pg-admin-pin-results:hover::after,
+.pg-admin-pin-inventory:hover::after,
+.pg-platform-settings-grid:hover::after {
+  box-shadow:
+    inset 0 0 0 1px rgba(138, 94, 47, 0.78),
+    inset 0 1px 0 rgba(255, 224, 138, 0.24),
+    0 18px 36px -12px rgba(2, 4, 14, 0.92);
+}
+
+/* -------------------------------------------------------------------------
+   Warning Callout Banner
+   ------------------------------------------------------------------------- */
+.pg-admin-system-warning {
+  position: relative;
+  display: flex;
+  gap: 13px;
+  align-items: flex-start;
+  padding: 16px 18px;
+  border: 1.5px solid var(--mi-border-bronze-hi, #8a5e2f);
+  border-radius: 14px;
+  background: linear-gradient(125deg, rgba(255, 186, 43, 0.11) 0%, rgba(79, 91, 255, 0.10) 100%);
+  color: var(--mi-saffron-soft, #ffe08a);
+  box-shadow:
+    inset 3px 0 0 var(--mi-saffron, #ffba2b),
+    inset 0 0 0 1px rgba(61, 39, 18, 0.65),
+    0 10px 24px -14px rgba(2, 4, 14, 0.85),
+    0 0 22px -14px rgba(255, 186, 43, 0.34);
+}
+
+.pg-admin-system-warning svg {
+  flex: 0 0 auto;
+  margin-top: 2px;
+  color: var(--mi-saffron, #ffba2b);
+  filter: drop-shadow(0 0 8px rgba(255, 186, 43, 0.38));
+}
+
+.pg-admin-system-warning div {
+  display: grid;
+  gap: 5px;
+}
+
+.pg-admin-system-warning b {
+  color: var(--mi-saffron-soft, #ffe08a);
+  font: 700 13px var(--mi-font-body, 'Plus Jakarta Sans', sans-serif);
+  letter-spacing: 0.2px;
+}
+
+.pg-admin-system-warning span {
+  color: var(--mi-ink-soft, #c9d0ec);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+/* -------------------------------------------------------------------------
+   Empty State & Icon Pods
+   ------------------------------------------------------------------------- */
+.pg-admin-system-empty {
+  --st-radius: 18px;
+  min-height: 280px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 36px;
+  border-radius: 18px;
+}
+
+.pg-admin-system-empty::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  border: 1.5px dashed rgba(255, 186, 43, 0.46);
+  background: linear-gradient(150deg, rgba(17, 23, 54, 0.94), rgba(8, 11, 29, 0.98));
+  box-shadow:
+    inset 0 0 0 1px var(--mi-border-bronze-deep, #3d2712),
+    inset 0 1px 0 rgba(255, 224, 138, 0.12),
+    0 14px 32px -14px rgba(2, 4, 14, 0.85);
+  pointer-events: none;
+}
+
+.pg-admin-system-icon,
+.pg-admin-pin-card-icon {
+  width: 52px;
+  height: 52px;
+  display: grid;
+  place-items: center;
+  border-radius: 15px;
+  color: var(--mi-indigo-bright, #7c8aff);
+  background: linear-gradient(135deg, rgba(79, 91, 255, 0.22), rgba(18, 24, 58, 0.92));
+  border: 1.5px solid rgba(124, 138, 255, 0.52);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 0 18px -6px rgba(79, 91, 255, 0.52);
+}
+
+.pg-admin-pin-card-icon.gold {
+  color: var(--mi-saffron, #ffba2b);
+  background: linear-gradient(135deg, rgba(255, 186, 43, 0.22), rgba(61, 39, 18, 0.82));
+  border-color: var(--mi-border-bronze-hi, #8a5e2f);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 224, 138, 0.22),
+    0 0 18px -6px rgba(255, 186, 43, 0.50);
+}
+
+.pg-admin-system-empty h3 {
+  margin: 17px 0 6px;
+  color: var(--mi-ink, #f3f5ff);
+  font: 700 20px var(--mi-font-display, 'Cinzel', Georgia, serif);
+  letter-spacing: 0.3px;
+}
+
+.pg-admin-system-empty p {
+  max-width: 440px;
+  margin: 0 0 20px;
+  color: var(--mi-ink-muted, #8a94bd);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+/* -------------------------------------------------------------------------
+   System Wallet Card & Inline Address Controls
+   ------------------------------------------------------------------------- */
+.pg-admin-system-card {
+  --st-radius: 18px;
+  padding: 24px;
+  border-radius: 18px;
+}
+
+.pg-admin-system-card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  padding-bottom: 20px;
+  border-bottom: 1.5px solid var(--mi-border-bronze-deep, #3d2712);
+}
+
+.pg-admin-system-card-top h3 {
+  margin: 8px 0 0;
+  color: var(--mi-saffron-soft, #ffe08a);
+  font: 700 25px var(--mi-font-display, 'Cinzel', Georgia, serif);
+  letter-spacing: 0.8px;
+}
+
+.pg-admin-system-green {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 13px;
+  border-radius: 999px;
+  background: var(--mi-green-bg, rgba(16, 62, 46, 0.72));
+  border: 1px solid rgba(66, 217, 154, 0.48);
+  color: var(--mi-green, #42d99a);
+  font: 700 10px var(--mi-font-mono, 'JetBrains Mono', monospace);
+  letter-spacing: 0.7px;
+  white-space: nowrap;
+  box-shadow: 0 0 16px -6px rgba(66, 217, 154, 0.45);
+}
+
+.pg-admin-system-green i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--mi-green, #42d99a);
+  box-shadow: 0 0 10px rgba(66, 217, 154, 0.85);
+}
+
+.pg-admin-system-green.pending {
+  background: rgba(255, 186, 43, 0.14);
+  border-color: var(--mi-border-bronze-hi, #8a5e2f);
+  color: var(--mi-saffron-soft, #ffe08a);
+  box-shadow: 0 0 16px -6px rgba(255, 186, 43, 0.42);
+}
+
+.pg-admin-system-green.pending i {
+  background: var(--mi-saffron, #ffba2b);
+  box-shadow: 0 0 10px rgba(255, 186, 43, 0.85);
+}
+
+.pg-admin-system-form {
+  display: grid;
+  gap: 10px;
+  padding-top: 20px;
+}
+
+.pg-admin-system-form label,
+.pg-admin-pin-card label {
+  color: var(--mi-ink-soft, #c9d0ec);
+  font: 700 11.5px var(--mi-font-body, 'Plus Jakarta Sans', sans-serif);
+  letter-spacing: 0.2px;
+}
+
+.pg-admin-system-input {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.pg-admin-system-input input,
+.pg-admin-pin-card input {
+  min-width: 0;
+  width: 100%;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1.5px solid var(--mi-border-bronze, #5c3d1e);
+  background: var(--mi-bg-inset, #060919);
+  color: var(--mi-ink, #f3f5ff);
+  font: 500 12.5px var(--mi-font-body, 'Plus Jakarta Sans', sans-serif);
+  color-scheme: dark;
+  outline: none;
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.44);
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.pg-admin-system-input input {
+  font-family: var(--mi-font-mono, 'JetBrains Mono', monospace);
+  font-size: 11.5px;
+}
+
+.pg-admin-table-wrap .pg-admin-system-input {
+  min-width: 240px;
+}
+
+.pg-admin-table-wrap .pg-admin-system-input input {
+  padding: 8px 10px;
+  border-radius: 8px;
+}
+
+.pg-admin-system-input .pg-admin-action:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.pg-admin-system-input input::placeholder,
+.pg-admin-pin-card input::placeholder {
+  color: var(--mi-ink-dim, #68729a);
+}
+
+.pg-admin-system-input input:focus,
+.pg-admin-pin-card input:focus {
+  border-color: var(--mi-saffron, #ffba2b);
+  box-shadow:
+    inset 0 2px 6px rgba(0, 0, 0, 0.35),
+    0 0 0 2px rgba(255, 186, 43, 0.20),
+    0 0 18px -6px rgba(79, 91, 255, 0.50);
+}
+
+.pg-admin-system-input .pg-admin-primary {
+  white-space: nowrap;
+  width: auto;
+  margin-top: 0;
+}
+
+.pg-admin-system-form small,
+.pg-admin-pin-card small {
+  color: var(--mi-ink-muted, #8a94bd);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.pg-admin-system-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 19px;
+  padding-top: 14px;
+  border-top: 1px solid var(--mi-border-bronze-deep, #3d2712);
+  color: var(--mi-ink-muted, #8a94bd);
+  font: 500 11px var(--mi-font-mono, 'JetBrains Mono', monospace);
+}
+
+/* -------------------------------------------------------------------------
+   Success Notice Banner
+   ------------------------------------------------------------------------- */
+.pg-admin-success {
+  padding: 12px 15px;
+  border: 1.5px solid rgba(66, 217, 154, 0.52);
+  border-radius: 10px;
+  background: var(--mi-green-bg, rgba(16, 62, 46, 0.72));
+  color: #c8fce6;
+  font-size: 12px;
+  line-height: 1.5;
+  box-shadow:
+    inset 3px 0 0 var(--mi-green, #42d99a),
+    0 0 20px -10px rgba(66, 217, 154, 0.45);
+}
+
+/* -------------------------------------------------------------------------
+   System PIN Generation Workspace
+   ------------------------------------------------------------------------- */
+.pg-admin-pin-stats {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 18px;
+}
+
+.pg-admin-pin-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+}
+
+.pg-admin-pin-card {
+  --st-radius: 17px;
+  --st-bg1: rgba(19, 26, 60, 0.97);
+  --st-bg2: rgba(9, 12, 30, 0.99);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 11px;
+  padding: 23px;
+  border-radius: 17px;
+}
+
+.pg-admin-pin-card:hover {
+  transform: translateY(-1px);
+}
+
+.pg-admin-pin-card h3 {
+  margin: 0;
+  color: var(--mi-ink, #f3f5ff);
+  font: 700 19px var(--mi-font-display, 'Cinzel', Georgia, serif);
+  letter-spacing: 0.3px;
+}
+
+.pg-admin-pin-card p:not(.pg-admin-kicker) {
+  margin: 0 0 5px;
+  color: var(--mi-ink-muted, #8a94bd);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.pg-admin-pin-card label {
+  margin-top: 4px;
+}
+
+.pg-admin-pin-card .pg-admin-primary {
+  width: 100%;
+  justify-content: center;
+  margin-top: 8px;
+}
+
+/* Results & Inventory Panels */
+.pg-admin-pin-results,
+.pg-admin-pin-inventory {
+  --st-radius: 15px;
+  --st-bg1: rgba(14, 19, 46, 0.96);
+  --st-bg2: rgba(7, 10, 26, 0.99);
+  padding: 20px;
+  border-radius: 15px;
+}
+
+.pg-admin-pin-results {
+  --st-rim-a: rgba(255, 186, 43, 0.88);
+  --st-rim-b: rgba(79, 91, 255, 0.72);
+}
+
+.pg-admin-pin-results::before {
+  background:
+    radial-gradient(64% 60% at 18% 12%, rgba(255, 186, 43, 0.46) 0%, transparent 66%),
+    radial-gradient(58% 54% at 86% 88%, rgba(79, 91, 255, 0.38) 0%, transparent 66%);
+}
+
+.pg-admin-pin-results .pg-admin-panel-head,
+.pg-admin-pin-inventory .pg-admin-panel-head {
+  margin-bottom: 14px;
+}
+
+/* BscScan / external transaction links inside inventory tables */
+.pg-admin-pin-inventory table a {
+  color: var(--mi-saffron-soft, #ffe08a);
+  font: 600 10.5px var(--mi-font-mono, 'JetBrains Mono', monospace);
+  text-decoration: none;
+  border-bottom: 1px dotted rgba(255, 186, 43, 0.55);
+  transition: color 0.16s ease, border-color 0.16s ease;
+}
+
+.pg-admin-pin-inventory table a:hover {
+  color: var(--mi-saffron, #ffba2b);
+  border-bottom-color: var(--mi-saffron, #ffba2b);
+}
+
+.pg-admin-pin-code-list {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.pg-admin-pin-code-list code {
+  display: block;
+  overflow-wrap: anywhere;
+  padding: 10px 12px;
+  border: 1.5px solid var(--mi-border-bronze, #5c3d1e);
+  border-radius: 9px;
+  background: var(--mi-bg-inset, #060919);
+  color: var(--mi-saffron-soft, #ffe08a);
+  font: 600 11.5px var(--mi-font-mono, 'JetBrains Mono', monospace);
+  letter-spacing: 0.4px;
+  box-shadow: inset 0 0 0 1px rgba(61, 39, 18, 0.55);
+  transition: border-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.pg-admin-pin-code-list code:hover {
+  border-color: var(--mi-saffron, #ffba2b);
+  color: var(--mi-saffron, #ffba2b);
+  box-shadow: 0 0 14px -5px rgba(255, 186, 43, 0.45);
+}
+
+.pg-admin-subline {
+  display: block;
+  margin-top: 4px;
+  color: var(--mi-ink-muted, #8a94bd);
+  font-size: 10px;
+}
+
+.pg-admin-pill.blue {
+  background: var(--mi-blue-bg, rgba(18, 45, 84, 0.78));
+  border: 1px solid rgba(122, 199, 255, 0.48);
+  color: var(--mi-blue, #7ac7ff);
+}
+
+/* -------------------------------------------------------------------------
+   Global Platform Settings
+   (Migrated from Amethyst #4B1E7A/#7038A5 to Midnight Indigo × Saffron)
+   ------------------------------------------------------------------------- */
+.pg-platform-settings {
+  margin-bottom: 24px;
+}
+
+.pg-platform-settings-grid {
+  --st-radius: 16px;
+  --st-bg1: rgba(19, 26, 62, 0.97);
+  --st-bg2: rgba(9, 12, 30, 0.99);
+  --st-rim-a: rgba(124, 138, 255, 0.85);
+  --st-rim-b: rgba(255, 186, 43, 0.85);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+  padding: 22px;
+  border-radius: 16px;
+}
+
+.pg-platform-settings-grid label {
+  display: grid;
+  gap: 8px;
+  color: var(--mi-ink, #f3f5ff);
+  font: 700 12.5px var(--mi-font-body, 'Plus Jakarta Sans', sans-serif);
+  letter-spacing: 0.2px;
+}
+
+.pg-platform-settings-grid input {
+  width: 100%;
+  padding: 13px 14px;
+  border: 1.5px solid var(--mi-border-bronze, #5c3d1e);
+  border-radius: 10px;
+  background: var(--mi-bg-inset, #060919);
+  color: var(--mi-saffron-soft, #ffe08a);
+  font: 700 15.5px var(--mi-font-mono, 'JetBrains Mono', monospace);
+  color-scheme: dark;
+  outline: none;
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.45);
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.pg-platform-settings-grid input:focus {
+  border-color: var(--mi-saffron, #ffba2b);
+  box-shadow:
+    0 0 0 2px rgba(255, 186, 43, 0.22),
+    0 0 20px -4px rgba(79, 91, 255, 0.52);
+}
+
+.pg-platform-settings-grid small {
+  color: var(--mi-ink-muted, #8a94bd);
+  font: 500 11px var(--mi-font-body, 'Plus Jakarta Sans', sans-serif);
+  line-height: 1.45;
+}
+
+.pg-platform-settings-grid button {
+  grid-column: 1 / -1;
+  justify-self: start;
+  width: auto;
+  margin-top: 4px;
+}
+
+/* -------------------------------------------------------------------------
+   Treasury Stat Card Hierarchy (.pg-treasury-stat-grid)
+   (Migrated from Amethyst to Midnight Indigo × Molten Saffron + Semantics)
+   ------------------------------------------------------------------------- */
+.pg-treasury-stat-grid > .pg-admin-stat-card:nth-child(1) {
+  border-color: var(--mi-border-bronze-hi, #8a5e2f);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 186, 43, 0.20),
+    0 12px 28px -12px rgba(2, 4, 14, 0.88),
+    0 0 24px -10px rgba(255, 186, 43, 0.34);
+}
+
+.pg-treasury-stat-grid > .pg-admin-stat-card:nth-child(2),
+.pg-treasury-stat-grid > .pg-admin-stat-card:nth-child(3) {
+  border-color: rgba(124, 138, 255, 0.52);
+  box-shadow:
+    inset 0 0 0 1px rgba(79, 91, 255, 0.16),
+    0 12px 28px -12px rgba(2, 4, 14, 0.88),
+    0 0 22px -12px rgba(79, 91, 255, 0.32);
+}
+
+.pg-treasury-stat-grid > .pg-admin-stat-card:nth-child(4),
+.pg-treasury-stat-grid > .pg-admin-stat-card:nth-child(6) {
+  border-color: rgba(255, 142, 150, 0.46);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 142, 150, 0.14),
+    0 12px 28px -12px rgba(2, 4, 14, 0.88),
+    0 0 22px -12px rgba(255, 107, 122, 0.24);
+}
+
+.pg-treasury-stat-grid > .pg-admin-stat-card:nth-child(5) {
+  border-color: rgba(66, 217, 154, 0.50);
+  box-shadow:
+    inset 0 0 0 1px rgba(66, 217, 154, 0.16),
+    0 12px 28px -12px rgba(2, 4, 14, 0.88),
+    0 0 22px -12px rgba(66, 217, 154, 0.26);
+}
+
+.pg-treasury-stat-grid > .pg-admin-stat-card:nth-child(7),
+.pg-treasury-stat-grid > .pg-admin-stat-card:nth-child(8) {
+  border-color: var(--mi-border-bronze, #5c3d1e);
+  box-shadow:
+    inset 0 0 0 1px var(--mi-border-bronze-deep, #3d2712),
+    0 12px 28px -12px rgba(2, 4, 14, 0.88),
+    0 0 20px -12px rgba(79, 91, 255, 0.24);
+}
+
+.pg-treasury-stat-grid strong,
+.pg-treasury-stat-grid .pg-admin-stat-value {
+  font-family: var(--mi-font-mono, 'JetBrains Mono', monospace);
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  color: var(--mi-ink, #f3f5ff);
+}
+
+.pg-treasury-stat-grid > .pg-admin-stat-card:nth-child(1) strong,
+.pg-treasury-stat-grid > .pg-admin-stat-card:nth-child(1) .pg-admin-stat-value {
+  color: var(--mi-saffron, #ffba2b);
+}
+
+.pg-treasury-stat-grid > .pg-admin-stat-card:nth-child(2) strong,
+.pg-treasury-stat-grid > .pg-admin-stat-card:nth-child(3) strong {
+  color: var(--mi-indigo-bright, #7c8aff);
+}
+
+.pg-treasury-stat-grid > .pg-admin-stat-card:nth-child(4) strong,
+.pg-treasury-stat-grid > .pg-admin-stat-card:nth-child(6) strong {
+  color: var(--mi-red, #ff8e96);
+}
+
+.pg-treasury-stat-grid > .pg-admin-stat-card:nth-child(5) strong {
+  color: var(--mi-green, #42d99a);
+}
+
+.pg-treasury-stat-grid > .pg-admin-stat-card:nth-child(7) strong,
+.pg-treasury-stat-grid > .pg-admin-stat-card:nth-child(8) strong {
+  color: var(--mi-saffron-soft, #ffe08a);
+}
+
+/* -------------------------------------------------------------------------
+   Responsive Breakpoints
+   ------------------------------------------------------------------------- */
+@media (max-width: 900px) {
+  .pg-admin-pin-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .pg-admin-pin-grid {
+    grid-template-columns: 1fr;
+  }
+  .pg-admin-pin-code-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .pg-platform-settings-grid {
+    grid-template-columns: 1fr;
+  }
+  .pg-platform-settings-grid button {
+    grid-column: auto;
+    width: 100%;
+    justify-self: stretch;
+  }
+}
+
+@media (max-width: 600px) {
+  .pg-admin-system-card-top,
+  .pg-admin-system-input {
+    align-items: stretch;
+    flex-direction: column;
+  }
+  .pg-admin-table-wrap .pg-admin-system-input {
+    min-width: 180px;
+  }
+  .pg-admin-system-card-top h3 {
+    font-size: 21px;
+  }
+  .pg-admin-pin-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .pg-admin-pin-code-list {
+    grid-template-columns: 1fr;
+  }
+  .pg-admin-system-empty {
+    padding: 24px 16px;
+  }
+}

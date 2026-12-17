@@ -75,7 +75,7 @@ export default function EmailOtpVerification({
     type: "",
     text: "Every digit cuts your key · Paste supported",
   });
-  const [btnState, setBtnState] = useState("idle"); // "idle" | "ready" | "verifying" | "error" | "expired" | "success"
+  const [btnState, setBtnState] = useState("idle"); // "idle" | "ready" | "verifying" | "verifying-success" | "error" | "expired" | "success"
   const [btnLabel, setBtnLabel] = useState("Verify email & activate account");
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [secondsLeft, setSecondsLeft] = useState(600);
@@ -244,7 +244,7 @@ export default function EmailOtpVerification({
     });
   }, [ensureAudio]);
 
-  // Canvas sparks & shatter spawners
+  // Canvas sparks & shatter spawners (Midnight Indigo × Molten Saffron FX)
   const spawnSparks = useCallback((slotIdx) => {
     const stageEl = stageRef.current;
     if (!stageEl) return;
@@ -254,9 +254,11 @@ export default function EmailOtpVerification({
     const originX = 40 + SLOT_X[slotIdx] * scaleX;
     const originY = 40 + (BLADE_TOP_Y + targetDepthsRef.current[slotIdx] * 0.45) * scaleY;
 
+    const sparkPalette = ["#FFBA2B", "#FFE08A", "#7C8AFF"];
     for (let i = 0; i < 16; i++) {
       const angle = -Math.PI * (0.15 + Math.random() * 0.7);
       const speed = 1.8 + Math.random() * 4.2;
+      const color = i % 5 === 0 ? sparkPalette[2] : i % 2 === 0 ? sparkPalette[0] : sparkPalette[1];
       particlesRef.current.push({
         type: "spark",
         x: originX,
@@ -266,7 +268,8 @@ export default function EmailOtpVerification({
         life: 1,
         decay: 0.032 + Math.random() * 0.035,
         size: 1.5 + Math.random() * 2.2,
-        color: Math.random() > 0.35 ? "#F4D36A" : "#FFF5D7",
+        color,
+        glow: i % 5 === 0 ? "#4F5BFF" : "#FFBA2B",
       });
     }
   }, []);
@@ -279,7 +282,7 @@ export default function EmailOtpVerification({
     const cy = rect.height / 2;
     flashAlphaRef.current = 0.8;
 
-    const colors = ["#F4D36A", "#D4AF37", "#FFF5D7", "#8F6B19", "#10B981", "#211936"];
+    const colors = ["#FFBA2B", "#FFE08A", "#D47B00", "#4F5BFF", "#7C8AFF", "#42D99A", "#0D122B"];
     for (let i = 0; i < 46; i++) {
       const angle = Math.random() * Math.PI * 2;
       const speed = 2.6 + Math.random() * 7.5;
@@ -362,9 +365,9 @@ export default function EmailOtpVerification({
           rect.height / 2,
           170
         );
-        grad.addColorStop(0, `rgba(110, 231, 183, ${flashAlphaRef.current})`);
-        grad.addColorStop(0.5, `rgba(16, 185, 129, ${flashAlphaRef.current * 0.4})`);
-        grad.addColorStop(1, "rgba(16, 185, 129, 0)");
+        grad.addColorStop(0, `rgba(66, 217, 154, ${flashAlphaRef.current})`);
+        grad.addColorStop(0.5, `rgba(16, 185, 129, ${flashAlphaRef.current * 0.38})`);
+        grad.addColorStop(1, "rgba(79, 91, 255, 0)");
         ctx.fillStyle = grad;
         ctx.fillRect(0, 0, rect.width, rect.height);
         flashAlphaRef.current *= 0.91;
@@ -387,8 +390,8 @@ export default function EmailOtpVerification({
         ctx.globalAlpha = Math.max(0, p.life);
         if (p.type === "spark") {
           ctx.fillStyle = p.color;
-          ctx.shadowColor = "#D4AF37";
-          ctx.shadowBlur = 8;
+          ctx.shadowColor = p.glow || "#FFBA2B";
+          ctx.shadowBlur = 9;
           ctx.beginPath();
           ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
           ctx.fill();
@@ -404,7 +407,7 @@ export default function EmailOtpVerification({
           ctx.closePath();
           ctx.fill();
           if (p.emeraldEdge) {
-            ctx.strokeStyle = "#34D399";
+            ctx.strokeStyle = "#42D99A";
             ctx.lineWidth = 1.4;
             ctx.stroke();
           }
@@ -422,6 +425,10 @@ export default function EmailOtpVerification({
       window.cancelAnimationFrame(rafId);
       window.removeEventListener("resize", resizeCanvas);
       clearScheduled();
+      if (audioCtxRef.current && audioCtxRef.current.state !== "closed") {
+        audioCtxRef.current.close().catch(() => {});
+        audioCtxRef.current = null;
+      }
     };
   }, [clearScheduled]);
 
@@ -657,9 +664,10 @@ export default function EmailOtpVerification({
   };
 
   const padlockBladePath = buildKeyBladePath(targetDepthsRef.current, 174, 198);
+  const inputsDisabled = stageMode !== "cutting" || btnState === "success" || btnState === "verifying" || btnState === "verifying-success";
 
   return (
-    <div className="pg-otp-shell">
+    <div className="pg-otp-shell" data-theme="midnight-indigo" data-border="antique-bronze">
       {/* Top-right sound toggle */}
       <button
         type="button"
@@ -708,7 +716,7 @@ export default function EmailOtpVerification({
                 autoComplete={idx === 0 ? "one-time-code" : "off"}
                 aria-label={`Verification digit ${idx + 1}`}
                 value={digit}
-                disabled={isBusyRef.current || isVerifiedRef.current}
+                disabled={inputsDisabled}
                 className={[
                   "pg-otp-digit",
                   digit !== "" ? "filled" : "",
@@ -724,7 +732,7 @@ export default function EmailOtpVerification({
           </div>
         </div>
 
-        {/* Stage 1: Laser Guide Lines & Golden Brass Key */}
+        {/* Stage 1: Indigo-Plasma Laser Guide Lines & Molten Saffron Key */}
         <svg
           className={`pg-otp-key-svg${stageMode !== "cutting" ? " hidden" : ""}`}
           viewBox="0 0 346 238"
@@ -733,33 +741,35 @@ export default function EmailOtpVerification({
         >
           <defs>
             <linearGradient id="pgBrassBlade" x1="0" y1="138" x2="0" y2="184" gradientUnits="userSpaceOnUse">
-              <stop offset="0%" stopColor="#FFF5D7" />
-              <stop offset="22%" stopColor="#F4D36A" />
-              <stop offset="50%" stopColor="#FFFBEB" />
-              <stop offset="76%" stopColor="#D4AF37" />
-              <stop offset="100%" stopColor="#8F6B19" />
+              <stop offset="0%" stopColor="#FFE8A3" />
+              <stop offset="22%" stopColor="#FFBA2B" />
+              <stop offset="50%" stopColor="#FFF5D6" />
+              <stop offset="76%" stopColor="#D47B00" />
+              <stop offset="100%" stopColor="#5C3D1E" />
             </linearGradient>
             <linearGradient id="pgBrassGroove" x1="0" y1="162" x2="0" y2="174" gradientUnits="userSpaceOnUse">
-              <stop offset="0%" stopColor="#705110" />
-              <stop offset="50%" stopColor="#B89028" />
-              <stop offset="100%" stopColor="#F4D36A" />
+              <stop offset="0%" stopColor="#3D2712" />
+              <stop offset="50%" stopColor="#8A5E2F" />
+              <stop offset="100%" stopColor="#FFBA2B" />
             </linearGradient>
             <radialGradient id="pgBrassBow" cx="40%" cy="35%" r="65%">
-              <stop offset="0%" stopColor="#FFFBEB" />
-              <stop offset="36%" stopColor="#F4D36A" />
-              <stop offset="78%" stopColor="#B89028" />
-              <stop offset="100%" stopColor="#6E4E10" />
+              <stop offset="0%" stopColor="#FFF5D6" />
+              <stop offset="36%" stopColor="#FFBA2B" />
+              <stop offset="78%" stopColor="#B86B00" />
+              <stop offset="100%" stopColor="#5C3D1E" />
             </radialGradient>
             <linearGradient id="pgLaserGrad" x1="0" y1="54" x2="0" y2="165" gradientUnits="userSpaceOnUse">
-              <stop offset="0%" stopColor="#D4AF37" stopOpacity="0.08" />
-              <stop offset="45%" stopColor="#F4D36A" stopOpacity="0.95" />
-              <stop offset="100%" stopColor="#FFF5D7" stopOpacity="1" />
+              <stop offset="0%" stopColor="#4F5BFF" stopOpacity="0.12" />
+              <stop offset="48%" stopColor="#7C8AFF" stopOpacity="0.92" />
+              <stop offset="82%" stopColor="#FFBA2B" stopOpacity="0.98" />
+              <stop offset="100%" stopColor="#FFE08A" stopOpacity="1" />
             </linearGradient>
-            <filter id="pgKeyShadow" x="-10%" y="-15%" width="120%" height="145%">
-              <feDropShadow dx="0" dy="10" stdDeviation="7" floodColor="#000000" floodOpacity="0.6" />
+            <filter id="pgKeyShadow" x="-12%" y="-18%" width="124%" height="150%">
+              <feDropShadow dx="0" dy="10" stdDeviation="8" floodColor="#020410" floodOpacity="0.72" />
+              <feDropShadow dx="0" dy="2" stdDeviation="6" floodColor="#4F5BFF" floodOpacity="0.24" />
             </filter>
             <filter id="pgLaserGlow" x="-50%" y="-10%" width="200%" height="120%">
-              <feGaussianBlur stdDeviation="2.5" result="blur" />
+              <feGaussianBlur stdDeviation="2.6" result="blur" />
               <feMerge>
                 <feMergeNode in="blur" />
                 <feMergeNode in="SourceGraphic" />
@@ -768,7 +778,7 @@ export default function EmailOtpVerification({
           </defs>
 
           {/* 6 Vertical Dashed Guide Lines */}
-          <g stroke="rgba(215, 189, 117, 0.28)" strokeWidth="1.5" strokeDasharray="3.5 3.5" strokeLinecap="round">
+          <g stroke="rgba(124, 138, 255, 0.36)" strokeWidth="1.5" strokeDasharray="3.5 3.5" strokeLinecap="round">
             {SLOT_X.map((x) => (
               <line key={x} x1={x} y1="58" x2={x} y2="144" />
             ))}
@@ -793,34 +803,34 @@ export default function EmailOtpVerification({
             ))}
           </g>
 
-          {/* Golden Key Assembly */}
+          {/* Molten Saffron Key Assembly */}
           <g filter="url(#pgKeyShadow)">
             <path
               ref={keyBladePathRef}
               d={buildKeyBladePath([0, 0, 0, 0, 0, 0])}
               fill="url(#pgBrassBlade)"
-              stroke="#9A741B"
+              stroke="#5C3D1E"
               strokeWidth="1.2"
               strokeLinejoin="round"
             />
-            <rect x="20" y="166" width="256" height="6.5" rx="3.2" fill="url(#pgBrassGroove)" opacity="0.88" />
-            <line x1="22" y1="173.5" x2="274" y2="173.5" stroke="#FFF5D7" strokeWidth="0.9" opacity="0.65" />
-            <rect x="275" y="138" width="9" height="48" rx="3.5" fill="url(#pgBrassBlade)" stroke="#8F6B19" strokeWidth="1.1" />
+            <rect x="20" y="166" width="256" height="6.5" rx="3.2" fill="url(#pgBrassGroove)" opacity="0.92" />
+            <line x1="22" y1="173.5" x2="274" y2="173.5" stroke="#FFE8A3" strokeWidth="0.9" opacity="0.7" />
+            <rect x="275" y="138" width="9" height="48" rx="3.5" fill="url(#pgBrassBlade)" stroke="#5C3D1E" strokeWidth="1.1" />
             <g transform="translate(284, 162)">
-              <circle cx="24" cy="-16" r="14" fill="url(#pgBrassBow)" stroke="#8F6B19" strokeWidth="1.2" />
-              <circle cx="24" cy="16" r="14" fill="url(#pgBrassBow)" stroke="#8F6B19" strokeWidth="1.2" />
-              <circle cx="38" cy="0" r="15" fill="url(#pgBrassBow)" stroke="#8F6B19" strokeWidth="1.2" />
-              <circle cx="14" cy="0" r="14" fill="url(#pgBrassBow)" stroke="#8F6B19" strokeWidth="1.2" />
+              <circle cx="24" cy="-16" r="14" fill="url(#pgBrassBow)" stroke="#5C3D1E" strokeWidth="1.2" />
+              <circle cx="24" cy="16" r="14" fill="url(#pgBrassBow)" stroke="#5C3D1E" strokeWidth="1.2" />
+              <circle cx="38" cy="0" r="15" fill="url(#pgBrassBow)" stroke="#5C3D1E" strokeWidth="1.2" />
+              <circle cx="14" cy="0" r="14" fill="url(#pgBrassBow)" stroke="#5C3D1E" strokeWidth="1.2" />
               <circle cx="24" cy="0" r="11" fill="url(#pgBrassBow)" />
-              <circle cx="24" cy="-16" r="5" fill="#171226" stroke="#8F6B19" strokeWidth="1.2" />
-              <circle cx="24" cy="16" r="5" fill="#171226" stroke="#8F6B19" strokeWidth="1.2" />
-              <circle cx="38" cy="0" r="5.5" fill="#171226" stroke="#8F6B19" strokeWidth="1.2" />
-              <circle cx="23" cy="0" r="3.5" fill="#FFF5D7" stroke="#9A741B" strokeWidth="1" />
+              <circle cx="24" cy="-16" r="5" fill="#080B1D" stroke="#5C3D1E" strokeWidth="1.2" />
+              <circle cx="24" cy="16" r="5" fill="#080B1D" stroke="#5C3D1E" strokeWidth="1.2" />
+              <circle cx="38" cy="0" r="5.5" fill="#080B1D" stroke="#5C3D1E" strokeWidth="1.2" />
+              <circle cx="23" cy="0" r="3.5" fill="#FFF5D6" stroke="#8A5E2F" strokeWidth="1" />
             </g>
           </g>
         </svg>
 
-        {/* Stage 2: Cutaway Padlock & Pin-Tumbler Verification */}
+        {/* Stage 2: Cutaway Midnight Indigo × Molten Saffron Padlock */}
         <div
           className={[
             "pg-otp-padlock-layer",
@@ -833,43 +843,58 @@ export default function EmailOtpVerification({
         >
           <svg width="346" height="238" viewBox="0 0 346 238" fill="none" xmlns="http://www.w3.org/2000/svg">
             <defs>
+              {/* Self-contained key gradients so padlock never relies on Stage 1 SVG defs */}
+              <linearGradient id="pgPadlockBrassBlade" x1="0" y1="138" x2="0" y2="198" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stopColor="#FFE8A3" />
+                <stop offset="28%" stopColor="#FFBA2B" />
+                <stop offset="56%" stopColor="#FFF5D6" />
+                <stop offset="82%" stopColor="#D47B00" />
+                <stop offset="100%" stopColor="#5C3D1E" />
+              </linearGradient>
+              <radialGradient id="pgPadlockBrassBow" cx="40%" cy="35%" r="65%">
+                <stop offset="0%" stopColor="#FFF5D6" />
+                <stop offset="36%" stopColor="#FFBA2B" />
+                <stop offset="78%" stopColor="#B86B00" />
+                <stop offset="100%" stopColor="#5C3D1E" />
+              </radialGradient>
               <linearGradient id="pgShackleGrad" x1="80" y1="16" x2="210" y2="85" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" stopColor="#FFF5D7" />
-                <stop offset="30%" stopColor="#D4AF37" />
-                <stop offset="55%" stopColor="#FFFBEB" />
-                <stop offset="85%" stopColor="#A77B16" />
-                <stop offset="100%" stopColor="#6E4E10" />
+                <stop offset="0%" stopColor="#F3F5FF" />
+                <stop offset="30%" stopColor="#7C8AFF" />
+                <stop offset="55%" stopColor="#E6EAFF" />
+                <stop offset="85%" stopColor="#4F5BFF" />
+                <stop offset="100%" stopColor="#1E2656" />
               </linearGradient>
               <linearGradient id="pgLockBodyGrad" x1="16" y1="68" x2="274" y2="214" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" stopColor="#F4D36A" />
-                <stop offset="24%" stopColor="#D4AF37" />
-                <stop offset="50%" stopColor="#FFF5D7" />
-                <stop offset="78%" stopColor="#B89028" />
-                <stop offset="100%" stopColor="#7A5812" />
+                <stop offset="0%" stopColor="#FFE08A" />
+                <stop offset="24%" stopColor="#FFBA2B" />
+                <stop offset="50%" stopColor="#FFF5D6" />
+                <stop offset="78%" stopColor="#D47B00" />
+                <stop offset="100%" stopColor="#5C3D1E" />
               </linearGradient>
               <linearGradient id="pgLockRecess" x1="0" y1="86" x2="0" y2="196" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" stopColor="#120E1E" />
-                <stop offset="50%" stopColor="#1B152B" />
-                <stop offset="100%" stopColor="#0B0914" />
+                <stop offset="0%" stopColor="#050714" />
+                <stop offset="50%" stopColor="#0D122B" />
+                <stop offset="100%" stopColor="#040612" />
               </linearGradient>
               <linearGradient id="pgDriverPin" x1="0" y1="0" x2="1" y2="0">
-                <stop offset="0%" stopColor="#A9A3BA" />
-                <stop offset="40%" stopColor="#FFF5D7" />
-                <stop offset="75%" stopColor="#D6D0E4" />
-                <stop offset="100%" stopColor="#6F6980" />
+                <stop offset="0%" stopColor="#6D78B8" />
+                <stop offset="40%" stopColor="#F3F5FF" />
+                <stop offset="75%" stopColor="#A9B5F5" />
+                <stop offset="100%" stopColor="#2E366A" />
               </linearGradient>
               <linearGradient id="pgKeyPin" x1="0" y1="0" x2="1" y2="0">
-                <stop offset="0%" stopColor="#9A741B" />
-                <stop offset="40%" stopColor="#FFF5D7" />
-                <stop offset="75%" stopColor="#F4D36A" />
-                <stop offset="100%" stopColor="#6E4E10" />
+                <stop offset="0%" stopColor="#6B3C00" />
+                <stop offset="40%" stopColor="#FFE8A3" />
+                <stop offset="75%" stopColor="#FFBA2B" />
+                <stop offset="100%" stopColor="#3D2712" />
               </linearGradient>
-              <filter id="pgLockShadow" x="-10%" y="-10%" width="125%" height="130%">
-                <feDropShadow dx="0" dy="14" stdDeviation="12" floodColor="#000000" floodOpacity="0.68" />
+              <filter id="pgLockShadow" x="-12%" y="-12%" width="130%" height="135%">
+                <feDropShadow dx="0" dy="14" stdDeviation="12" floodColor="#020410" floodOpacity="0.78" />
+                <feDropShadow dx="0" dy="0" stdDeviation="8" floodColor="#4F5BFF" floodOpacity="0.22" />
               </filter>
             </defs>
 
-            {/* Shackle */}
+            {/* Forged Indigo-Platinum Shackle */}
             <g className="pg-otp-shackle">
               <path
                 d="M90 80 V52 C90 22 114 10 144 10 C174 10 198 22 198 52 V80"
@@ -880,40 +905,40 @@ export default function EmailOtpVerification({
               />
               <path
                 d="M90 78 V52 C90 26 112 14 144 14 C176 14 198 26 198 52 V78"
-                stroke="#FFFBEB"
+                stroke="#F3F5FF"
                 strokeWidth="3"
                 strokeLinecap="round"
-                opacity="0.55"
+                opacity="0.6"
                 fill="none"
               />
             </g>
 
-            {/* Protruding Key Bow */}
+            {/* Protruding Molten Saffron Key Bow */}
             <g className="pg-otp-lock-bow" transform="translate(274, 150)">
-              <rect x="-4" y="-12" width="12" height="24" rx="3" fill="url(#pgBrassBlade)" stroke="#8F6B19" strokeWidth="1" />
-              <circle cx="24" cy="-15" r="13" fill="url(#pgBrassBow)" stroke="#8F6B19" strokeWidth="1.2" />
-              <circle cx="24" cy="15" r="13" fill="url(#pgBrassBow)" stroke="#8F6B19" strokeWidth="1.2" />
-              <circle cx="37" cy="0" r="14" fill="url(#pgBrassBow)" stroke="#8F6B19" strokeWidth="1.2" />
-              <circle cx="14" cy="0" r="13" fill="url(#pgBrassBow)" stroke="#8F6B19" strokeWidth="1.2" />
-              <circle cx="24" cy="0" r="10" fill="url(#pgBrassBow)" />
-              <circle cx="24" cy="-15" r="4.6" fill="#171226" stroke="#8F6B19" strokeWidth="1.1" />
-              <circle cx="24" cy="15" r="4.6" fill="#171226" stroke="#8F6B19" strokeWidth="1.1" />
-              <circle cx="37" cy="0" r="5" fill="#171226" stroke="#8F6B19" strokeWidth="1.1" />
-              <circle cx="23" cy="0" r="3" fill="#FFF5D7" stroke="#9A741B" strokeWidth="1" />
+              <rect x="-4" y="-12" width="12" height="24" rx="3" fill="url(#pgPadlockBrassBlade)" stroke="#5C3D1E" strokeWidth="1" />
+              <circle cx="24" cy="-15" r="13" fill="url(#pgPadlockBrassBow)" stroke="#5C3D1E" strokeWidth="1.2" />
+              <circle cx="24" cy="15" r="13" fill="url(#pgPadlockBrassBow)" stroke="#5C3D1E" strokeWidth="1.2" />
+              <circle cx="37" cy="0" r="14" fill="url(#pgPadlockBrassBow)" stroke="#5C3D1E" strokeWidth="1.2" />
+              <circle cx="14" cy="0" r="13" fill="url(#pgPadlockBrassBow)" stroke="#5C3D1E" strokeWidth="1.2" />
+              <circle cx="24" cy="0" r="10" fill="url(#pgPadlockBrassBow)" />
+              <circle cx="24" cy="-15" r="4.6" fill="#080B1D" stroke="#5C3D1E" strokeWidth="1.1" />
+              <circle cx="24" cy="15" r="4.6" fill="#080B1D" stroke="#5C3D1E" strokeWidth="1.1" />
+              <circle cx="37" cy="0" r="5" fill="#080B1D" stroke="#5C3D1E" strokeWidth="1.1" />
+              <circle cx="23" cy="0" r="3" fill="#FFF5D6" stroke="#8A5E2F" strokeWidth="1" />
             </g>
 
             {/* Padlock Body */}
             <g filter="url(#pgLockShadow)">
-              <rect x="12" y="70" width="264" height="148" rx="22" fill="url(#pgLockBodyGrad)" stroke="#8F6B19" strokeWidth="1.6" />
-              <rect x="16" y="74" width="256" height="140" rx="18" fill="none" stroke="#FFFBEB" strokeWidth="1.5" opacity="0.55" />
-              <circle cx="26" cy="84" r="3.2" fill="#9A741B" stroke="#FFF5D7" strokeWidth="0.8" />
-              <circle cx="262" cy="84" r="3.2" fill="#9A741B" stroke="#FFF5D7" strokeWidth="0.8" />
-              <circle cx="26" cy="204" r="3.2" fill="#9A741B" stroke="#FFF5D7" strokeWidth="0.8" />
-              <circle cx="262" cy="204" r="3.2" fill="#9A741B" stroke="#FFF5D7" strokeWidth="0.8" />
+              <rect x="12" y="70" width="264" height="148" rx="22" fill="url(#pgLockBodyGrad)" stroke="#5C3D1E" strokeWidth="1.8" />
+              <rect x="16" y="74" width="256" height="140" rx="18" fill="none" stroke="#FFF5D6" strokeWidth="1.4" opacity="0.58" />
+              <circle cx="26" cy="84" r="3.2" fill="#5C3D1E" stroke="#FFE8A3" strokeWidth="0.8" />
+              <circle cx="262" cy="84" r="3.2" fill="#5C3D1E" stroke="#FFE8A3" strokeWidth="0.8" />
+              <circle cx="26" cy="204" r="3.2" fill="#5C3D1E" stroke="#FFE8A3" strokeWidth="0.8" />
+              <circle cx="262" cy="204" r="3.2" fill="#5C3D1E" stroke="#FFE8A3" strokeWidth="0.8" />
             </g>
 
-            {/* Cutaway Window */}
-            <rect x="22" y="88" width="244" height="108" rx="12" fill="url(#pgLockRecess)" stroke="#6E4E10" strokeWidth="2" />
+            {/* Midnight Indigo Cutaway Window */}
+            <rect x="22" y="88" width="244" height="108" rx="12" fill="url(#pgLockRecess)" stroke="#3D2712" strokeWidth="2.2" />
             <rect
               x="22"
               y="88"
@@ -922,14 +947,14 @@ export default function EmailOtpVerification({
               rx="12"
               fill={
                 lockOutcome === "unlocked"
-                  ? "#10B981"
+                  ? "#42D99A"
                   : lockOutcome === "error"
                   ? "#F43F5E"
                   : lockOutcome === "expired"
-                  ? "#F59E0B"
+                  ? "#FFBA2B"
                   : "transparent"
               }
-              opacity={lockOutcome === "neutral" ? 0 : 0.25}
+              opacity={lockOutcome === "neutral" ? 0 : 0.24}
               style={{ transition: "fill 0.3s ease, opacity 0.3s ease" }}
             />
 
@@ -940,8 +965,8 @@ export default function EmailOtpVerification({
               width="40"
               height="104"
               rx="6"
-              fill="#F4D36A"
-              opacity={scanIndex >= 0 ? 0.16 : 0}
+              fill="#7C8AFF"
+              opacity={scanIndex >= 0 ? 0.22 : 0}
               style={{ transition: "x 0.18s ease, opacity 0.18s ease" }}
             />
 
@@ -956,13 +981,21 @@ export default function EmailOtpVerification({
 
                 return (
                   <g key={cx}>
-                    <rect x={cx - 9} y="105" width="18" height="70" rx="4" fill="#0B0914" opacity="0.85" />
-                    <text x={cx} y="102" textAnchor="middle" fill="#FFF5D7" fontSize="11" fontWeight="700">
+                    <rect x={cx - 9} y="105" width="18" height="70" rx="4" fill="#040612" stroke="#1E2656" strokeWidth="0.6" opacity="0.92" />
+                    <text
+                      x={cx}
+                      y="102"
+                      textAnchor="middle"
+                      fill="#F3F5FF"
+                      fontSize="11"
+                      fontWeight="700"
+                      style={{ fontFamily: "var(--mi-font-mono, 'JetBrains Mono', monospace)" }}
+                    >
                       {digits[i]}
                     </text>
                     <path
                       d={buildSpringPath(cx, 108, driverTop)}
-                      stroke="#D7BD75"
+                      stroke="#FFE08A"
                       strokeWidth="1.4"
                       fill="none"
                     />
@@ -989,36 +1022,36 @@ export default function EmailOtpVerification({
               y2={SHEAR_Y}
               stroke={
                 lockOutcome === "unlocked"
-                  ? "#34D399"
+                  ? "#42D99A"
                   : lockOutcome === "error"
-                  ? "#FB7185"
-                  : "#D7BD75"
+                  ? "#FF8E96"
+                  : "#FFBA2B"
               }
               strokeWidth="1.5"
               strokeDasharray="4 3"
-              opacity={lockOutcome === "unlocked" ? 1 : 0.72}
+              opacity={lockOutcome === "unlocked" ? 1 : 0.78}
               style={{ transition: "stroke 0.3s ease, opacity 0.3s ease" }}
             />
 
             {/* Inserted Key Silhouette */}
-            <path d={padlockBladePath} fill="url(#pgBrassBlade)" stroke="#8F6B19" strokeWidth="1" opacity="0.95" />
-            <path d="M26 92 H262 V106 L26 122 Z" fill="#FFFFFF" opacity="0.06" pointerEvents="none" />
+            <path d={padlockBladePath} fill="url(#pgPadlockBrassBlade)" stroke="#5C3D1E" strokeWidth="1" opacity="0.96" />
+            <path d="M26 92 H262 V106 L26 122 Z" fill="#F3F5FF" opacity="0.06" pointerEvents="none" />
           </svg>
         </div>
 
-        {/* Stage 3: Verified Seal Badge */}
+        {/* Stage 3: Verified Seal Badge (Semantic Emerald) */}
         <div className={`pg-otp-verified-layer${stageMode === "verified" ? " visible" : ""}`}>
           <div className="pg-otp-verified-badge">
             <svg width="118" height="118" viewBox="0 0 120 120" fill="none">
               <defs>
                 <radialGradient id="pgSealGrad" cx="35%" cy="28%" r="72%">
                   <stop offset="0%" stopColor="#6EE7B7" />
-                  <stop offset="35%" stopColor="#10B981" />
-                  <stop offset="85%" stopColor="#059669" />
+                  <stop offset="35%" stopColor="#42D99A" />
+                  <stop offset="80%" stopColor="#059669" />
                   <stop offset="100%" stopColor="#047857" />
                 </radialGradient>
                 <linearGradient id="pgSealGloss" x1="60" y1="12" x2="60" y2="62" gradientUnits="userSpaceOnUse">
-                  <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.5" />
+                  <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.52" />
                   <stop offset="100%" stopColor="#FFFFFF" stopOpacity="0" />
                 </linearGradient>
               </defs>
@@ -1029,7 +1062,7 @@ export default function EmailOtpVerification({
                 stroke="#A7F3D0"
                 strokeWidth="2"
               />
-              <circle cx="60" cy="60" r="41" fill="none" stroke="rgba(255,255,255,0.28)" strokeWidth="2" />
+              <circle cx="60" cy="60" r="41" fill="none" stroke="rgba(255,255,255,0.3)" strokeWidth="2" />
               <ellipse cx="60" cy="37" rx="32" ry="18" fill="url(#pgSealGloss)" />
               <path
                 className="pg-otp-check-path"

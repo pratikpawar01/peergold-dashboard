@@ -1,8 +1,114 @@
 /* ==========================================================================
-   PEERGOLD KEY-CUTTING & PIN-TUMBLER OTP VERIFICATION
-   Scoped inside .page-shell.otp-active .form-card
+   EmailOtpVerification.css — Patch #6 (Midnight Indigo × Molten Saffron)
+   Drop-in replacement for src/.../EmailOtpVerification.css
+   Theme: Midnight Indigo × Molten Saffron (v2 Refined Edition)
+   Typography: Imperial Neo (Cinzel · Plus Jakarta Sans · JetBrains Mono)
+   Inner Borders: Sculpted Antique Bronze · Backlight: Unclipped 3-Layer Halo
+   Zero -webkit-mask / mask-composite hacks -> zero VS Code CSS warnings
    ========================================================================== */
 
+@import url('https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;800&family=JetBrains+Mono:wght@500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
+
+:root {
+  /* Core Palette Fallbacks (inherits seamlessly from AdminPanel.css) */
+  --mi-bg-void: #050714;
+  --mi-bg-base: #080b1d;
+  --mi-bg-surface: #0d122b;
+  --mi-bg-elevated: #12183a;
+  --mi-bg-inset: #060919;
+
+  --mi-indigo: #4f5bff;
+  --mi-indigo-bright: #7c8aff;
+  --mi-saffron: #ffba2b;
+  --mi-saffron-deep: #d47b00;
+  --mi-saffron-soft: #ffe08a;
+
+  /* Typography — Imperial Neo */
+  --mi-font-display: 'Cinzel', Georgia, serif;
+  --mi-font-body: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  --mi-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+  /* Ink Hierarchy */
+  --mi-ink: #f3f5ff;
+  --mi-ink-soft: #c9d0ec;
+  --mi-ink-muted: #8a94bd;
+  --mi-ink-dim: #68729a;
+
+  /* Sculpted Dark Inner Borders — Antique Bronze */
+  --mi-border-bronze: #5c3d1e;
+  --mi-border-bronze-deep: #3d2712;
+  --mi-border-bronze-hi: #8a5e2f;
+
+  /* Semantic Status Colors */
+  --mi-green: #42d99a;
+  --mi-green-deep: #059669;
+  --mi-green-bg: rgba(16, 62, 46, 0.72);
+  --mi-red: #ff8e96;
+  --mi-red-strong: #f43f5e;
+  --mi-red-bg: rgba(74, 22, 31, 0.76);
+  --mi-amber-bg: rgba(66, 40, 10, 0.76);
+
+  /* Backlight Halo Tuning */
+  --mi-halo-spread: -10px;
+  --mi-halo-blur: 22px;
+  --mi-halo-opacity: 0.72;
+}
+
+/* --------------------------------------------------------------------------
+   Outer OTP Auth Card — Unclipped 3-Layer Backlight Halo Engine
+   Scoped strictly to .page-shell.otp-active .form-card so other auth cards
+   keep their existing styles untouched.
+   -------------------------------------------------------------------------- */
+.page-shell.otp-active .form-card {
+  position: relative;
+  isolation: isolate;
+  overflow: visible !important;
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  z-index: 0;
+}
+
+.page-shell.otp-active .form-card::before {
+  content: '';
+  position: absolute;
+  inset: var(--mi-halo-spread, -10px);
+  z-index: -2;
+  border-radius: 28px;
+  background:
+    radial-gradient(64% 58% at 14% 10%, rgba(79, 91, 255, 0.50) 0%, transparent 66%),
+    radial-gradient(60% 54% at 86% 90%, rgba(255, 186, 43, 0.36) 0%, transparent 66%);
+  filter: blur(var(--mi-halo-blur, 22px));
+  opacity: var(--mi-halo-opacity, 0.72);
+  pointer-events: none;
+  transition: opacity 0.28s ease, filter 0.28s ease;
+}
+
+.page-shell.otp-active .form-card:hover::before {
+  opacity: 0.94;
+  filter: blur(26px);
+}
+
+.page-shell.otp-active .form-card::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  border: 1.5px solid transparent;
+  background:
+    linear-gradient(155deg, rgba(16, 22, 54, 0.97) 0%, rgba(8, 11, 29, 0.99) 100%) padding-box,
+    linear-gradient(135deg, rgba(79, 91, 255, 0.88), var(--mi-border-bronze-hi, #8a5e2f) 48%, rgba(255, 186, 43, 0.88)) border-box;
+  box-shadow:
+    inset 0 0 0 1px var(--mi-border-bronze-deep, #3d2712),
+    inset 0 1px 0 rgba(255, 224, 138, 0.16),
+    0 24px 60px -18px rgba(2, 4, 14, 0.92);
+  pointer-events: none;
+}
+
+/* --------------------------------------------------------------------------
+   OTP Shell & Typography
+   -------------------------------------------------------------------------- */
 .pg-otp-shell {
   position: relative;
   width: 100%;
@@ -10,32 +116,39 @@
   flex-direction: column;
   align-items: center;
   text-align: center;
-  color: #f5f0df;
+  color: var(--mi-ink, #f3f5ff);
+  font-family: var(--mi-font-body, 'Plus Jakarta Sans', system-ui, sans-serif);
 }
 
-/* Top-right audio toggle */
+/* Top-right audio toggle (z-index > canvas so clicks are never shadowed) */
 .pg-otp-sound-btn {
   position: absolute;
   top: -6px;
   right: -4px;
-  width: 34px;
-  height: 34px;
+  z-index: 35;
+  width: 35px;
+  height: 35px;
   border-radius: 10px;
-  background: rgba(255, 245, 215, 0.05);
-  border: 1px solid rgba(205, 180, 112, 0.25);
-  color: #d7bd75;
+  background: linear-gradient(145deg, rgba(18, 24, 58, 0.94), rgba(10, 14, 34, 0.96));
+  border: 1.5px solid var(--mi-border-bronze, #5c3d1e);
+  color: var(--mi-saffron-soft, #ffe08a);
   display: grid;
   place-items: center;
   cursor: pointer;
-  transition: background 0.18s ease, border-color 0.18s ease, color 0.18s ease;
+  box-shadow: inset 0 1px 0 rgba(255, 224, 138, 0.12);
+  transition: background 0.18s ease, border-color 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
 }
+
 .pg-otp-sound-btn:hover {
-  background: rgba(212, 175, 55, 0.14);
-  border-color: rgba(244, 211, 106, 0.5);
-  color: #fff5d7;
+  background: linear-gradient(145deg, rgba(79, 91, 255, 0.24), rgba(255, 186, 43, 0.16));
+  border-color: var(--mi-saffron, #ffba2b);
+  color: var(--mi-ink, #f3f5ff);
+  box-shadow: 0 0 16px -4px rgba(255, 186, 43, 0.55);
 }
+
 .pg-otp-sound-btn.muted {
-  color: #8f8978;
+  color: var(--mi-ink-dim, #68729a);
+  border-color: var(--mi-border-bronze-deep, #3d2712);
 }
 
 /* Top security pill */
@@ -43,40 +156,50 @@
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  padding: 5px 12px;
+  padding: 5px 13px;
   margin-bottom: 14px;
   border-radius: 999px;
-  background: rgba(212, 175, 55, 0.1);
-  border: 1px solid rgba(212, 175, 55, 0.34);
-  color: #f4d36a;
-  font-size: 10.5px;
-  font-weight: 800;
-  letter-spacing: 0.08em;
+  background: linear-gradient(115deg, rgba(79, 91, 255, 0.16), rgba(255, 186, 43, 0.14));
+  border: 1px solid var(--mi-border-bronze-hi, #8a5e2f);
+  color: var(--mi-saffron-soft, #ffe08a);
+  font: 700 10px var(--mi-font-mono, 'JetBrains Mono', monospace);
+  letter-spacing: 0.1em;
+  box-shadow: 0 0 18px -6px rgba(255, 186, 43, 0.42);
+}
+
+.pg-otp-pill svg {
+  color: var(--mi-saffron, #ffba2b);
 }
 
 .pg-otp-heading {
   margin: 0 0 8px;
-  color: #fff5d7 !important;
-  font-family: "Manrope", "Poppins", sans-serif;
+  color: var(--mi-ink, #f3f5ff) !important;
+  font-family: var(--mi-font-display, 'Cinzel', Georgia, serif);
   font-size: 26px;
-  font-weight: 800;
-  letter-spacing: -0.02em;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-shadow: 0 2px 18px rgba(79, 91, 255, 0.32);
 }
 
 .pg-otp-sub {
-  max-width: 350px;
+  max-width: 356px;
   margin: 0 0 16px;
-  color: #bdb8aa;
+  color: var(--mi-ink-muted, #8a94bd);
   font-size: 13px;
   line-height: 1.55;
 }
+
 .pg-otp-sub strong {
-  color: #f4d36a;
-  font-weight: 700;
+  color: var(--mi-saffron-soft, #ffe08a);
+  font-family: var(--mi-font-mono, 'JetBrains Mono', monospace);
+  font-size: 12px;
+  font-weight: 600;
   overflow-wrap: anywhere;
 }
 
-/* PEERGOLD countdown bar */
+/* --------------------------------------------------------------------------
+   Countdown Timer Bar (Sculpted Antique Bronze Frame)
+   -------------------------------------------------------------------------- */
 .pg-otp-timer-bar {
   width: 100%;
   display: flex;
@@ -85,26 +208,43 @@
   padding: 10px 15px;
   margin-bottom: 18px;
   border-radius: 13px;
-  background: rgba(12, 10, 22, 0.65);
-  border: 1px solid rgba(205, 180, 112, 0.26);
-}
-.pg-otp-timer-label {
-  color: #b9aa7b;
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: 1.5px;
-}
-.pg-otp-timer-bar strong {
-  color: #f4d36a;
-  font-size: 18px;
-  font-weight: 800;
-  font-variant-numeric: tabular-nums;
-}
-.pg-otp-timer-bar strong.low {
-  color: #fb7185;
+  background: linear-gradient(135deg, rgba(6, 9, 25, 0.92), rgba(13, 18, 43, 0.88));
+  border: 1.5px solid var(--mi-border-bronze, #5c3d1e);
+  box-shadow:
+    inset 0 0 0 1px var(--mi-border-bronze-deep, #3d2712),
+    inset 0 2px 6px rgba(0, 0, 0, 0.45),
+    0 0 20px -12px rgba(79, 91, 255, 0.42);
 }
 
-/* Interactive Key-Cutting & Lock Stage */
+.pg-otp-timer-label {
+  color: var(--mi-ink-soft, #c9d0ec);
+  font: 700 10px var(--mi-font-body, 'Plus Jakarta Sans', sans-serif);
+  letter-spacing: 1.6px;
+}
+
+.pg-otp-timer-bar strong {
+  color: var(--mi-saffron, #ffba2b);
+  font: 700 18px var(--mi-font-mono, 'JetBrains Mono', monospace);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+  text-shadow: 0 0 14px rgba(255, 186, 43, 0.35);
+}
+
+.pg-otp-timer-bar strong.low {
+  color: var(--mi-red, #ff8e96);
+  text-shadow: 0 0 14px rgba(244, 63, 94, 0.55);
+  animation: pgTimerPulse 1.15s ease-in-out infinite;
+}
+
+@keyframes pgTimerPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.62; }
+}
+
+/* --------------------------------------------------------------------------
+   Interactive Key-Cutting & Lock Stage
+   Geometry strictly matches SLOT_X [34,78,122,166,210,254] on 346×238 viewBox
+   -------------------------------------------------------------------------- */
 .pg-otp-stage {
   position: relative;
   width: 100%;
@@ -133,6 +273,7 @@
   z-index: 12;
   transition: opacity 0.3s ease, transform 0.3s ease;
 }
+
 .pg-otp-inputs-layer.hidden {
   opacity: 0;
   pointer-events: none;
@@ -147,7 +288,7 @@
   margin-left: 3.47%;
 }
 
-/* High specificity to override generic .page-shell input rules */
+/* High specificity overrides generic .page-shell input rules */
 .page-shell.otp-active .pg-otp-digit {
   width: 100% !important;
   min-width: 0 !important;
@@ -155,41 +296,73 @@
   height: 50px !important;
   padding: 0 !important;
   border-radius: 12px !important;
-  border: 1.5px solid rgba(205, 180, 112, 0.38) !important;
-  background: rgba(12, 10, 22, 0.85) !important;
-  color: #fff5d7 !important;
+  border: 1.5px solid var(--mi-border-bronze, #5c3d1e) !important;
+  background: var(--mi-bg-inset, #060919) !important;
+  color: var(--mi-ink, #f3f5ff) !important;
+  color-scheme: dark;
   text-align: center !important;
+  font-family: var(--mi-font-mono, 'JetBrains Mono', monospace) !important;
   font-size: 21px !important;
-  font-weight: 800 !important;
+  font-weight: 700 !important;
+  font-variant-numeric: tabular-nums;
   line-height: 1 !important;
   outline: none !important;
-  caret-color: #f4d36a !important;
-  transition: border-color 0.18s ease, box-shadow 0.18s ease, background 0.18s ease, transform 0.15s ease !important;
-}
-.page-shell.otp-active .pg-otp-digit:focus {
-  border-color: #f4d36a !important;
-  background: rgba(104, 76, 160, 0.24) !important;
-  box-shadow: 0 0 0 3.5px rgba(212, 175, 55, 0.22) !important;
-  transform: translateY(-1.5px);
-}
-.page-shell.otp-active .pg-otp-digit.filled {
-  border-color: rgba(244, 211, 106, 0.72) !important;
-  background: rgba(104, 76, 160, 0.2) !important;
-}
-.page-shell.otp-active .pg-otp-digit.error {
-  border-color: #f43f5e !important;
-  background: rgba(244, 63, 94, 0.15) !important;
-  color: #fda4af !important;
-  box-shadow: 0 0 0 3px rgba(244, 63, 94, 0.2) !important;
-}
-.page-shell.otp-active .pg-otp-digit.expired {
-  border-color: #f59e0b !important;
-  background: rgba(245, 158, 11, 0.15) !important;
-  color: #fde68a !important;
-  box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.2) !important;
+  caret-color: var(--mi-saffron, #ffba2b) !important;
+  box-shadow:
+    inset 0 0 0 1px var(--mi-border-bronze-deep, #3d2712),
+    inset 0 2px 7px rgba(0, 0, 0, 0.52) !important;
+  transition:
+    border-color 0.18s ease,
+    box-shadow 0.18s ease,
+    background 0.18s ease,
+    transform 0.15s ease !important;
 }
 
-/* Key SVG layer */
+.page-shell.otp-active .pg-otp-digit:focus {
+  border-color: var(--mi-saffron, #ffba2b) !important;
+  background: linear-gradient(155deg, rgba(79, 91, 255, 0.24), rgba(18, 24, 58, 0.94)) !important;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 224, 138, 0.22),
+    0 0 0 3px rgba(255, 186, 43, 0.22),
+    0 0 20px -4px rgba(79, 91, 255, 0.62) !important;
+  transform: translateY(-1.5px);
+}
+
+.page-shell.otp-active .pg-otp-digit.filled {
+  border-color: var(--mi-border-bronze-hi, #8a5e2f) !important;
+  background: linear-gradient(155deg, rgba(79, 91, 255, 0.18), rgba(40, 27, 12, 0.78)) !important;
+  color: var(--mi-saffron-soft, #ffe08a) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 224, 138, 0.18),
+    0 0 14px -5px rgba(255, 186, 43, 0.42) !important;
+}
+
+.page-shell.otp-active .pg-otp-digit.error {
+  border-color: var(--mi-red-strong, #f43f5e) !important;
+  background: var(--mi-red-bg, rgba(74, 22, 31, 0.76)) !important;
+  color: #ffd3d6 !important;
+  box-shadow:
+    0 0 0 3px rgba(244, 63, 94, 0.22),
+    0 0 16px -4px rgba(244, 63, 94, 0.45) !important;
+}
+
+.page-shell.otp-active .pg-otp-digit.expired {
+  border-color: var(--mi-saffron, #ffba2b) !important;
+  background: var(--mi-amber-bg, rgba(66, 40, 10, 0.76)) !important;
+  color: var(--mi-saffron-soft, #ffe08a) !important;
+  box-shadow:
+    0 0 0 3px rgba(255, 186, 43, 0.22),
+    0 0 16px -4px rgba(255, 186, 43, 0.42) !important;
+}
+
+.page-shell.otp-active .pg-otp-digit:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+
+/* --------------------------------------------------------------------------
+   SVG Layers (Key Cutting, Cutaway Padlock, Verified Seal)
+   -------------------------------------------------------------------------- */
 .pg-otp-key-svg {
   position: absolute;
   inset: 0;
@@ -199,12 +372,12 @@
   z-index: 10;
   transition: opacity 0.35s ease, transform 0.35s ease;
 }
+
 .pg-otp-key-svg.hidden {
   opacity: 0;
   pointer-events: none;
 }
 
-/* Padlock layer */
 .pg-otp-padlock-layer {
   position: absolute;
   inset: 0;
@@ -215,19 +388,26 @@
   opacity: 0;
   transform: scale(0.86);
   pointer-events: none;
-  transition: opacity 0.4s cubic-bezier(0.22, 1, 0.36, 1), transform 0.45s cubic-bezier(0.22, 1.15, 0.36, 1);
+  transition:
+    opacity 0.4s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.45s cubic-bezier(0.22, 1.15, 0.36, 1);
 }
+
 .pg-otp-padlock-layer svg {
   width: 100%;
   height: 100%;
+  overflow: visible;
 }
+
 .pg-otp-padlock-layer.visible {
   opacity: 1;
   transform: scale(1);
 }
+
 .pg-otp-padlock-layer.shake {
   animation: pgLockShake 0.46s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
 }
+
 @keyframes pgLockShake {
   10%, 90% { transform: translateX(-3px); }
   20%, 80% { transform: translateX(5px); }
@@ -239,13 +419,16 @@
   transition: transform 0.55s cubic-bezier(0.34, 1.56, 0.64, 1);
   transform-origin: 144px 74px;
 }
+
 .pg-otp-padlock-layer.unlocked .pg-otp-shackle {
   transform: translateY(-22px) rotate(-6deg);
 }
+
 .pg-otp-lock-bow {
   transition: transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1);
   transform-origin: 282px 150px;
 }
+
 .pg-otp-padlock-layer.unlocked .pg-otp-lock-bow {
   transform: scaleY(0.84) rotate(8deg);
 }
@@ -262,31 +445,43 @@
   opacity: 0;
   transform: scale(0.5);
   pointer-events: none;
-  transition: opacity 0.4s ease, transform 0.6s cubic-bezier(0.34, 1.56, 0.64, 1);
+  transition:
+    opacity 0.4s ease,
+    transform 0.6s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
+
 .pg-otp-verified-layer.visible {
   opacity: 1;
   transform: scale(1);
 }
+
 .pg-otp-verified-badge {
-  filter: drop-shadow(0 14px 28px rgba(16, 185, 129, 0.42));
+  filter: drop-shadow(0 14px 30px rgba(66, 217, 154, 0.45));
 }
+
 .pg-otp-check-path {
   stroke-dasharray: 64;
   stroke-dashoffset: 64;
   transition: stroke-dashoffset 0.55s cubic-bezier(0.22, 1, 0.36, 1) 0.16s;
 }
+
 .pg-otp-verified-layer.visible .pg-otp-check-path {
   stroke-dashoffset: 0;
 }
+
 .pg-otp-verified-label {
   margin-top: 10px;
+  font-family: var(--mi-font-display, 'Cinzel', Georgia, serif);
   font-size: 16px;
-  font-weight: 800;
-  color: #34d399;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--mi-green, #42d99a);
+  text-shadow: 0 0 18px rgba(66, 217, 154, 0.45);
 }
 
-/* Helper status line */
+/* --------------------------------------------------------------------------
+   Helper Status Line
+   -------------------------------------------------------------------------- */
 .pg-otp-helper {
   display: inline-flex;
   align-items: center;
@@ -294,116 +489,150 @@
   gap: 7px;
   min-height: 22px;
   margin-bottom: 16px;
-  color: #bdb8aa;
+  color: var(--mi-ink-muted, #8a94bd);
   font-size: 12.5px;
   font-weight: 500;
   transition: color 0.25s ease;
 }
+
 .pg-otp-helper.error {
-  color: #fda4af;
-  font-weight: 600;
-}
-.pg-otp-helper.expired {
-  color: #fde68a;
-  font-weight: 600;
-}
-.pg-otp-helper.success {
-  color: #34d399;
+  color: var(--mi-red, #ff8e96);
   font-weight: 600;
 }
 
-/* Primary CTA button */
+.pg-otp-helper.expired {
+  color: var(--mi-saffron-soft, #ffe08a);
+  font-weight: 600;
+}
+
+.pg-otp-helper.success {
+  color: var(--mi-green, #42d99a);
+  font-weight: 600;
+}
+
+/* --------------------------------------------------------------------------
+   Primary CTA Button
+   -------------------------------------------------------------------------- */
 .pg-otp-verify-btn {
   width: 100%;
   min-height: 49px;
   border-radius: 13px;
-  border: 1px solid rgba(205, 180, 112, 0.22);
-  background: rgba(255, 245, 215, 0.05);
-  color: #8f8978;
-  font-family: inherit;
-  font-size: 14px;
+  border: 1.5px solid var(--mi-border-bronze, #5c3d1e);
+  background: rgba(13, 18, 43, 0.72);
+  color: var(--mi-ink-dim, #68729a);
+  font-family: var(--mi-font-body, 'Plus Jakarta Sans', sans-serif);
+  font-size: 13.5px;
   font-weight: 700;
+  letter-spacing: 0.02em;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 9px;
   cursor: not-allowed;
-  transition: transform 0.18s ease, box-shadow 0.2s ease, background 0.2s ease, color 0.2s ease;
+  transition:
+    transform 0.18s ease,
+    box-shadow 0.2s ease,
+    background 0.2s ease,
+    border-color 0.2s ease,
+    color 0.2s ease;
 }
+
 .pg-otp-verify-btn.ready {
-  border-color: transparent;
-  background: linear-gradient(135deg, #f4d36a 0%, #d4af37 60%, #a77b16 100%);
-  color: #17120a;
-  box-shadow: 0 10px 26px rgba(212, 175, 55, 0.28);
+  border-color: rgba(255, 224, 138, 0.58);
+  background: linear-gradient(125deg, var(--mi-saffron-soft, #ffe08a) 0%, var(--mi-saffron, #ffba2b) 50%, var(--mi-saffron-deep, #d47b00) 100%);
+  color: #160f04;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.4),
+    0 10px 28px -6px rgba(255, 186, 43, 0.48),
+    0 0 24px -8px rgba(79, 91, 255, 0.42);
   cursor: pointer;
 }
+
 .pg-otp-verify-btn.ready:hover {
   transform: translateY(-1.5px);
-  box-shadow: 0 13px 30px rgba(212, 175, 55, 0.36);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.5),
+    0 14px 34px -6px rgba(255, 186, 43, 0.65),
+    0 0 28px -6px rgba(79, 91, 255, 0.55);
 }
+
 .pg-otp-verify-btn.verifying {
-  background: rgba(212, 175, 55, 0.14);
-  border-color: rgba(244, 211, 106, 0.4);
-  color: #f4d36a;
+  background: linear-gradient(120deg, rgba(79, 91, 255, 0.22), rgba(255, 186, 43, 0.16));
+  border-color: var(--mi-border-bronze-hi, #8a5e2f);
+  color: var(--mi-saffron-soft, #ffe08a);
+  box-shadow: 0 0 22px -8px rgba(79, 91, 255, 0.52);
   cursor: default;
 }
+
 .pg-otp-verify-btn.verifying-success,
 .pg-otp-verify-btn.success {
-  border-color: transparent;
-  background: linear-gradient(135deg, #10b981 0%, #059669 100%);
-  color: #ffffff;
-  box-shadow: 0 10px 26px rgba(16, 185, 129, 0.38);
-  cursor: pointer;
-}
-.pg-otp-verify-btn.error {
-  background: rgba(244, 63, 94, 0.16);
-  border-color: rgba(244, 63, 94, 0.42);
-  color: #fda4af;
+  border-color: rgba(167, 243, 208, 0.48);
+  background: linear-gradient(135deg, #42d99a 0%, #10b981 52%, var(--mi-green-deep, #059669) 100%);
+  color: #041d14;
+  box-shadow: 0 10px 28px -4px rgba(66, 217, 154, 0.46);
   cursor: default;
 }
+
+.pg-otp-verify-btn.error {
+  background: var(--mi-red-bg, rgba(74, 22, 31, 0.76));
+  border-color: rgba(244, 63, 94, 0.52);
+  color: #ffd3d6;
+  box-shadow: 0 0 20px -8px rgba(244, 63, 94, 0.45);
+  cursor: default;
+}
+
 .pg-otp-verify-btn.expired {
-  background: rgba(245, 158, 11, 0.16);
-  border-color: rgba(245, 158, 11, 0.42);
-  color: #fde68a;
+  background: var(--mi-amber-bg, rgba(66, 40, 10, 0.76));
+  border-color: var(--mi-border-bronze-hi, #8a5e2f);
+  color: var(--mi-saffron-soft, #ffe08a);
+  box-shadow: 0 0 20px -8px rgba(255, 186, 43, 0.4);
   cursor: default;
 }
 
 .pg-otp-spinner {
   width: 16px;
   height: 16px;
-  border: 2.5px solid rgba(244, 211, 106, 0.28);
-  border-top-color: #f4d36a;
+  border: 2.5px solid rgba(255, 224, 138, 0.28);
+  border-top-color: var(--mi-saffron, #ffba2b);
   border-radius: 50%;
   animation: pgOtpSpin 0.72s linear infinite;
 }
+
 @keyframes pgOtpSpin {
   to { transform: rotate(360deg); }
 }
 
-/* Back button */
+/* --------------------------------------------------------------------------
+   Back Link Button
+   -------------------------------------------------------------------------- */
 .pg-otp-back-btn {
   margin-top: 14px;
   padding: 6px 12px;
   border: 0;
   background: transparent;
-  color: #c8b779;
-  font-family: inherit;
+  color: var(--mi-ink-soft, #c9d0ec);
+  font-family: var(--mi-font-body, 'Plus Jakarta Sans', sans-serif);
   font-size: 12.5px;
   font-weight: 600;
   display: inline-flex;
   align-items: center;
   gap: 6px;
   cursor: pointer;
-  transition: color 0.15s ease;
+  transition: color 0.16s ease, text-shadow 0.16s ease;
 }
+
 .pg-otp-back-btn:hover {
-  color: #f4d77a;
+  color: var(--mi-saffron-soft, #ffe08a);
+  text-shadow: 0 0 12px rgba(255, 186, 43, 0.35);
   text-decoration: underline;
 }
 
+/* --------------------------------------------------------------------------
+   Responsive Breakpoint
+   -------------------------------------------------------------------------- */
 @media (max-width: 440px) {
   .pg-otp-heading {
-    font-size: 23px;
+    font-size: 22px;
   }
   .page-shell.otp-active .pg-otp-digit {
     min-height: 44px !important;

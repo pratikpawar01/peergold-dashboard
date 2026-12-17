@@ -39,13 +39,13 @@ export default function AdminPanel() {
       if (master || departments.includes("reports")) tasks.push(["overview", `${API}/admin/overview`]);
       if (master || departments.includes("members")) tasks.push(["members", `${API}/admin/members`]);
       if (master || departments.includes("ph_requests")) tasks.push(["ph", `${API}/admin/ph-requests`]);
-      const results = await Promise.all(tasks.map(async ([key,url]) => {
+      const results = await Promise.all(tasks.map(async ([key, url]) => {
         const response = await fetch(url, { headers: adminHeaders() });
         const data = await response.json().catch(() => ({}));
         if (!response.ok || !data.success) throw new Error(data.message || `Admin API request failed (${response.status}).`);
-        return [key,data];
+        return [key, data];
       }));
-      for (const [key,data] of results) {
+      for (const [key, data] of results) {
         if (key === "overview") setStats(data.stats);
         if (key === "members") setMembers(data.members);
         if (key === "ph") setRequests(data.requests);
@@ -59,12 +59,16 @@ export default function AdminPanel() {
     if (!admin) return;
     loadData();
     if (admin.role !== "master_admin" && admin.role !== "admin") {
-      const order = [["reports","Overview"],["members","User Management"],["pin_management","PIN Management"],["ph_requests","PH History"],
-  ["link_swap","Link Swap Management"],["system_wallet","System ID & Wallet"],["treasury","Treasury"],["system_settings","System Settings"]];
+      const order = [
+        ["reports", "Overview"], ["members", "User Management"], ["pin_management", "PIN Management"],
+        ["ph_requests", "PH History"], ["link_swap", "Link Swap Management"],
+        ["system_wallet", "System ID & Wallet"], ["treasury", "Treasury"], ["system_settings", "System Settings"]
+      ];
       const first = order.find(([key]) => admin.departments?.includes(key));
       if (first) setPage(first[1]);
     }
   }, [admin]);
+
   useEffect(() => {
     if (admin && (admin.role === "master_admin" || admin.role === "admin" || admin.departments?.includes("treasury"))) {
       fetch(`${API}/admin/treasury`, { headers: adminHeaders() }).then(r => r.json()).then(d => { if (d.success) setTreasury(d.treasury); }).catch(() => {});
@@ -120,8 +124,8 @@ export default function AdminPanel() {
   ), [members, search]);
 
   if (!admin) return (
-    <main className="pg-admin-login">
-      <form className="pg-admin-login-card" onSubmit={handleLogin}>
+    <main className="pg-admin-login" data-theme="midnight-indigo" data-border="antique-bronze">
+      <form className="pg-admin-login-card pg-bl-section pg-bl-accent" onSubmit={handleLogin}>
         <div className="pg-admin-logo"><ShieldCheck size={25}/></div>
         <p className="pg-admin-kicker">PEERGOLD CONTROL CENTRE</p>
         <h1>Admin Portal</h1>
@@ -151,11 +155,12 @@ export default function AdminPanel() {
     { name: "Admin Roles Workspace", icon: UserPlus, department: "admin_roles", masterOnly: true },
     { name: "System Settings", icon: Settings, department: "system_settings" }
   ];
-  const navItems = allNavItems.filter(item => admin.role === "master_admin" || admin.role === "admin" || admin.departments?.includes(item.department));
+  const isMaster = admin.role === "master_admin" || admin.role === "admin";
+  const navItems = allNavItems.filter(item => item.masterOnly ? isMaster : (isMaster || admin.departments?.includes(item.department)));
 
   return (
-    <div className="pg-admin-shell">
-      <aside className="pg-admin-sidebar">
+    <div className="pg-admin-shell" data-theme="midnight-indigo" data-border="antique-bronze">
+      <aside className="pg-admin-sidebar pg-bl-sidebar">
         <div className="pg-admin-brand"><span className="pg-admin-brand-mark">P</span><div><b>PEER<span>GOLD</span></b><small>ADMIN CONSOLE</small></div></div>
         <div className="pg-admin-nav-label">WORKSPACE</div>
         <nav>{navItems.map(item => {
@@ -166,15 +171,15 @@ export default function AdminPanel() {
       </aside>
 
       <main className="pg-admin-main">
-        <header className="pg-admin-topbar">
+        <header className="pg-admin-topbar pg-bl-topbar">
           <div><span className="pg-admin-mobile-brand">PEERGOLD / </span><b>{page}</b><small>Manage your platform operations</small></div>
-          <div className="pg-admin-top-right"><span className="pg-admin-mode">DEVELOPMENT MODE</span><button className="pg-admin-icon"><Bell size={18}/></button><div className="pg-admin-avatar">PA</div><div className="pg-admin-admin-name"><b>{admin.name || "Administrator"}</b><small>{admin.role === "master_admin" || admin.role === "admin" ? "Master administrator" : "Department administrator"}</small></div><button className="pg-admin-icon" onClick={logout}><LogOut size={17}/></button></div>
+          <div className="pg-admin-top-right"><span className="pg-admin-mode">DEVELOPMENT MODE</span><button className="pg-admin-icon"><Bell size={18}/></button><div className="pg-admin-avatar">PA</div><div className="pg-admin-admin-name"><b>{admin.name || "Administrator"}</b><small>{isMaster ? "Master administrator" : "Department administrator"}</small></div><button className="pg-admin-icon" onClick={logout}><LogOut size={17}/></button></div>
         </header>
 
         {error && <div className="pg-admin-alert">{error}<button onClick={() => setError("")}><X size={15}/></button></div>}
 
         {page === "Overview" && <>
-          <section className="pg-admin-welcome"><div><p className="pg-admin-kicker">OVERVIEW / DASHBOARD</p><h1>Good to see you, Admin.</h1><p>Here's what's happening across your PEERGOLD simulator today.</p></div><button onClick={loadData} className="pg-admin-outline">↻ Refresh data</button></section>
+          <section className="pg-admin-welcome pg-bl-header-band"><div><p className="pg-admin-kicker">OVERVIEW / DASHBOARD</p><h1>Good to see you, Admin.</h1><p>Here's what's happening across your PEERGOLD simulator today.</p></div><button onClick={loadData} className="pg-admin-outline">↻ Refresh data</button></section>
           <section className="pg-admin-stat-grid">
             <Stat icon={Users} label="Total Members" value={stats?.totalMembers ?? "—"} note="Registered simulator users"/>
             <Stat icon={UserCheck} label="Active Members" value={stats?.activeMembers ?? "—"} note="Accounts currently active" trend="positive"/>
@@ -182,9 +187,9 @@ export default function AdminPanel() {
             <Stat icon={Clock3} label="Pending PH" value={stats?.pendingPH ?? "0"} note="Awaiting admin action" accent/>
           </section>
           <section className="pg-admin-panel-grid">
-            <div className="pg-admin-panel"><div className="pg-admin-panel-head"><div><h3>Recent Members</h3><p>Latest accounts registered in the simulator</p></div><button onClick={() => setPage("User Management")}>View all <ArrowUpRight size={15}/></button></div>
-              <MemberTable members={(stats?.recentMembers || []).slice(0,5)} compact onToggle={updateMemberStatus}/></div>
-            <div className="pg-admin-panel pg-admin-quick"><div className="pg-admin-panel-head"><div><h3>Platform Snapshot</h3><p>Current development environment</p></div></div>
+            <div className="pg-admin-panel pg-bl-section"><div className="pg-admin-panel-head"><div><h3>Recent Members</h3><p>Latest accounts registered in the simulator</p></div><button onClick={() => setPage("User Management")}>View all <ArrowUpRight size={15}/></button></div>
+              <MemberTable members={(stats?.recentMembers || []).slice(0, 5)} compact onToggle={updateMemberStatus}/></div>
+            <div className="pg-admin-panel pg-admin-quick pg-bl-section pg-bl-accent-indigo"><div className="pg-admin-panel-head"><div><h3>Platform Snapshot</h3><p>Current development environment</p></div></div>
               <div className="pg-admin-snapshot"><span>System mode</span><b className="pg-admin-green">SIMULATION</b></div>
               <div className="pg-admin-snapshot"><span>Data storage</span><b>Neon PostgreSQL</b></div>
               <div className="pg-admin-snapshot"><span>Pending withdrawals</span><b>{stats?.pendingWithdrawals ?? 0}</b></div>
@@ -194,9 +199,8 @@ export default function AdminPanel() {
           </section>
         </>}
 
-        {page === "User Management" && <UserManagementWorkspace members={filteredMembers} search={search} setSearch={setSearch} onToggle={updateMemberStatus} onRefresh={loadData}/>} 
+        {page === "User Management" && <UserManagementWorkspace members={filteredMembers} search={search} setSearch={setSearch} onToggle={updateMemberStatus} onRefresh={loadData}/>}
         {page === "User Income Details" && <IncomeWorkspace/>}
-
         {page === "PIN Management" && <SystemPinWorkspace/>}
         {page === "System ID & Wallet" && <SystemWalletWorkspace/>}
         {page === "PH History" && <PHHistoryWorkspace/>}
@@ -213,38 +217,42 @@ export default function AdminPanel() {
 
 function downloadReport(path, filename) {
   return fetch(`${API}${path}`, { headers: adminHeaders() }).then(async response => {
-    if (!response.ok) { const d=await response.json().catch(()=>({})); throw new Error(d.message||"Report download failed."); }
-    const blob=await response.blob(); const url=window.URL.createObjectURL(blob); const a=document.createElement("a"); a.href=url; a.download=filename; a.click(); window.URL.revokeObjectURL(url);
+    if (!response.ok) { const d = await response.json().catch(() => ({})); throw new Error(d.message || "Report download failed."); }
+    const blob = await response.blob(); const url = window.URL.createObjectURL(blob); const a = document.createElement("a"); a.href = url; a.download = filename; a.click(); window.URL.revokeObjectURL(url);
   });
 }
-function DateSearchBar({search,setSearch,from,setFrom,to,setTo,onRefresh,onDownload,placeholder}) {
-  return <div className="pg-admin-toolbar pg-admin-report-toolbar"><div className="pg-admin-search"><Search size={17}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder={placeholder}/></div><label className="pg-admin-date"><CalendarDays size={15}/><input type="date" value={from} onChange={e=>setFrom(e.target.value)} aria-label="From date"/></label><label className="pg-admin-date"><CalendarDays size={15}/><input type="date" value={to} onChange={e=>setTo(e.target.value)} aria-label="To date"/></label><button className="pg-admin-outline" onClick={onRefresh}>Refresh</button><button className="pg-admin-download" onClick={onDownload}><Download size={15}/> Download CSV</button></div>
+
+function DateSearchBar({ search, setSearch, from, setFrom, to, setTo, onRefresh, onDownload, placeholder }) {
+  return <div className="pg-admin-toolbar pg-admin-report-toolbar"><div className="pg-admin-search"><Search size={17}/><input value={search} onChange={e => setSearch(e.target.value)} placeholder={placeholder}/></div><label className="pg-admin-date"><CalendarDays size={15}/><input type="date" value={from} onChange={e => setFrom(e.target.value)} aria-label="From date"/></label><label className="pg-admin-date"><CalendarDays size={15}/><input type="date" value={to} onChange={e => setTo(e.target.value)} aria-label="To date"/></label><button className="pg-admin-outline" onClick={onRefresh}>Refresh</button><button className="pg-admin-download" onClick={onDownload}><Download size={15}/> Download CSV</button></div>;
 }
-function UserManagementWorkspace({members,search,setSearch,onToggle,onRefresh}) {
-  const [from,setFrom]=useState(""); const [to,setTo]=useState("");
-  const visible=members.filter(m=>(!from||new Date(m.createdAt)>=new Date(`${from}T00:00:00`))&&(!to||new Date(m.createdAt)<new Date(`${to}T23:59:59`)));
-  return <section className="pg-admin-panel pg-admin-full-panel pg-admin-glow-blue"><div className="pg-admin-panel-head"><div><p className="pg-admin-kicker">USER MANAGEMENT / DIRECTORY</p><h2>Member Directory</h2><p>SP User ID, sponsor relationship, joining details and account controls.</p></div><span className="pg-admin-count">{visible.length} members</span></div><DateSearchBar search={search} setSearch={setSearch} from={from} setFrom={setFrom} to={to} setTo={setTo} onRefresh={onRefresh} onDownload={()=>downloadReport(`/admin/members/export.csv?search=${encodeURIComponent(search)}&from=${from}&to=${to}`,'peergold-user-report.csv').catch(()=>{})} placeholder="Search username, SP ID, sponsor..."/><div className="pg-admin-table-wrap"><table><thead><tr><th>Username / Email</th><th>SP User ID</th><th>Sponsor Name / ID</th><th>Joining Date & Time</th><th>Status</th><th>Actions</th></tr></thead><tbody>{visible.map(m=><tr key={m.id}><td><div className="pg-admin-member-cell"><span>{(m.fullName||'M').slice(0,1).toUpperCase()}</span><div><b>{m.fullName}</b><small>{m.email}</small></div></div></td><td><code>{m.userId||m.referralCode}</code></td><td><div><b>{m.sponsorName||'—'}</b><small>{m.sponsorCode||'No sponsor'}</small></div></td><td>{m.createdAt?new Date(m.createdAt).toLocaleString():'—'}</td><td><span className={`pg-admin-pill ${m.status==='active'?'green':'red'}`}>{m.status}</span></td><td><button className={`pg-admin-action ${m.status==='active'?'block':'unblock'}`} onClick={()=>onToggle(m,m.status==='active'?'blocked':'active')}>{m.status==='active'?<><Ban size={14}/> Block</>:<><CheckCircle2 size={14}/> Activate</>}</button></td></tr>)}</tbody></table>{!visible.length&&<EmptyState text="No users match these filters."/>}</div></section>
+
+function UserManagementWorkspace({ members, search, setSearch, onToggle, onRefresh }) {
+  const [from, setFrom] = useState(""); const [to, setTo] = useState("");
+  const visible = members.filter(m => (!from || new Date(m.createdAt) >= new Date(`${from}T00:00:00`)) && (!to || new Date(m.createdAt) < new Date(`${to}T23:59:59`)));
+  return <section className="pg-admin-panel pg-admin-full-panel pg-admin-glow-blue pg-bl-section pg-bl-accent-indigo"><div className="pg-admin-panel-head"><div><p className="pg-admin-kicker">USER MANAGEMENT / DIRECTORY</p><h2>Member Directory</h2><p>SP User ID, sponsor relationship, joining details and account controls.</p></div><span className="pg-admin-count">{visible.length} members</span></div><DateSearchBar search={search} setSearch={setSearch} from={from} setFrom={setFrom} to={to} setTo={setTo} onRefresh={onRefresh} onDownload={() => downloadReport(`/admin/members/export.csv?search=${encodeURIComponent(search)}&from=${from}&to=${to}`, "peergold-user-report.csv").catch(() => {})} placeholder="Search username, SP ID, sponsor..."/><div className="pg-admin-table-wrap"><table><thead><tr><th>Username / Email</th><th>SP User ID</th><th>Sponsor Name / ID</th><th>Joining Date & Time</th><th>Status</th><th>Actions</th></tr></thead><tbody>{visible.map(m => <tr key={m.id}><td><div className="pg-admin-member-cell"><span>{(m.fullName || "M").slice(0, 1).toUpperCase()}</span><div><b>{m.fullName}</b><small>{m.email}</small></div></div></td><td><code>{m.userId || m.referralCode}</code></td><td><div><b>{m.sponsorName || "—"}</b><small>{m.sponsorCode || "No sponsor"}</small></div></td><td>{m.createdAt ? new Date(m.createdAt).toLocaleString() : "—"}</td><td><span className={`pg-admin-pill ${m.status === "active" ? "green" : "red"}`}>{m.status}</span></td><td><button className={`pg-admin-action ${m.status === "active" ? "block" : "unblock"}`} onClick={() => onToggle(m, m.status === "active" ? "blocked" : "active")}>{m.status === "active" ? <><Ban size={14}/> Block</> : <><CheckCircle2 size={14}/> Activate</>}</button></td></tr>)}</tbody></table>{!visible.length && <EmptyState text="No users match these filters."/>}</div></section>;
 }
-function IncomeWorkspace(){
- const [rows,setRows]=useState([]),[search,setSearch]=useState(''),[from,setFrom]=useState(''),[to,setTo]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[historyUser,setHistoryUser]=useState(''),[history,setHistory]=useState([]),[historyTab,setHistoryTab]=useState('ALL');
- async function load(){setBusy(true);setError('');try{const q=new URLSearchParams({search,from,to});const r=await fetch(`${API}/admin/income?${q}`,{headers:adminHeaders()});const d=await r.json();if(!r.ok||!d.success)throw new Error(d.message||'Unable to load income report.');setRows(d.incomes||[]);}catch(e){setError(e.message);}finally{setBusy(false);}}
- async function openHistory(userId){setHistoryUser(userId);try{const r=await fetch(`${API}/admin/income/${encodeURIComponent(userId)}/history`,{headers:adminHeaders()});const d=await r.json();if(!r.ok||!d.success)throw new Error(d.message||'Unable to load income history.');setHistory(d.history||[]);}catch(e){setError(e.message);setHistory([]);}}
- useEffect(()=>{load();},[search,from,to]);
- return <section className="pg-admin-panel pg-admin-full-panel pg-admin-glow-green"><div className="pg-admin-panel-head"><div><p className="pg-admin-kicker">USER FINANCE / INCOME LEDGER</p><h2>User Income Details</h2><p>Claimed and unclaimed income totals calculated from the income ledger.</p></div><span className="pg-admin-count">{rows.length} records</span></div><DateSearchBar search={search} setSearch={setSearch} from={from} setFrom={setFrom} to={to} setTo={setTo} onRefresh={load} onDownload={()=>downloadReport(`/admin/income/export.csv?search=${encodeURIComponent(search)}&from=${from}&to=${to}`,'peergold-income-report.csv').catch(e=>setError(e.message))} placeholder="Search user ID, name or sponsor..."/>{error&&<div className="pg-admin-alert">{error}</div>}<div className="pg-admin-table-wrap"><table><thead><tr><th>User ID / Name</th><th>Sponsor ID / Name</th><th>Total Pins</th><th>Direct Income</th><th>Level Income</th><th>Income on Income</th><th>Claimed</th><th>Unclaimed</th><th>Claimed Date & Time</th><th>Status</th><th>Actions</th></tr></thead><tbody>{rows.map((r,i)=><tr key={`${r.userId}-${i}`}><td><b>{r.userName}</b><small className="pg-admin-subline">{r.userId}</small></td><td><b>{r.sponsorName||'—'}</b><small className="pg-admin-subline">{r.sponsorId||'—'}</small></td><td>{r.totalPins}</td><td className="pg-admin-money-green">{Number(r.directIncome||0).toFixed(2)} USDT</td><td>{Number(r.levelIncome||0).toFixed(2)} USDT</td><td>{Number(r.incomeOnIncome||0).toFixed(2)} USDT</td><td className="pg-admin-money-green">{r.claimedIncome.toFixed(2)} USDT</td><td className="pg-admin-money-gold">{r.unclaimedIncome.toFixed(2)} USDT</td><td>{r.claimedAt?new Date(r.claimedAt).toLocaleString():'—'}</td><td><span className="pg-admin-pill green">{r.status}</span></td><td><button className="pg-admin-action unblock" onClick={()=>openHistory(r.userId)}>View History</button></td></tr>)}</tbody></table>{busy&&<EmptyState text="Loading income records..."/>}{!busy&&!rows.length&&<EmptyState text="No income ledger records found. Totals remain zero until real income entries are recorded."/>}</div>{historyUser&&<div className="pg-admin-income-history"><div className="pg-admin-panel-head"><div><h3>Income history · {historyUser}</h3><p>Separate commission records and source details</p></div><button className="pg-admin-outline" onClick={()=>setHistoryUser('')}>Close</button></div><div className="pg-income-history-tabs">{[['ALL','All'],['DIRECT_INCOME','Direct Income'],['LEVEL_INCOME','Level Income'],['INCOME_ON_INCOME','Income on Income']].map(([key,label])=><button key={key} className={historyTab===key?'active':''} onClick={()=>setHistoryTab(key)}>{label}</button>)}</div><div className="pg-admin-table-wrap"><table><thead><tr><th>Income Type</th><th>Source Member / Reference</th><th>Level / Generation</th><th>Base Amount</th><th>Rate</th><th>Commission</th><th>Earned Date</th><th>Status</th></tr></thead><tbody>{history.filter(h=>historyTab==='ALL'||h.sourceType===historyTab).map(h=><tr key={h.id}><td>{h.sourceType}</td><td>{h.metadata?.sourceMemberName||h.metadata?.sourceMemberId||h.sourceReference||'—'}</td><td>{h.metadata?.level?`Level ${h.metadata.level}`:h.metadata?.generation?`Generation ${h.metadata.generation}`:'—'}</td><td>{h.metadata?.baseAmount!=null?Number(h.metadata.baseAmount).toFixed(2)+' USDT':'—'}</td><td>{h.metadata?.rate!=null?`${h.metadata.rate}%`:'—'}</td><td>{h.amount.toFixed(2)} USDT</td><td>{new Date(h.earnedAt).toLocaleString()}</td><td>{h.status}</td></tr>)}</tbody></table>{!history.filter(h=>historyTab==='ALL'||h.sourceType===historyTab).length&&<EmptyState text="No income history entries exist for this category yet."/>}</div></div>}</section>
+
+function IncomeWorkspace() {
+  const [rows, setRows] = useState([]), [search, setSearch] = useState(""), [from, setFrom] = useState(""), [to, setTo] = useState(""), [busy, setBusy] = useState(false), [error, setError] = useState(""), [historyUser, setHistoryUser] = useState(""), [history, setHistory] = useState([]), [historyTab, setHistoryTab] = useState("ALL");
+  async function load() { setBusy(true); setError(""); try { const q = new URLSearchParams({ search, from, to }); const r = await fetch(`${API}/admin/income?${q}`, { headers: adminHeaders() }); const d = await r.json(); if (!r.ok || !d.success) throw new Error(d.message || "Unable to load income report."); setRows(d.incomes || []); } catch (e) { setError(e.message); } finally { setBusy(false); } }
+  async function openHistory(userId) { setHistoryUser(userId); try { const r = await fetch(`${API}/admin/income/${encodeURIComponent(userId)}/history`, { headers: adminHeaders() }); const d = await r.json(); if (!r.ok || !d.success) throw new Error(d.message || "Unable to load income history."); setHistory(d.history || []); } catch (e) { setError(e.message); setHistory([]); } }
+  useEffect(() => { load(); }, [search, from, to]);
+  return <section className="pg-admin-panel pg-admin-full-panel pg-admin-glow-green pg-bl-section pg-bl-accent-emerald"><div className="pg-admin-panel-head"><div><p className="pg-admin-kicker">USER FINANCE / INCOME LEDGER</p><h2>User Income Details</h2><p>Claimed and unclaimed income totals calculated from the income ledger.</p></div><span className="pg-admin-count">{rows.length} records</span></div><DateSearchBar search={search} setSearch={setSearch} from={from} setFrom={setFrom} to={to} setTo={setTo} onRefresh={load} onDownload={() => downloadReport(`/admin/income/export.csv?search=${encodeURIComponent(search)}&from=${from}&to=${to}`, "peergold-income-report.csv").catch(e => setError(e.message))} placeholder="Search user ID, name or sponsor..."/>{error && <div className="pg-admin-alert">{error}</div>}<div className="pg-admin-table-wrap"><table><thead><tr><th>User ID / Name</th><th>Sponsor ID / Name</th><th>Total Pins</th><th>Direct Income</th><th>Level Income</th><th>Income on Income</th><th>Claimed</th><th>Unclaimed</th><th>Claimed Date & Time</th><th>Status</th><th>Actions</th></tr></thead><tbody>{rows.map((r, i) => <tr key={`${r.userId}-${i}`}><td><b>{r.userName}</b><small className="pg-admin-subline">{r.userId}</small></td><td><b>{r.sponsorName || "—"}</b><small className="pg-admin-subline">{r.sponsorId || "—"}</small></td><td>{r.totalPins}</td><td className="pg-admin-money-green">{Number(r.directIncome || 0).toFixed(2)} USDT</td><td>{Number(r.levelIncome || 0).toFixed(2)} USDT</td><td>{Number(r.incomeOnIncome || 0).toFixed(2)} USDT</td><td className="pg-admin-money-green">{r.claimedIncome.toFixed(2)} USDT</td><td className="pg-admin-money-gold">{r.unclaimedIncome.toFixed(2)} USDT</td><td>{r.claimedAt ? new Date(r.claimedAt).toLocaleString() : "—"}</td><td><span className="pg-admin-pill green">{r.status}</span></td><td><button className="pg-admin-action unblock" onClick={() => openHistory(r.userId)}>View History</button></td></tr>)}</tbody></table>{busy && <EmptyState text="Loading income records..."/>}{!busy && !rows.length && <EmptyState text="No income ledger records found. Totals remain zero until real income entries are recorded."/>}</div>{historyUser && <div className="pg-admin-income-history pg-bl-sub"><div className="pg-admin-panel-head"><div><h3>Income history · {historyUser}</h3><p>Separate commission records and source details</p></div><button className="pg-admin-outline" onClick={() => setHistoryUser("")}>Close</button></div><div className="pg-income-history-tabs">{[["ALL", "All"], ["DIRECT_INCOME", "Direct Income"], ["LEVEL_INCOME", "Level Income"], ["INCOME_ON_INCOME", "Income on Income"]].map(([key, label]) => <button key={key} className={historyTab === key ? "active" : ""} onClick={() => setHistoryTab(key)}>{label}</button>)}</div><div className="pg-admin-table-wrap"><table><thead><tr><th>Income Type</th><th>Source Member / Reference</th><th>Level / Generation</th><th>Base Amount</th><th>Rate</th><th>Commission</th><th>Earned Date</th><th>Status</th></tr></thead><tbody>{history.filter(h => historyTab === "ALL" || h.sourceType === historyTab).map(h => <tr key={h.id}><td>{h.sourceType}</td><td>{h.metadata?.sourceMemberName || h.metadata?.sourceMemberId || h.sourceReference || "—"}</td><td>{h.metadata?.level ? `Level ${h.metadata.level}` : h.metadata?.generation ? `Generation ${h.metadata.generation}` : "—"}</td><td>{h.metadata?.baseAmount != null ? Number(h.metadata.baseAmount).toFixed(2) + " USDT" : "—"}</td><td>{h.metadata?.rate != null ? `${h.metadata.rate}%` : "—"}</td><td>{h.amount.toFixed(2)} USDT</td><td>{new Date(h.earnedAt).toLocaleString()}</td><td>{h.status}</td></tr>)}</tbody></table>{!history.filter(h => historyTab === "ALL" || h.sourceType === historyTab).length && <EmptyState text="No income history entries exist for this category yet."/>}</div></div>}</section>;
 }
-function CompensationSettingsWorkspace(){
- const [settings,setSettings]=useState({directRate:5,levelRates:Array(10).fill(0),incomeOnIncomeRates:[30,20,10],levelUnlockDirects:[1,2,3,4,5,6,7,8,9,10],enabled:false}),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[testUser,setTestUser]=useState(''),[testAmount,setTestAmount]=useState('100'),[testPurchase,setTestPurchase]=useState('100'),[testEventKey,setTestEventKey]=useState('');
- async function load(){setBusy(true);try{const r=await fetch(`${API}/admin/compensation-settings`,{headers:adminHeaders()});const d=await r.json();if(!r.ok||!d.success)throw new Error(d.message||'Unable to load compensation settings.');setSettings(d.settings);}catch(e){setError(e.message);}finally{setBusy(false);}}
- useEffect(()=>{load();},[]);
- const setArray=(key,index,value)=>setSettings(old=>({...old,[key]:old[key].map((v,i)=>i===index?value:v)}));
- async function save(e){e.preventDefault();setBusy(true);setError('');setNotice('');try{const r=await fetch(`${API}/admin/compensation-settings`,{method:'PUT',headers:{'Content-Type':'application/json',...adminHeaders()},body:JSON.stringify(settings)});const d=await r.json();if(!r.ok||!d.success)throw new Error(d.message||'Could not save settings.');setSettings(d.settings);setNotice('Compensation settings saved.');}catch(e){setError(e.message);}finally{setBusy(false);}}
- return <section className="pg-admin-panel pg-admin-full-panel"><div className="pg-admin-panel-head"><div><p className="pg-admin-kicker">COMPENSATION / CONFIGURATION</p><h2>Income Structure Settings</h2><p>Configure rates and level-unlock requirements. Commission posting remains disabled until explicitly enabled and connected to verified income events.</p></div><span className="pg-admin-count">Admin controlled</span></div>
- {error&&<div className="pg-admin-alert">{error}</div>}{notice&&<div className="pg-admin-success">{notice}</div>}
- <form onSubmit={save} className="pg-admin-compensation-form"><label className="pg-admin-compensation-toggle"><input type="checkbox" checked={Boolean(settings.enabled)} onChange={e=>setSettings(old=>({...old,enabled:e.target.checked}))}/> Enable compensation posting <small>Keep disabled during configuration/testing until revenue and compliance validation is complete.</small></label>
- <div className="pg-admin-compensation-grid"><label>Direct Income rate (%)<input type="number" min="0" max="100" step="0.01" value={settings.directRate} onChange={e=>setSettings(old=>({...old,directRate:Number(e.target.value)}))}/></label>{settings.levelRates.map((rate,i)=><label key={i}>Level {i+1} rate (%)<input type="number" min="0" max="100" step="0.01" value={rate} onChange={e=>setArray('levelRates',i,Number(e.target.value))}/><small>Unlock after {settings.levelUnlockDirects?.[i]??i+1} active directs</small></label>)}{settings.incomeOnIncomeRates.map((rate,i)=><label key={`ioi-${i}`}>Income on Income · Generation {i+1} (%)<input type="number" min="0" max="100" step="0.01" value={rate} onChange={e=>setArray('incomeOnIncomeRates',i,Number(e.target.value))}/></label>)}</div>
- <button className="pg-admin-primary" type="submit" disabled={busy}>{busy?'Saving…':'Save Compensation Settings'}</button></form>
- <div className="pg-admin-note"><ShieldCheck size={17}/> Income on Income is calculated on eligible non-Income-on-Income credits only. Its own commission entries are excluded to prevent recursive payouts. All commission events must use unique event keys to prevent duplicate credits.</div>
- <form className="pg-admin-compensation-test" onSubmit={async e=>{e.preventDefault();setBusy(true);setError('');setNotice('');try{const eventKey=testEventKey.trim()||`TEST-${Date.now()}`;const r=await fetch(`${API}/admin/compensation/test-event`,{method:'POST',headers:{'Content-Type':'application/json',...adminHeaders()},body:JSON.stringify({userId:testUser,amount:Number(testAmount),purchaseAmount:Number(testPurchase),eventKey,sourceType:'WORKING_INCOME'})});const d=await r.json();if(!r.ok||!d.success)throw new Error(d.message||'Test event failed.');setTestEventKey(eventKey);setNotice(`${d.message} Event key: ${eventKey}`);}catch(e){setError(e.message);}finally{setBusy(false);}}}><p className="pg-admin-kicker">DEVELOPMENT ONLY</p><h3>Test a qualifying income event</h3><p>Available only when the backend APP_MODE is development. Use a real test member UID. The event creates idempotent ledger rows and does not transfer funds.</p><label>Member UID<input value={testUser} onChange={e=>setTestUser(e.target.value)} placeholder="PCH-123456" required/></label><label>Member income credited (USDT)<input type="number" min="0.000001" step="0.000001" value={testAmount} onChange={e=>setTestAmount(e.target.value)} required/></label><label>Qualifying purchase amount (USDT)<input type="number" min="0" step="0.000001" value={testPurchase} onChange={e=>setTestPurchase(e.target.value)} required/></label><label>Unique event key<input value={testEventKey} onChange={e=>setTestEventKey(e.target.value)} placeholder="Auto-generated if blank"/></label><button className="pg-admin-primary" type="submit" disabled={busy||!settings.enabled}>{busy?'Posting test event…':'Run test income event'}</button><small>Enable compensation posting and configure rates before running the test. Reusing an event key will not create duplicate credits.</small></form></section>
+
+function CompensationSettingsWorkspace() {
+  const [settings, setSettings] = useState({ directRate: 5, levelRates: Array(10).fill(0), incomeOnIncomeRates: [30, 20, 10], levelUnlockDirects: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], enabled: false }), [busy, setBusy] = useState(false), [error, setError] = useState(""), [notice, setNotice] = useState(""), [testUser, setTestUser] = useState(""), [testAmount, setTestAmount] = useState("100"), [testPurchase, setTestPurchase] = useState("100"), [testEventKey, setTestEventKey] = useState("");
+  async function load() { setBusy(true); try { const r = await fetch(`${API}/admin/compensation-settings`, { headers: adminHeaders() }); const d = await r.json(); if (!r.ok || !d.success) throw new Error(d.message || "Unable to load compensation settings."); setSettings(d.settings); } catch (e) { setError(e.message); } finally { setBusy(false); } }
+  useEffect(() => { load(); }, []);
+  const setArray = (key, index, value) => setSettings(old => ({ ...old, [key]: old[key].map((v, i) => i === index ? value : v) }));
+  async function save(e) { e.preventDefault(); setBusy(true); setError(""); setNotice(""); try { const r = await fetch(`${API}/admin/compensation-settings`, { method: "PUT", headers: { "Content-Type": "application/json", ...adminHeaders() }, body: JSON.stringify(settings) }); const d = await r.json(); if (!r.ok || !d.success) throw new Error(d.message || "Could not save settings."); setSettings(d.settings); setNotice("Compensation settings saved."); } catch (e) { setError(e.message); } finally { setBusy(false); } }
+  return <section className="pg-admin-panel pg-admin-full-panel pg-bl-section"><div className="pg-admin-panel-head"><div><p className="pg-admin-kicker">COMPENSATION / CONFIGURATION</p><h2>Income Structure Settings</h2><p>Configure rates and level-unlock requirements. Commission posting remains disabled until explicitly enabled and connected to verified income events.</p></div><span className="pg-admin-count">Admin controlled</span></div>
+    {error && <div className="pg-admin-alert">{error}</div>}{notice && <div className="pg-admin-success">{notice}</div>}
+    <form onSubmit={save} className="pg-admin-compensation-form pg-bl-sub"><label className="pg-admin-compensation-toggle"><input type="checkbox" checked={Boolean(settings.enabled)} onChange={e => setSettings(old => ({ ...old, enabled: e.target.checked }))}/> Enable compensation posting <small>Keep disabled during configuration/testing until revenue and compliance validation is complete.</small></label>
+      <div className="pg-admin-compensation-grid"><label>Direct Income rate (%)<input type="number" min="0" max="100" step="0.01" value={settings.directRate} onChange={e => setSettings(old => ({ ...old, directRate: Number(e.target.value) }))}/></label>{settings.levelRates.map((rate, i) => <label key={i}>Level {i + 1} rate (%)<input type="number" min="0" max="100" step="0.01" value={rate} onChange={e => setArray("levelRates", i, Number(e.target.value))}/><small>Unlock after {settings.levelUnlockDirects?.[i] ?? i + 1} active directs</small></label>)}{settings.incomeOnIncomeRates.map((rate, i) => <label key={`ioi-${i}`}>Income on Income · Generation {i + 1} (%)<input type="number" min="0" max="100" step="0.01" value={rate} onChange={e => setArray("incomeOnIncomeRates", i, Number(e.target.value))}/></label>)}</div>
+      <button className="pg-admin-primary" type="submit" disabled={busy}>{busy ? "Saving…" : "Save Compensation Settings"}</button></form>
+    <div className="pg-admin-note"><ShieldCheck size={17}/> Income on Income is calculated on eligible non-Income-on-Income credits only. Its own commission entries are excluded to prevent recursive payouts. All commission events must use unique event keys to prevent duplicate credits.</div>
+    <form className="pg-admin-compensation-test pg-bl-sub" onSubmit={async e => { e.preventDefault(); setBusy(true); setError(""); setNotice(""); try { const eventKey = testEventKey.trim() || `TEST-${Date.now()}`; const r = await fetch(`${API}/admin/compensation/test-event`, { method: "POST", headers: { "Content-Type": "application/json", ...adminHeaders() }, body: JSON.stringify({ userId: testUser, amount: Number(testAmount), purchaseAmount: Number(testPurchase), eventKey, sourceType: "WORKING_INCOME" }) }); const d = await r.json(); if (!r.ok || !d.success) throw new Error(d.message || "Test event failed."); setTestEventKey(eventKey); setNotice(`${d.message} Event key: ${eventKey}`); } catch (e) { setError(e.message); } finally { setBusy(false); } }}><p className="pg-admin-kicker">DEVELOPMENT ONLY</p><h3>Test a qualifying income event</h3><p>Available only when the backend APP_MODE is development. Use a real test member UID. The event creates idempotent ledger rows and does not transfer funds.</p><label>Member UID<input value={testUser} onChange={e => setTestUser(e.target.value)} placeholder="PCH-123456" required/></label><label>Member income credited (USDT)<input type="number" min="0.000001" step="0.000001" value={testAmount} onChange={e => setTestAmount(e.target.value)} required/></label><label>Qualifying purchase amount (USDT)<input type="number" min="0" step="0.000001" value={testPurchase} onChange={e => setTestPurchase(e.target.value)} required/></label><label>Unique event key<input value={testEventKey} onChange={e => setTestEventKey(e.target.value)} placeholder="Auto-generated if blank"/></label><button className="pg-admin-primary" type="submit" disabled={busy || !settings.enabled}>{busy ? "Posting test event…" : "Run test income event"}</button><small>Enable compensation posting and configure rates before running the test. Reusing an event key will not create duplicate credits.</small></form></section>;
 }
 
 function PHHistoryWorkspace() {
@@ -290,7 +298,7 @@ function PHHistoryWorkspace() {
   const totalPhValue = approvedRows.reduce((sum, row) => sum + Number(row.amount || 0), 0);
 
   return (
-    <section className="pg-admin-panel pg-admin-full-panel pg-admin-glow-amber pg-admin-ph-history">
+    <section className="pg-admin-panel pg-admin-full-panel pg-admin-glow-amber pg-admin-ph-history pg-bl-section pg-bl-accent">
       <div className="pg-admin-panel-head">
         <div>
           <p className="pg-admin-kicker">PH MANAGEMENT / MEMBER HISTORY</p>
@@ -321,8 +329,8 @@ function PHHistoryWorkspace() {
       </div>
 
       <div className="pg-admin-stat-grid pg-admin-ph-summary">
-        <Stat icon={Activity} label="Total PH Received" value={String(totalPhQty)} note="Approved PH requests" accent />
-        <Stat icon={CircleDollarSign} label="Total PH Value" value={`${totalPhValue.toFixed(2)} USDT`} note="Approved PH request value" accent />
+        <Stat icon={Activity} label="Total PH Received" value={String(totalPhQty)} note="Approved PH requests" accent/>
+        <Stat icon={CircleDollarSign} label="Total PH Value" value={`${totalPhValue.toFixed(2)} USDT`} note="Approved PH request value" accent/>
       </div>
 
       {error && <div className="pg-admin-alert">{error}</div>}
@@ -454,165 +462,175 @@ function PHHistoryWorkspace() {
             })}
           </tbody>
         </table>
-        {!groups.length && <EmptyState text="No approved PH history records match these filters." />}
+        {!groups.length && <EmptyState text="No approved PH history records match these filters."/>}
       </div>
     </section>
   );
 }
 
 function Stat({ icon: Icon, label, value, note, accent, compact }) {
-  return <article className={`pg-admin-stat ${accent ? "accent" : ""} ${compact ? "pg-admin-stat-compact" : ""}`}><div className="pg-admin-stat-top"><span>{label}</span><i><Icon size={19}/></i></div><strong>{value}</strong><small>{note}</small></article>;
+  return <article className={`pg-admin-stat pg-bl-section ${accent ? "accent pg-bl-accent" : ""} ${compact ? "pg-admin-stat-compact" : ""}`}><div className="pg-admin-stat-top"><span>{label}</span><i><Icon size={19}/></i></div><strong>{value}</strong><small>{note}</small></article>;
 }
-function MemberTable({ members, onToggle, compact = false }) {
-  if (!members.length) return <EmptyState text="No members yet. Register a test member from the member portal." />;
-  return <div className="pg-admin-table-wrap"><table><thead><tr><th>Member</th><th>Referral Code</th><th>Joined</th><th>Status</th><th>Action</th></tr></thead><tbody>{members.map(member => <tr key={member.id}><td><div className="pg-admin-member-cell"><span>{(member.fullName || "M").slice(0,1).toUpperCase()}</span><div><b>{member.fullName}</b><small>{member.email}</small></div></div></td><td><code>{member.referralCode}</code></td><td>{member.createdAt ? new Date(member.createdAt).toLocaleDateString() : "—"}</td><td><span className={`pg-admin-pill ${member.status === "active" ? "green" : "red"}`}>{member.status}</span></td><td><button className={`pg-admin-action ${member.status === "active" ? "block" : "unblock"}`} onClick={() => onToggle?.(member, member.status === "active" ? "blocked" : "active")}>{member.status === "active" ? <><Ban size={14}/> Block</> : <><CheckCircle2 size={14}/> Activate</>}</button></td></tr>)}</tbody></table></div>;
-}
-function EmptyModule({ title, subtitle, detail }) { return <section className="pg-admin-panel pg-admin-empty-module"><div className="pg-admin-empty-icon"><CircleDollarSign size={28}/></div><p className="pg-admin-kicker">MODULE IN DEVELOPMENT</p><h2>{title}</h2><p>{subtitle}</p><div className="pg-admin-note">{detail}</div></section>; }
-function EmptyState({ text }) { return <div className="pg-admin-empty-state">{text}</div>; }
 
+function MemberTable({ members, onToggle, compact = false }) {
+  if (!members.length) return <EmptyState text="No members yet. Register a test member from the member portal."/>;
+  return <div className="pg-admin-table-wrap"><table><thead><tr><th>Member</th><th>Referral Code</th><th>Joined</th><th>Status</th><th>Action</th></tr></thead><tbody>{members.map(member => <tr key={member.id}><td><div className="pg-admin-member-cell"><span>{(member.fullName || "M").slice(0, 1).toUpperCase()}</span><div><b>{member.fullName}</b><small>{member.email}</small></div></div></td><td><code>{member.referralCode}</code></td><td>{member.createdAt ? new Date(member.createdAt).toLocaleDateString() : "—"}</td><td><span className={`pg-admin-pill ${member.status === "active" ? "green" : "red"}`}>{member.status}</span></td><td><button className={`pg-admin-action ${member.status === "active" ? "block" : "unblock"}`} onClick={() => onToggle?.(member, member.status === "active" ? "blocked" : "active")}>{member.status === "active" ? <><Ban size={14}/> Block</> : <><CheckCircle2 size={14}/> Activate</>}</button></td></tr>)}</tbody></table></div>;
+}
+
+function EmptyModule({ title, subtitle, detail }) {
+  return <section className="pg-admin-panel pg-admin-empty-module pg-bl-section"><div className="pg-admin-empty-icon"><CircleDollarSign size={28}/></div><p className="pg-admin-kicker">MODULE IN DEVELOPMENT</p><h2>{title}</h2><p>{subtitle}</p><div className="pg-admin-note">{detail}</div></section>;
+}
+
+function EmptyState({ text }) {
+  return <div className="pg-admin-empty-state">{text}</div>;
+}
 
 const DEPARTMENT_OPTIONS = [
-  ["members","User Management"],["pin_management","PIN Management"],["ph_requests","PH History"],
-  ["link_swap","Link Swap Management"],
-  ["treasury","Treasury"],["reports","Reports & Analytics"],["system_settings","System Settings"]
+  ["members", "User Management"], ["pin_management", "PIN Management"], ["ph_requests", "PH History"],
+  ["link_swap", "Link Swap Management"],
+  ["treasury", "Treasury"], ["reports", "Reports & Analytics"], ["system_settings", "System Settings"]
 ];
+
 function AdminRolesWorkspace() {
-  const [admins,setAdmins]=useState([]);
-  const [editing,setEditing]=useState(null);
-  const [name,setName]=useState("");
-  const [email,setEmail]=useState("");
-  const [password,setPassword]=useState("");
-  const [departments,setDepartments]=useState([]);
-  const [status,setStatus]=useState("active");
-  const [error,setError]=useState("");
-  const [notice,setNotice]=useState("");
-  const [busy,setBusy]=useState(false);
-  const headers=()=>({...adminHeaders(),"Content-Type":"application/json"});
-  async function load(){const r=await fetch(`${API}/admin/roles`,{headers:adminHeaders()});const d=await r.json();if(!r.ok||!d.success)throw new Error(d.message||"Could not load admins.");setAdmins(d.admins);}
-  useEffect(()=>{load().catch(e=>setError(e.message));},[]);
-  function startEdit(a){setEditing(a);setName(a.name);setEmail(a.email);setPassword("");setDepartments(a.departments||[]);setStatus(a.status);}
-  function reset(){setEditing(null);setName("");setEmail("");setPassword("");setDepartments([]);setStatus("active");}
-  function toggle(d){setDepartments(old=>old.includes(d)?old.filter(x=>x!==d):[...old,d]);}
-  async function save(e){
-    e.preventDefault();setBusy(true);setError("");setNotice("");
-    try{
-      const url=editing?`${API}/admin/roles/${editing.id}`:`${API}/admin/roles`;
-      const r=await fetch(url,{method:editing?"PUT":"POST",headers:headers(),body:JSON.stringify({name,email,password,departments,status})});
-      const d=await r.json();if(!r.ok||!d.success)throw new Error(d.message||"Could not save admin.");
-      setNotice(editing?"Admin permissions updated.":"Department admin created.");reset();await load();
-    }catch(err){setError(err.message);}finally{setBusy(false);}
+  const [admins, setAdmins] = useState([]);
+  const [editing, setEditing] = useState(null);
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [departments, setDepartments] = useState([]);
+  const [status, setStatus] = useState("active");
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState(false);
+  const headers = () => ({ ...adminHeaders(), "Content-Type": "application/json" });
+  async function load() { const r = await fetch(`${API}/admin/roles`, { headers: adminHeaders() }); const d = await r.json(); if (!r.ok || !d.success) throw new Error(d.message || "Could not load admins."); setAdmins(d.admins); }
+  useEffect(() => { load().catch(e => setError(e.message)); }, []);
+  function startEdit(a) { setEditing(a); setName(a.name); setEmail(a.email); setPassword(""); setDepartments(a.departments || []); setStatus(a.status); }
+  function reset() { setEditing(null); setName(""); setEmail(""); setPassword(""); setDepartments([]); setStatus("active"); }
+  function toggle(d) { setDepartments(old => old.includes(d) ? old.filter(x => x !== d) : [...old, d]); }
+  async function save(e) {
+    e.preventDefault(); setBusy(true); setError(""); setNotice("");
+    try {
+      const url = editing ? `${API}/admin/roles/${editing.id}` : `${API}/admin/roles`;
+      const r = await fetch(url, { method: editing ? "PUT" : "POST", headers: headers(), body: JSON.stringify({ name, email, password, departments, status }) });
+      const d = await r.json(); if (!r.ok || !d.success) throw new Error(d.message || "Could not save admin.");
+      setNotice(editing ? "Admin permissions updated." : "Department admin created."); reset(); await load();
+    } catch (err) { setError(err.message); } finally { setBusy(false); }
   }
-  return <section className="pg-admin-panel pg-admin-full-panel">
+  return <section className="pg-admin-panel pg-admin-full-panel pg-bl-section">
     <div className="pg-admin-panel-head"><div><p className="pg-admin-kicker">ACCESS CONTROL</p><h2>Admin Roles Workspace</h2><p>Create department admins and manage multiple department permissions per account.</p></div><span className="pg-admin-count">{admins.length} admins</span></div>
-    {error&&<div className="pg-admin-alert">{error}</div>}{notice&&<div className="pg-admin-note">{notice}</div>}
-    <form onSubmit={save} className="pg-admin-role-form">
+    {error && <div className="pg-admin-alert">{error}</div>}{notice && <div className="pg-admin-note">{notice}</div>}
+    <form onSubmit={save} className="pg-admin-role-form pg-bl-sub">
       <div className="pg-admin-role-grid">
-        <label>Admin name<input value={name} onChange={e=>setName(e.target.value)} required minLength={2}/></label>
-        <label>Email address<input value={email} onChange={e=>setEmail(e.target.value)} type="email" required disabled={!!editing}/></label>
-        {!editing&&<label>Temporary password<input value={password} onChange={e=>setPassword(e.target.value)} type="password" minLength={12} required placeholder="At least 12 characters"/></label>}
-        {editing&&<label>Account status<select value={status} onChange={e=>setStatus(e.target.value)}><option value="active">Active</option><option value="disabled">Disabled</option></select></label>}
+        <label>Admin name<input value={name} onChange={e => setName(e.target.value)} required minLength={2}/></label>
+        <label>Email address<input value={email} onChange={e => setEmail(e.target.value)} type="email" required disabled={!!editing}/></label>
+        {!editing && <label>Temporary password<input value={password} onChange={e => setPassword(e.target.value)} type="password" minLength={12} required placeholder="At least 12 characters"/></label>}
+        {editing && <label>Account status<select value={status} onChange={e => setStatus(e.target.value)}><option value="active">Active</option><option value="disabled">Disabled</option></select></label>}
       </div>
       <b className="pg-admin-role-label">Assign departments</b>
-      <div className="pg-admin-department-grid">{DEPARTMENT_OPTIONS.map(([key,label])=><label key={key}><input type="checkbox" checked={departments.includes(key)} onChange={()=>toggle(key)}/>{label}</label>)}</div>
-      <div className="pg-admin-role-actions"><button className="pg-admin-primary" type="submit" disabled={busy||!departments.length}>{busy?"Saving...":editing?"Save Changes":"Create Department Admin"}</button>{editing&&<button type="button" className="pg-admin-outline" onClick={reset}>Cancel</button>}</div>
+      <div className="pg-admin-department-grid">{DEPARTMENT_OPTIONS.map(([key, label]) => <label key={key}><input type="checkbox" checked={departments.includes(key)} onChange={() => toggle(key)}/>{label}</label>)}</div>
+      <div className="pg-admin-role-actions"><button className="pg-admin-primary" type="submit" disabled={busy || !departments.length}>{busy ? "Saving..." : editing ? "Save Changes" : "Create Department Admin"}</button>{editing && <button type="button" className="pg-admin-outline" onClick={reset}>Cancel</button>}</div>
     </form>
-    <div className="pg-admin-table-wrap"><table><thead><tr><th>Admin</th><th>Departments</th><th>Status</th><th>Action</th></tr></thead><tbody>{admins.map(a=><tr key={a.id}><td><b>{a.name}</b><br/><small>{a.email}</small></td><td>{(a.departments||[]).map(d=>d.replaceAll("_"," ")).join(", ")}</td><td><span className={`pg-admin-pill ${a.status==="active"?"green":"red"}`}>{a.status}</span></td><td><button className="pg-admin-action" onClick={()=>startEdit(a)}>Edit access</button></td></tr>)}</tbody></table></div>
+    <div className="pg-admin-table-wrap"><table><thead><tr><th>Admin</th><th>Departments</th><th>Status</th><th>Action</th></tr></thead><tbody>{admins.map(a => <tr key={a.id}><td><b>{a.name}</b><br/><small>{a.email}</small></td><td>{(a.departments || []).map(d => d.replaceAll("_", " ")).join(", ")}</td><td><span className={`pg-admin-pill ${a.status === "active" ? "green" : "red"}`}>{a.status}</span></td><td><button className="pg-admin-action" onClick={() => startEdit(a)}>Edit access</button></td></tr>)}</tbody></table></div>
     <p className="pg-admin-note">Passwords are stored as secure hashes and cannot be viewed after creation. To change a password, use a separate password-reset workflow.</p>
   </section>;
 }
-function MetricCard({label,value,note}) {
+
+function MetricCard({ label, value, note }) {
   return <Stat icon={CircleDollarSign} label={label} value={value} note={note} compact/>;
 }
-function ReportDateControls({from,setFrom,to,setTo,onRefresh,onDownload,busy}) {
+
+function ReportDateControls({ from, setFrom, to, setTo, onRefresh, onDownload, busy }) {
   return <div className="pg-admin-toolbar pg-admin-report-toolbar">
-    <label className="pg-admin-date"><CalendarDays size={15}/><input type="date" value={from} onChange={e=>setFrom(e.target.value)} aria-label="From date"/></label>
-    <label className="pg-admin-date"><CalendarDays size={15}/><input type="date" value={to} onChange={e=>setTo(e.target.value)} aria-label="To date"/></label>
+    <label className="pg-admin-date"><CalendarDays size={15}/><input type="date" value={from} onChange={e => setFrom(e.target.value)} aria-label="From date"/></label>
+    <label className="pg-admin-date"><CalendarDays size={15}/><input type="date" value={to} onChange={e => setTo(e.target.value)} aria-label="To date"/></label>
     <button className="pg-admin-outline" onClick={onRefresh} disabled={busy}>Refresh</button>
     <button className="pg-admin-download" onClick={onDownload} disabled={busy}><Download size={15}/> Download CSV</button>
   </div>;
 }
+
 function TreasuryWorkspace() {
-  const [data,setData]=useState(null),[from,setFrom]=useState(''),[to,setTo]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
-  async function load(){
-    setBusy(true);setError('');
-    try{const q=new URLSearchParams({from,to});const r=await fetch(`${API}/admin/treasury?${q}`,{headers:adminHeaders()});const d=await r.json();if(!r.ok||!d.success)throw new Error(d.message||'Unable to load Treasury.');setData(d.treasury);}
-    catch(e){setError(e.message);}finally{setBusy(false);}
+  const [data, setData] = useState(null), [from, setFrom] = useState(""), [to, setTo] = useState(""), [busy, setBusy] = useState(false), [error, setError] = useState("");
+  async function load() {
+    setBusy(true); setError("");
+    try { const q = new URLSearchParams({ from, to }); const r = await fetch(`${API}/admin/treasury?${q}`, { headers: adminHeaders() }); const d = await r.json(); if (!r.ok || !d.success) throw new Error(d.message || "Unable to load Treasury."); setData(d.treasury); }
+    catch (e) { setError(e.message); } finally { setBusy(false); }
   }
-  useEffect(()=>{load();},[]);
-  const n=v=>`${Number(v||0).toFixed(2)} USDT`;
-  return <section className="pg-admin-panel pg-admin-full-panel pg-admin-treasury">
+  useEffect(() => { load(); }, []);
+  const n = v => `${Number(v || 0).toFixed(2)} USDT`;
+  return <section className="pg-admin-panel pg-admin-full-panel pg-admin-treasury pg-bl-section pg-bl-accent">
     <div className="pg-admin-panel-head"><div><p className="pg-admin-kicker">FINANCIAL CONTROL / LEDGER SUMMARY</p><h2>Treasury</h2><p>Recorded practice inflows, PH volume, PIN purchases, GH payouts and current liability.</p></div><span className="pg-admin-count">IST · 12:00 AM reset</span></div>
-    <ReportDateControls from={from} setFrom={setFrom} to={to} setTo={setTo} onRefresh={load} onDownload={()=>downloadReport(`/admin/treasury/export.csv?from=${from}&to=${to}`,'peergold-treasury-ledger.csv').catch(e=>setError(e.message))} busy={busy}/>
-    {error&&<div className="pg-admin-alert">{error}</div>}
+    <ReportDateControls from={from} setFrom={setFrom} to={to} setTo={setTo} onRefresh={load} onDownload={() => downloadReport(`/admin/treasury/export.csv?from=${from}&to=${to}`, "peergold-treasury-ledger.csv").catch(e => setError(e.message))} busy={busy}/>
+    {error && <div className="pg-admin-alert">{error}</div>}
     <div className="pg-admin-stat-grid">
       <MetricCard label="Total Inflow" value={n(data?.totalInflow)} note={`24h: ${n(data?.inflow24h)}`}/>
-      <MetricCard label="Total PH Inflow" value={n(data?.totalPHInflow)} note={`24h: ${n(data?.phInflow24h)} · ${data?.totalPHQuantity||0} PH records`}/>
-      <MetricCard label="PIN Purchase Inflow" value={n(data?.totalPinPurchaseInflow)} note={`24h: ${n(data?.pinPurchaseInflow24h)} · ${data?.totalPinPurchaseQuantity||0} orders`}/>
-      <MetricCard label="Total GH Outflow" value={n(data?.totalOutflow)} note={`24h: ${n(data?.totalOutflow24h)} · ${data?.ghPaidQuantity||0} GH paid`}/>
+      <MetricCard label="Total PH Inflow" value={n(data?.totalPHInflow)} note={`24h: ${n(data?.phInflow24h)} · ${data?.totalPHQuantity || 0} PH records`}/>
+      <MetricCard label="PIN Purchase Inflow" value={n(data?.totalPinPurchaseInflow)} note={`24h: ${n(data?.pinPurchaseInflow24h)} · ${data?.totalPinPurchaseQuantity || 0} orders`}/>
+      <MetricCard label="Total GH Outflow" value={n(data?.totalOutflow)} note={`24h: ${n(data?.totalOutflow24h)} · ${data?.ghPaidQuantity || 0} GH paid`}/>
       <MetricCard label="Funds Available for GH" value={n(data?.fundsAvailableForGH)} note="Estimated recorded inflow less GH paid and reserved transactions"/>
-      <MetricCard label="Current GH Liability" value={n(data?.ghLiability)} note={`${data?.ghPendingQuantity||0} pending GH requests`}/>
-      <MetricCard label="Total PH Quantity" value={data?.totalPHQuantity??0} note="PH payment records recorded"/>
+      <MetricCard label="Current GH Liability" value={n(data?.ghLiability)} note={`${data?.ghPendingQuantity || 0} pending GH requests`}/>
+      <MetricCard label="Total PH Quantity" value={data?.totalPHQuantity ?? 0} note="PH payment records recorded"/>
       <MetricCard label="Reserved Funds" value={n(data?.reserved)} note="Pending / reserved transaction rows"/>
     </div>
-    <div className="pg-admin-note"><ShieldCheck size={17}/>{data?.notice||'Treasury values are calculated from stored records. No real funds are processed in this practice environment.'}</div>
-    {busy&&<p className="pg-admin-empty-state">Loading treasury ledger…</p>}
+    <div className="pg-admin-note"><ShieldCheck size={17}/>{data?.notice || "Treasury values are calculated from stored records. No real funds are processed in this practice environment."}</div>
+    {busy && <p className="pg-admin-empty-state">Loading treasury ledger…</p>}
   </section>;
 }
+
 function GHManagementWorkspace() {
-  const [data,setData]=useState(null),[from,setFrom]=useState(''),[to,setTo]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
-  async function load(){
-    setBusy(true);setError('');
-    try{const q=new URLSearchParams({from,to});const r=await fetch(`${API}/admin/gh-management?${q}`,{headers:adminHeaders()});const d=await r.json();if(!r.ok||!d.success)throw new Error(d.message||'Unable to load GH Management.');setData(d);}
-    catch(e){setError(e.message);}finally{setBusy(false);}
+  const [data, setData] = useState(null), [from, setFrom] = useState(""), [to, setTo] = useState(""), [busy, setBusy] = useState(false), [error, setError] = useState("");
+  async function load() {
+    setBusy(true); setError("");
+    try { const q = new URLSearchParams({ from, to }); const r = await fetch(`${API}/admin/gh-management?${q}`, { headers: adminHeaders() }); const d = await r.json(); if (!r.ok || !d.success) throw new Error(d.message || "Unable to load GH Management."); setData(d); }
+    catch (e) { setError(e.message); } finally { setBusy(false); }
   }
-  useEffect(()=>{load();},[]);
-  const n=v=>`${Number(v||0).toFixed(2)} USDT`;
-  const cards=[['Total GH Paid',data?.summary?.totalPaid],['Total GH Pending',data?.summary?.totalPending],['Upcoming GH · 24h',data?.summary?.upcoming24h],['GH Paid · 24h',data?.summary?.paid24h],['Working Income GH Paid',data?.summary?.workingIncomePaid],['System GH Paid',data?.summary?.systemGHPaid],['PH User GH Paid',data?.summary?.phUserGHPaid]];
-  return <section className="pg-admin-panel pg-admin-full-panel">
+  useEffect(() => { load(); }, []);
+  const n = v => `${Number(v || 0).toFixed(2)} USDT`;
+  const cards = [["Total GH Paid", data?.summary?.totalPaid], ["Total GH Pending", data?.summary?.totalPending], ["Upcoming GH · 24h", data?.summary?.upcoming24h], ["GH Paid · 24h", data?.summary?.paid24h], ["Working Income GH Paid", data?.summary?.workingIncomePaid], ["System GH Paid", data?.summary?.systemGHPaid], ["PH User GH Paid", data?.summary?.phUserGHPaid]];
+  return <section className="pg-admin-panel pg-admin-full-panel pg-bl-section pg-bl-accent-indigo">
     <div className="pg-admin-panel-head"><div><p className="pg-admin-kicker">GH OPERATIONS / PAYOUT TRACKING</p><h2>GH Management</h2><p>Paid, pending and upcoming GH requests with quantity and USDT value.</p></div><span className="pg-admin-count">IST</span></div>
-    <ReportDateControls from={from} setFrom={setFrom} to={to} setTo={setTo} onRefresh={load} onDownload={()=>downloadReport(`/admin/gh-management/export.csv?from=${from}&to=${to}`,'peergold-gh-management.csv').catch(e=>setError(e.message))} busy={busy}/>
-    {error&&<div className="pg-admin-alert">{error}</div>}
-    <div className="pg-admin-stat-grid">{cards.map(([label,item])=><MetricCard key={label} label={label} value={`${item?.quantity??0} · ${n(item?.amount)}`} note="Quantity · recorded USDT value"/>)}</div>
-    <div className="pg-admin-panel-head"><div><h3>GH Records</h3><p>Individual requests from the selected date range.</p></div><span className="pg-admin-count">{data?.records?.length||0} records</span></div>
-    <div className="pg-admin-table-wrap"><table><thead><tr><th>GH ID</th><th>Type</th><th>Member UID</th><th>Member Name</th><th>Amount</th><th>Remaining</th><th>Status</th><th>Eligible At (IST)</th><th>Paid At (IST)</th></tr></thead><tbody>{(data?.records||[]).map(row=><tr key={row.id}><td><code>{row.id}</code></td><td>{row.system?'SYSTEM':row.ghType}</td><td>{row.memberUid}</td><td>{row.memberName}</td><td>{n(row.amount)}</td><td>{n(row.remaining)}</td><td><span className={`pg-admin-pill ${row.status==='COMPLETED'?'green':row.status==='CANCELLED'?'red':'amber'}`}>{row.status}</span></td><td>{row.eligibleAt?new Date(row.eligibleAt).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'}):'—'}</td><td>{row.paidAt?new Date(row.paidAt).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'}):'—'}</td></tr>)}</tbody></table>{!busy&&!data?.records?.length&&<EmptyState text="No GH records found for this date range."/>}</div>
+    <ReportDateControls from={from} setFrom={setFrom} to={to} setTo={setTo} onRefresh={load} onDownload={() => downloadReport(`/admin/gh-management/export.csv?from=${from}&to=${to}`, "peergold-gh-management.csv").catch(e => setError(e.message))} busy={busy}/>
+    {error && <div className="pg-admin-alert">{error}</div>}
+    <div className="pg-admin-stat-grid">{cards.map(([label, item]) => <MetricCard key={label} label={label} value={`${item?.quantity ?? 0} · ${n(item?.amount)}`} note="Quantity · recorded USDT value"/>)}</div>
+    <div className="pg-admin-panel-head"><div><h3>GH Records</h3><p>Individual requests from the selected date range.</p></div><span className="pg-admin-count">{data?.records?.length || 0} records</span></div>
+    <div className="pg-admin-table-wrap"><table><thead><tr><th>GH ID</th><th>Type</th><th>Member UID</th><th>Member Name</th><th>Amount</th><th>Remaining</th><th>Status</th><th>Eligible At (IST)</th><th>Paid At (IST)</th></tr></thead><tbody>{(data?.records || []).map(row => <tr key={row.id}><td><code>{row.id}</code></td><td>{row.system ? "SYSTEM" : row.ghType}</td><td>{row.memberUid}</td><td>{row.memberName}</td><td>{n(row.amount)}</td><td>{n(row.remaining)}</td><td><span className={`pg-admin-pill ${row.status === "COMPLETED" ? "green" : row.status === "CANCELLED" ? "red" : "amber"}`}>{row.status}</span></td><td>{row.eligibleAt ? new Date(row.eligibleAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) : "—"}</td><td>{row.paidAt ? new Date(row.paidAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) : "—"}</td></tr>)}</tbody></table>{!busy && !data?.records?.length && <EmptyState text="No GH records found for this date range."/>}</div>
   </section>;
 }
 
-
-function SystemWalletWorkspace(){
-  const [profiles,setProfiles]=useState([]),[quantity,setQuantity]=useState('1'),[fullName,setFullName]=useState(''),[addresses,setAddresses]=useState({}),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
-  async function load(){setBusy(true);setError('');try{const r=await fetch(`${API}/admin/system-wallet`,{headers:adminHeaders()});const d=await r.json();if(!r.ok||!d.success)throw new Error(d.message||'Unable to load system wallets.');setProfiles(d.profiles|| (d.profile?[d.profile]:[]));setAddresses(Object.fromEntries((d.profiles|| (d.profile?[d.profile]:[])).map(p=>[p.id,p.wallet_address||''])));}catch(e){setError(e.message);}finally{setBusy(false);}}
-  useEffect(()=>{load();},[]);
-  async function generate(e){e.preventDefault();setBusy(true);setError('');setNotice('');try{const r=await fetch(`${API}/admin/system-wallet/generate`,{method:'POST',headers:{'Content-Type':'application/json',...adminHeaders()},body:JSON.stringify({quantity:Number(quantity),fullName})});const d=await r.json();if(!r.ok||!d.success)throw new Error(d.message||'Could not generate System IDs.');setNotice(`${d.generatedCount} System ID(s) generated for ${fullName}.`);setFullName('');await load();}catch(e){setError(e.message);}finally{setBusy(false);}}
-  async function saveAddress(profile){setBusy(true);setError('');setNotice('');try{const r=await fetch(`${API}/admin/system-wallet/${profile.id}/address`,{method:'PUT',headers:{'Content-Type':'application/json',...adminHeaders()},body:JSON.stringify({walletAddress:addresses[profile.id]||''})});const d=await r.json();if(!r.ok||!d.success)throw new Error(d.message||'Could not save wallet address.');setNotice(`Wallet address saved for ${profile.public_uid||profile.system_id}.`);await load();}catch(e){setError(e.message);}finally{setBusy(false);}}
-  async function toggle(profile){setBusy(true);setError('');setNotice('');try{const r=await fetch(`${API}/admin/system-wallet/${profile.id}/status`,{method:'PATCH',headers:{'Content-Type':'application/json',...adminHeaders()},body:JSON.stringify({active:!profile.active})});const d=await r.json();if(!r.ok||!d.success)throw new Error(d.message||'Could not update System ID status.');setNotice(`${profile.public_uid||profile.system_id} ${d.profile.active?'activated':'deactivated'}.`);await load();}catch(e){setError(e.message);}finally{setBusy(false);}}
-  return <section className="pg-admin-panel pg-admin-full-panel pg-admin-system-wallet"><div className="pg-admin-panel-head"><div><p className="pg-admin-kicker">SYSTEM OPERATIONS / FALLBACK GH RECEIVERS</p><h2>System ID & Wallet Address</h2><p>Create multiple internal receiver accounts. Each receives a unique UID in the same PCH-###### format as registered members.</p></div><span className="pg-admin-count">Admin only · {profiles.length} IDs</span></div>
+function SystemWalletWorkspace() {
+  const [profiles, setProfiles] = useState([]), [quantity, setQuantity] = useState("1"), [fullName, setFullName] = useState(""), [addresses, setAddresses] = useState({}), [busy, setBusy] = useState(false), [error, setError] = useState(""), [notice, setNotice] = useState("");
+  async function load() { setBusy(true); setError(""); try { const r = await fetch(`${API}/admin/system-wallet`, { headers: adminHeaders() }); const d = await r.json(); if (!r.ok || !d.success) throw new Error(d.message || "Unable to load system wallets."); const list = d.profiles || (d.profile ? [d.profile] : []); setProfiles(list); setAddresses(Object.fromEntries(list.map(p => [p.id, p.wallet_address || ""]))); } catch (e) { setError(e.message); } finally { setBusy(false); } }
+  useEffect(() => { load(); }, []);
+  async function generate(e) { e.preventDefault(); setBusy(true); setError(""); setNotice(""); try { const r = await fetch(`${API}/admin/system-wallet/generate`, { method: "POST", headers: { "Content-Type": "application/json", ...adminHeaders() }, body: JSON.stringify({ quantity: Number(quantity), fullName }) }); const d = await r.json(); if (!r.ok || !d.success) throw new Error(d.message || "Could not generate System IDs."); setNotice(`${d.generatedCount} System ID(s) generated for ${fullName}.`); setFullName(""); await load(); } catch (e) { setError(e.message); } finally { setBusy(false); } }
+  async function saveAddress(profile) { setBusy(true); setError(""); setNotice(""); try { const r = await fetch(`${API}/admin/system-wallet/${profile.id}/address`, { method: "PUT", headers: { "Content-Type": "application/json", ...adminHeaders() }, body: JSON.stringify({ walletAddress: addresses[profile.id] || "" }) }); const d = await r.json(); if (!r.ok || !d.success) throw new Error(d.message || "Could not save wallet address."); setNotice(`Wallet address saved for ${profile.public_uid || profile.system_id}.`); await load(); } catch (e) { setError(e.message); } finally { setBusy(false); } }
+  async function toggle(profile) { setBusy(true); setError(""); setNotice(""); try { const r = await fetch(`${API}/admin/system-wallet/${profile.id}/status`, { method: "PATCH", headers: { "Content-Type": "application/json", ...adminHeaders() }, body: JSON.stringify({ active: !profile.active }) }); const d = await r.json(); if (!r.ok || !d.success) throw new Error(d.message || "Could not update System ID status."); setNotice(`${profile.public_uid || profile.system_id} ${d.profile.active ? "activated" : "deactivated"}.`); await load(); } catch (e) { setError(e.message); } finally { setBusy(false); } }
+  return <section className="pg-admin-panel pg-admin-full-panel pg-admin-system-wallet pg-bl-section pg-bl-accent-indigo"><div className="pg-admin-panel-head"><div><p className="pg-admin-kicker">SYSTEM OPERATIONS / FALLBACK GH RECEIVERS</p><h2>System ID & Wallet Address</h2><p>Create multiple internal receiver accounts. Each receives a unique UID in the same PCH-###### format as registered members.</p></div><span className="pg-admin-count">Admin only · {profiles.length} IDs</span></div>
     <div className="pg-admin-system-warning"><ShieldCheck size={18}/><div><b>Internal system receivers</b><span>System IDs are stored separately from registered members. They cannot log in, sponsor referrals or earn member commissions. Their green system tag remains admin-only.</span></div></div>
-    <form className="pg-admin-pin-card" onSubmit={generate}><p className="pg-admin-kicker">CREATE SYSTEM RECEIVERS</p><h3>Generate multiple System IDs</h3><label htmlFor="pg-system-id-name">Full name</label><input id="pg-system-id-name" type="text" maxLength="120" value={fullName} onChange={e=>setFullName(e.target.value)} placeholder="Enter system receiver full name" required/><label htmlFor="pg-system-id-quantity">Quantity</label><input id="pg-system-id-quantity" type="number" min="1" max="100" value={quantity} onChange={e=>setQuantity(e.target.value)} required/><small>Generate 1–100 unique UIDs per request.</small><button className="pg-admin-primary" disabled={busy} type="submit">＋ Generate {quantity||0} System ID(s)</button></form>
-    {error&&<div className="pg-admin-alert">{error}</div>}{notice&&<div className="pg-admin-success">{notice}</div>}
+    <form className="pg-admin-pin-card pg-bl-sub" onSubmit={generate}><p className="pg-admin-kicker">CREATE SYSTEM RECEIVERS</p><h3>Generate multiple System IDs</h3><label htmlFor="pg-system-id-name">Full name</label><input id="pg-system-id-name" type="text" maxLength="120" value={fullName} onChange={e => setFullName(e.target.value)} placeholder="Enter system receiver full name" required/><label htmlFor="pg-system-id-quantity">Quantity</label><input id="pg-system-id-quantity" type="number" min="1" max="100" value={quantity} onChange={e => setQuantity(e.target.value)} required/><small>Generate 1–100 unique UIDs per request.</small><button className="pg-admin-primary" disabled={busy} type="submit">＋ Generate {quantity || 0} System ID(s)</button></form>
+    {error && <div className="pg-admin-alert">{error}</div>}{notice && <div className="pg-admin-success">{notice}</div>}
     <div className="pg-admin-panel-head"><div><h3>System Receiver Inventory</h3><p>Manage each UID and its dedicated BEP-20 wallet.</p></div><button className="pg-admin-outline" onClick={load} disabled={busy}>Refresh</button></div>
-    <div className="pg-admin-table-wrap"><table><thead><tr><th>System UID</th><th>Full name</th><th>Wallet address</th><th>Status</th><th>Created</th><th>Actions</th></tr></thead><tbody>{profiles.map(profile=><tr key={profile.id}><td><b>{profile.public_uid||profile.system_id}</b><small className="pg-admin-subline">SYSTEM RECEIVER</small></td><td><div className="pg-admin-system-input"><input aria-label={`Wallet address for ${profile.public_uid||profile.system_id}`} value={addresses[profile.id]??profile.wallet_address??''} onChange={e=>setAddresses(old=>({...old,[profile.id]:e.target.value}))} placeholder="0x..."/><button className="pg-admin-action" disabled={busy||!(addresses[profile.id]||'').trim()} onClick={()=>saveAddress(profile)}>Save</button></div></td><td><span className={`pg-admin-pill ${profile.active&&profile.wallet_address?'green':'amber'}`}>{profile.active?(profile.wallet_address?'ACTIVE':'ADDRESS PENDING'):'INACTIVE'}</span></td><td>{new Date(profile.created_at).toLocaleString()}</td><td><button className="pg-admin-action" disabled={busy} onClick={()=>toggle(profile)}>{profile.active?'Deactivate':'Activate'}</button></td></tr>)}</tbody></table>{!profiles.length&&<EmptyState text="No system receiver IDs yet. Generate one or more above."/>}</div>
+    <div className="pg-admin-table-wrap"><table><thead><tr><th>System UID</th><th>Full name</th><th>Wallet address</th><th>Status</th><th>Created</th><th>Actions</th></tr></thead><tbody>{profiles.map(profile => <tr key={profile.id}><td><b>{profile.public_uid || profile.system_id}</b><small className="pg-admin-subline">SYSTEM RECEIVER</small></td><td>{profile.full_name || profile.name || "—"}</td><td><div className="pg-admin-system-input"><input aria-label={`Wallet address for ${profile.public_uid || profile.system_id}`} value={addresses[profile.id] ?? profile.wallet_address ?? ""} onChange={e => setAddresses(old => ({ ...old, [profile.id]: e.target.value }))} placeholder="0x..."/><button className="pg-admin-action" disabled={busy || !(addresses[profile.id] || "").trim()} onClick={() => saveAddress(profile)}>Save</button></div></td><td><span className={`pg-admin-pill ${profile.active && profile.wallet_address ? "green" : "amber"}`}>{profile.active ? (profile.wallet_address ? "ACTIVE" : "ADDRESS PENDING") : "INACTIVE"}</span></td><td>{new Date(profile.created_at).toLocaleString()}</td><td><button className="pg-admin-action" disabled={busy} onClick={() => toggle(profile)}>{profile.active ? "Deactivate" : "Activate"}</button></td></tr>)}</tbody></table>{!profiles.length && <EmptyState text="No system receiver IDs yet. Generate one or more above."/>}</div>
     <div className="pg-admin-note"><ShieldCheck size={17}/> Only active System IDs with a valid wallet address should be selected for system GH matching. Keep a record of the UID used for each GH allocation.</div>
   </section>;
 }
 
-function SystemPinWorkspace(){
-  const [quantity,setQuantity]=useState('10'),[assignUser,setAssignUser]=useState(''),[assignQuantity,setAssignQuantity]=useState('1'),[pins,setPins]=useState([]),[purchases,setPurchases]=useState([]),[transfers,setTransfers]=useState([]),[pinUsage,setPinUsage]=useState([]),[counts,setCounts]=useState({available:0,assigned:0,redeemed:0,total:0}),[generated,setGenerated]=useState([]),[assigned,setAssigned]=useState([]),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
-  async function load(){try{const [inventoryResponse,purchaseResponse]=await Promise.all([fetch(`${API}/admin/system-pins`,{headers:adminHeaders()}),fetch(`${API}/admin/pin-purchases`,{headers:adminHeaders()})]);const d=await inventoryResponse.json();const pd=await purchaseResponse.json();if(!inventoryResponse.ok||!d.success)throw new Error(d.message||'Unable to load PIN inventory.');if(!purchaseResponse.ok||!pd.success)throw new Error(pd.message||'Unable to load PIN purchase history.');setPins(d.pins||[]);setCounts(d.counts||{});setPurchases(pd.purchases||[]);setTransfers(pd.transfers||[]);setPinUsage(pd.pinUsage||[]);}catch(e){setError(e.message);}}
-  useEffect(()=>{load();},[]);
-  async function generate(e){e.preventDefault();setBusy(true);setError('');setNotice('');setGenerated([]);try{const r=await fetch(`${API}/admin/system-pins/generate`,{method:'POST',headers:{'Content-Type':'application/json',...adminHeaders()},body:JSON.stringify({quantity:Number(quantity),fullName})});const d=await r.json();if(!r.ok||!d.success)throw new Error(d.message||'PIN generation failed.');setGenerated(d.pins||[]);setNotice(`${d.generatedCount} free system PIN(s) generated and added to available inventory.`);await load();}catch(e){setError(e.message);}finally{setBusy(false);}}
-  async function assign(e){e.preventDefault();setBusy(true);setError('');setNotice('');setAssigned([]);try{const r=await fetch(`${API}/admin/system-pins/assign`,{method:'POST',headers:{'Content-Type':'application/json',...adminHeaders()},body:JSON.stringify({userId:assignUser,quantity:Number(assignQuantity)})});const d=await r.json();if(!r.ok||!d.success)throw new Error(d.message||'PIN assignment failed.');setAssigned(d.pins||[]);setNotice(`${d.assignedCount} PIN(s) assigned to ${d.user.name} (${d.user.userId}).`);await load();}catch(e){setError(e.message);}finally{setBusy(false);}}
-  return <section className="pg-admin-panel pg-admin-full-panel pg-admin-system-pins"><div className="pg-admin-panel-head"><div><p className="pg-admin-kicker">PIN MANAGEMENT / SYSTEM INVENTORY</p><h2>System PIN Generation</h2><p>Generate free PIN inventory and allocate it directly to a member for controlled P2P distribution.</p></div><span className="pg-admin-count">Admin generated</span></div>
-    <div className="pg-admin-stat-grid pg-admin-pin-stats"><Stat icon={ShieldCheck} label="Total Generated" value={counts.total??0} note="All system PIN records"/><Stat icon={Activity} label="Available" value={counts.available??0} note="Ready for assignment"/><Stat icon={Users} label="Assigned" value={counts.assigned??0} note="Sent to members"/><Stat icon={CheckCircle2} label="Redeemed" value={counts.redeemed??0} note="Marked as redeemed"/></div>
-    <div className="pg-admin-pin-grid"><form className="pg-admin-pin-card" onSubmit={generate}><div className="pg-admin-pin-card-icon"><ShieldCheck size={21}/></div><p className="pg-admin-kicker">STEP 01 / CREATE INVENTORY</p><h3>Generate Free PINs</h3><p>Create unique system PIN codes and add them to available inventory.</p><label htmlFor="pg-pin-generate-quantity">Quantity to generate</label><input id="pg-pin-generate-quantity" type="number" min="1" max="10000" value={quantity} onChange={e=>setQuantity(e.target.value)} required/><small>Enter any quantity from 1 to 10,000.</small><button className="pg-admin-primary" disabled={busy} type="submit">＋ Generate {quantity||0} PINs</button></form>
-      <form className="pg-admin-pin-card" onSubmit={assign}><div className="pg-admin-pin-card-icon gold"><Users size={21}/></div><p className="pg-admin-kicker">STEP 02 / P2P DISTRIBUTION</p><h3>Send PINs to User</h3><p>Assign available system PINs directly to a member using their User ID.</p><label htmlFor="pg-pin-user-id">User ID</label><input id="pg-pin-user-id" value={assignUser} onChange={e=>setAssignUser(e.target.value)} placeholder="Enter member User ID" required/><label htmlFor="pg-pin-assign-quantity">Quantity to send</label><input id="pg-pin-assign-quantity" type="number" min="1" max="10000" value={assignQuantity} onChange={e=>setAssignQuantity(e.target.value)} required/><button className="pg-admin-primary" disabled={busy||!counts.available} type="submit">Send PINs to User <ArrowUpRight size={16}/></button><small>{counts.available||0} available PIN(s) in system inventory.</small></form></div>
-    {error&&<div className="pg-admin-alert">{error}</div>}{notice&&<div className="pg-admin-success">{notice}</div>}
-    {!!generated.length&&<div className="pg-admin-pin-results"><div className="pg-admin-panel-head"><div><h3>Newly Generated PINs</h3><p>Copy and retain these codes securely. They are available for assignment.</p></div><button type="button" className="pg-admin-outline" onClick={()=>navigator.clipboard?.writeText(generated.map(p=>p.pinCode).join('\n'))}>Copy all PINs</button></div><div className="pg-admin-pin-code-list">{generated.map(pin=><code key={pin.id}>{pin.pinCode}</code>)}</div></div>}
-    {!!assigned.length&&<div className="pg-admin-pin-results"><div className="pg-admin-panel-head"><div><h3>Assigned PINs</h3><p>These PINs have been allocated to {assignUser}.</p></div><button type="button" className="pg-admin-outline" onClick={()=>navigator.clipboard?.writeText(assigned.join('\n'))}>Copy assigned PINs</button></div><div className="pg-admin-pin-code-list">{assigned.map(pin=><code key={pin}>{pin}</code>)}</div></div>}
-    <div className="pg-admin-pin-inventory"><div className="pg-admin-panel-head"><div><h3>PIN Purchase History</h3><p>One row per purchase transaction, using the same purchase-order records shown in each member's Pin Wallet.</p></div><button className="pg-admin-outline" onClick={load}>Refresh</button></div><div className="pg-admin-table-wrap"><table><thead><tr><th>TX ID</th><th>User ID / Name</th><th>Quantity</th><th>Amount</th><th>Purchase Date (IST)</th><th>Hash / Reference</th><th>Status</th></tr></thead><tbody>{purchases.map(purchase=><tr key={purchase.id}><td><code>{purchase.id}</code></td><td><b>{purchase.memberName||'Member'}</b><small className="pg-admin-subline">{purchase.memberId}</small></td><td>{purchase.quantity}</td><td>{purchase.amount.toFixed(2)} USDT</td><td>{purchase.createdAt?new Date(purchase.createdAt).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'}):'—'}</td><td>{purchase.transactionHash&&/^0x[a-fA-F0-9]{64}$/.test(purchase.transactionHash)?<a href={`https://bscscan.com/tx/${purchase.transactionHash}`} target="_blank" rel="noopener noreferrer">{purchase.transactionHash.slice(0,7)}…{purchase.transactionHash.slice(-5)}</a>:purchase.practiceReference||'—'}</td><td><span className={`pg-admin-pill ${/paid|complete|success/i.test(purchase.status)?'green':'amber'}`}>{purchase.status}</span></td></tr>)}</tbody></table>{!purchases.length&&<EmptyState text="No PIN shop purchases found."/>}</div></div>
-    <div className="pg-admin-pin-inventory"><div className="pg-admin-panel-head"><div><h3>PIN Transfer Ledger</h3><p>Both members share the same immutable Transfer ID.</p></div></div><div className="pg-admin-table-wrap"><table><thead><tr><th>Transfer ID</th><th>Sender</th><th>Receiver</th><th>Quantity</th><th>Date &amp; Time (IST)</th><th>Status</th></tr></thead><tbody>{transfers.map(row=><tr key={row.transfer_id}><td><code>{row.transfer_id}</code></td><td><b>{row.sender_name}</b><small className="pg-admin-subline">{row.sender_user_id}</small></td><td><b>{row.receiver_name}</b><small className="pg-admin-subline">{row.receiver_user_id}</small></td><td>{row.quantity}</td><td>{row.transferred_at?new Date(row.transferred_at).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'}):'—'}</td><td><span className="pg-admin-pill green">{row.status}</span></td></tr>)}</tbody></table>{!transfers.length&&<EmptyState text="No PIN transfers recorded."/>}</div></div>
-    <div className="pg-admin-pin-inventory"><div className="pg-admin-panel-head"><div><h3>PINs Allocated to PH</h3><p>Individual PIN-to-PH references and permanent consumption status.</p></div></div><div className="pg-admin-table-wrap"><table><thead><tr><th>PIN ID</th><th>PH ID</th><th>Member</th><th>Allocated / Updated</th><th>Status</th></tr></thead><tbody>{pinUsage.map(row=><tr key={`${row.pin_id}-${row.ph_id}`}><td><code>{row.pin_id}</code></td><td>{row.ph_id||'—'}</td><td><b>{row.member_name}</b><small className="pg-admin-subline">{row.member_user_id}</small></td><td>{row.event_at?new Date(row.event_at).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'}):'—'}</td><td><span className={`pg-admin-pill ${row.status==='CONSUMED'?'green':row.status==='BURNED'?'red':'amber'}`}>{row.status}</span></td></tr>)}</tbody></table>{!pinUsage.length&&<EmptyState text="No PH PIN allocations recorded."/>}</div></div>
-    <div className="pg-admin-pin-inventory"><div className="pg-admin-panel-head"><div><h3>Recent System PIN Inventory</h3><p>Latest generated codes and assignment status.</p></div><button className="pg-admin-outline" onClick={load}>Refresh</button></div><div className="pg-admin-table-wrap"><table><thead><tr><th>PIN Code</th><th>Status</th><th>Assigned User ID</th><th>Generated</th><th>Assigned</th></tr></thead><tbody>{pins.map(pin=><tr key={pin.id}><td><code>{pin.pin_code}</code></td><td><span className={`pg-admin-pill ${pin.status==='ASSIGNED'?'green':pin.status==='REDEEMED'?'blue':'amber'}`}>{pin.status}</span></td><td>{pin.assigned_user_id||'—'}{pin.assigned_user_name&&<small className="pg-admin-subline">{pin.assigned_user_name}</small>}</td><td>{new Date(pin.generated_at).toLocaleString()}</td><td>{pin.assigned_at?new Date(pin.assigned_at).toLocaleString():'—'}</td></tr>)}</tbody></table>{!pins.length&&<EmptyState text="No system-generated PINs yet. Generate a quantity to start the inventory."/>}</div></div>
+function SystemPinWorkspace() {
+  const [quantity, setQuantity] = useState("10"), [assignUser, setAssignUser] = useState(""), [assignQuantity, setAssignQuantity] = useState("1"), [pins, setPins] = useState([]), [purchases, setPurchases] = useState([]), [transfers, setTransfers] = useState([]), [pinUsage, setPinUsage] = useState([]), [counts, setCounts] = useState({ available: 0, assigned: 0, redeemed: 0, total: 0 }), [generated, setGenerated] = useState([]), [assigned, setAssigned] = useState([]), [busy, setBusy] = useState(false), [error, setError] = useState(""), [notice, setNotice] = useState("");
+  async function load() { try { const [inventoryResponse, purchaseResponse] = await Promise.all([fetch(`${API}/admin/system-pins`, { headers: adminHeaders() }), fetch(`${API}/admin/pin-purchases`, { headers: adminHeaders() })]); const d = await inventoryResponse.json(); const pd = await purchaseResponse.json(); if (!inventoryResponse.ok || !d.success) throw new Error(d.message || "Unable to load PIN inventory."); if (!purchaseResponse.ok || !pd.success) throw new Error(pd.message || "Unable to load PIN purchase history."); setPins(d.pins || []); setCounts(d.counts || {}); setPurchases(pd.purchases || []); setTransfers(pd.transfers || []); setPinUsage(pd.pinUsage || []); } catch (e) { setError(e.message); } }
+  useEffect(() => { load(); }, []);
+  async function generate(e) { e.preventDefault(); setBusy(true); setError(""); setNotice(""); setGenerated([]); try { const r = await fetch(`${API}/admin/system-pins/generate`, { method: "POST", headers: { "Content-Type": "application/json", ...adminHeaders() }, body: JSON.stringify({ quantity: Number(quantity) }) }); const d = await r.json(); if (!r.ok || !d.success) throw new Error(d.message || "PIN generation failed."); setGenerated(d.pins || []); setNotice(`${d.generatedCount} free system PIN(s) generated and added to available inventory.`); await load(); } catch (e) { setError(e.message); } finally { setBusy(false); } }
+  async function assign(e) { e.preventDefault(); setBusy(true); setError(""); setNotice(""); setAssigned([]); try { const r = await fetch(`${API}/admin/system-pins/assign`, { method: "POST", headers: { "Content-Type": "application/json", ...adminHeaders() }, body: JSON.stringify({ userId: assignUser, quantity: Number(assignQuantity) }) }); const d = await r.json(); if (!r.ok || !d.success) throw new Error(d.message || "PIN assignment failed."); setAssigned(d.pins || []); setNotice(`${d.assignedCount} PIN(s) assigned to ${d.user.name} (${d.user.userId}).`); await load(); } catch (e) { setError(e.message); } finally { setBusy(false); } }
+  return <section className="pg-admin-panel pg-admin-full-panel pg-admin-system-pins pg-bl-section pg-bl-accent"><div className="pg-admin-panel-head"><div><p className="pg-admin-kicker">PIN MANAGEMENT / SYSTEM INVENTORY</p><h2>System PIN Generation</h2><p>Generate free PIN inventory and allocate it directly to a member for controlled P2P distribution.</p></div><span className="pg-admin-count">Admin generated</span></div>
+    <div className="pg-admin-stat-grid pg-admin-pin-stats"><Stat icon={ShieldCheck} label="Total Generated" value={counts.total ?? 0} note="All system PIN records"/><Stat icon={Activity} label="Available" value={counts.available ?? 0} note="Ready for assignment"/><Stat icon={Users} label="Assigned" value={counts.assigned ?? 0} note="Sent to members"/><Stat icon={CheckCircle2} label="Redeemed" value={counts.redeemed ?? 0} note="Marked as redeemed"/></div>
+    <div className="pg-admin-pin-grid"><form className="pg-admin-pin-card pg-bl-sub" onSubmit={generate}><div className="pg-admin-pin-card-icon"><ShieldCheck size={21}/></div><p className="pg-admin-kicker">STEP 01 / CREATE INVENTORY</p><h3>Generate Free PINs</h3><p>Create unique system PIN codes and add them to available inventory.</p><label htmlFor="pg-pin-generate-quantity">Quantity to generate</label><input id="pg-pin-generate-quantity" type="number" min="1" max="10000" value={quantity} onChange={e => setQuantity(e.target.value)} required/><small>Enter any quantity from 1 to 10,000.</small><button className="pg-admin-primary" disabled={busy} type="submit">＋ Generate {quantity || 0} PINs</button></form>
+      <form className="pg-admin-pin-card pg-bl-sub" onSubmit={assign}><div className="pg-admin-pin-card-icon gold"><Users size={21}/></div><p className="pg-admin-kicker">STEP 02 / P2P DISTRIBUTION</p><h3>Send PINs to User</h3><p>Assign available system PINs directly to a member using their User ID.</p><label htmlFor="pg-pin-user-id">User ID</label><input id="pg-pin-user-id" value={assignUser} onChange={e => setAssignUser(e.target.value)} placeholder="Enter member User ID" required/><label htmlFor="pg-pin-assign-quantity">Quantity to send</label><input id="pg-pin-assign-quantity" type="number" min="1" max="10000" value={assignQuantity} onChange={e => setAssignQuantity(e.target.value)} required/><button className="pg-admin-primary" disabled={busy || !counts.available} type="submit">Send PINs to User <ArrowUpRight size={16}/></button><small>{counts.available || 0} available PIN(s) in system inventory.</small></form></div>
+    {error && <div className="pg-admin-alert">{error}</div>}{notice && <div className="pg-admin-success">{notice}</div>}
+    {!!generated.length && <div className="pg-admin-pin-results pg-bl-sub"><div className="pg-admin-panel-head"><div><h3>Newly Generated PINs</h3><p>Copy and retain these codes securely. They are available for assignment.</p></div><button type="button" className="pg-admin-outline" onClick={() => navigator.clipboard?.writeText(generated.map(p => p.pinCode).join("\n"))}>Copy all PINs</button></div><div className="pg-admin-pin-code-list">{generated.map(pin => <code key={pin.id}>{pin.pinCode}</code>)}</div></div>}
+    {!!assigned.length && <div className="pg-admin-pin-results pg-bl-sub"><div className="pg-admin-panel-head"><div><h3>Assigned PINs</h3><p>These PINs have been allocated to {assignUser}.</p></div><button type="button" className="pg-admin-outline" onClick={() => navigator.clipboard?.writeText(assigned.join("\n"))}>Copy assigned PINs</button></div><div className="pg-admin-pin-code-list">{assigned.map(pin => <code key={pin}>{pin}</code>)}</div></div>}
+    <div className="pg-admin-pin-inventory pg-bl-sub"><div className="pg-admin-panel-head"><div><h3>PIN Purchase History</h3><p>One row per purchase transaction, using the same purchase-order records shown in each member's Pin Wallet.</p></div><button className="pg-admin-outline" onClick={load}>Refresh</button></div><div className="pg-admin-table-wrap"><table><thead><tr><th>TX ID</th><th>User ID / Name</th><th>Quantity</th><th>Amount</th><th>Purchase Date (IST)</th><th>Hash / Reference</th><th>Status</th></tr></thead><tbody>{purchases.map(purchase => <tr key={purchase.id}><td><code>{purchase.id}</code></td><td><b>{purchase.memberName || "Member"}</b><small className="pg-admin-subline">{purchase.memberId}</small></td><td>{purchase.quantity}</td><td>{purchase.amount.toFixed(2)} USDT</td><td>{purchase.createdAt ? new Date(purchase.createdAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) : "—"}</td><td>{purchase.transactionHash && /^0x[a-fA-F0-9]{64}$/.test(purchase.transactionHash) ? <a href={`https://bscscan.com/tx/${purchase.transactionHash}`} target="_blank" rel="noopener noreferrer">{purchase.transactionHash.slice(0, 7)}…{purchase.transactionHash.slice(-5)}</a> : purchase.practiceReference || "—"}</td><td><span className={`pg-admin-pill ${/paid|complete|success/i.test(purchase.status) ? "green" : "amber"}`}>{purchase.status}</span></td></tr>)}</tbody></table>{!purchases.length && <EmptyState text="No PIN shop purchases found."/>}</div></div>
+    <div className="pg-admin-pin-inventory pg-bl-sub"><div className="pg-admin-panel-head"><div><h3>PIN Transfer Ledger</h3><p>Both members share the same immutable Transfer ID.</p></div></div><div className="pg-admin-table-wrap"><table><thead><tr><th>Transfer ID</th><th>Sender</th><th>Receiver</th><th>Quantity</th><th>Date &amp; Time (IST)</th><th>Status</th></tr></thead><tbody>{transfers.map(row => <tr key={row.transfer_id}><td><code>{row.transfer_id}</code></td><td><b>{row.sender_name}</b><small className="pg-admin-subline">{row.sender_user_id}</small></td><td><b>{row.receiver_name}</b><small className="pg-admin-subline">{row.receiver_user_id}</small></td><td>{row.quantity}</td><td>{row.transferred_at ? new Date(row.transferred_at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) : "—"}</td><td><span className="pg-admin-pill green">{row.status}</span></td></tr>)}</tbody></table>{!transfers.length && <EmptyState text="No PIN transfers recorded."/>}</div></div>
+    <div className="pg-admin-pin-inventory pg-bl-sub"><div className="pg-admin-panel-head"><div><h3>PINs Allocated to PH</h3><p>Individual PIN-to-PH references and permanent consumption status.</p></div></div><div className="pg-admin-table-wrap"><table><thead><tr><th>PIN ID</th><th>PH ID</th><th>Member</th><th>Allocated / Updated</th><th>Status</th></tr></thead><tbody>{pinUsage.map(row => <tr key={`${row.pin_id}-${row.ph_id}`}><td><code>{row.pin_id}</code></td><td>{row.ph_id || "—"}</td><td><b>{row.member_name}</b><small className="pg-admin-subline">{row.member_user_id}</small></td><td>{row.event_at ? new Date(row.event_at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) : "—"}</td><td><span className={`pg-admin-pill ${row.status === "CONSUMED" ? "green" : row.status === "BURNED" ? "red" : "amber"}`}>{row.status}</span></td></tr>)}</tbody></table>{!pinUsage.length && <EmptyState text="No PH PIN allocations recorded."/>}</div></div>
+    <div className="pg-admin-pin-inventory pg-bl-sub"><div className="pg-admin-panel-head"><div><h3>Recent System PIN Inventory</h3><p>Latest generated codes and assignment status.</p></div><button className="pg-admin-outline" onClick={load}>Refresh</button></div><div className="pg-admin-table-wrap"><table><thead><tr><th>PIN Code</th><th>Status</th><th>Assigned User ID</th><th>Generated</th><th>Assigned</th></tr></thead><tbody>{pins.map(pin => <tr key={pin.id}><td><code>{pin.pin_code}</code></td><td><span className={`pg-admin-pill ${pin.status === "ASSIGNED" ? "green" : pin.status === "REDEEMED" ? "blue" : "amber"}`}>{pin.status}</span></td><td>{pin.assigned_user_id || "—"}{pin.assigned_user_name && <small className="pg-admin-subline">{pin.assigned_user_name}</small>}</td><td>{new Date(pin.generated_at).toLocaleString()}</td><td>{pin.assigned_at ? new Date(pin.assigned_at).toLocaleString() : "—"}</td></tr>)}</tbody></table>{!pins.length && <EmptyState text="No system-generated PINs yet. Generate a quantity to start the inventory."/>}</div></div>
     <div className="pg-admin-note"><ShieldCheck size={17}/> Generated PINs are stored separately from paid PIN purchases. Connect the member-side PIN wallet/redemption workflow to this inventory before using assigned PINs as spendable member PINs.</div>
   </section>;
 }
