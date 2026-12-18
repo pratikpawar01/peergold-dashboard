@@ -66,22 +66,6 @@ async function getQueues({ phLimit = 50, ghLimit = 50 } = {}) {
   // are selected by sweepExpiredLinks().
   await sweepExpiredLinks({ limit: 500, adminEmail: 'system' });
 
-  await pool.query(`WITH expired AS (
-      UPDATE ph_requests SET status='EXPIRED',expired_at=NOW(),unmatched_balance=0,
-        metadata=metadata || jsonb_build_object('expiryReason','PH_PAYMENT_WINDOW_EXPIRED','expiredAt',NOW())
-      WHERE payment_sent_at IS NULL AND expired_at IS NULL AND ph_payment_deadline_at IS NOT NULL AND ph_payment_deadline_at<NOW()
-      RETURNING id,member_id,metadata
-    ), burned AS (
-      UPDATE pin_purchases pp SET status='BURNED' FROM expired e
-      WHERE pp.id=e.metadata->>'pinId' AND pp.member_id=e.member_id AND pp.status='REQUESTED'
-      RETURNING pp.id,pp.member_id
-    ), ledger AS (
-      INSERT INTO pin_wallet_ledger(pin_id,member_id,event_type,reference_id)
-      SELECT b.id,b.member_id,'BURNED',e.id FROM burned b JOIN expired e ON e.metadata->>'pinId'=b.id
-      WHERE NOT EXISTS(SELECT 1 FROM pin_wallet_ledger pl WHERE pl.pin_id=b.id AND pl.event_type='BURNED')
-      RETURNING id
-    )
-    SELECT id FROM expired`);
   await pool.query("UPDATE gh_requests SET status='OPEN' WHERE status='SCHEDULED' AND eligible_at <= NOW()");
   const [ph, gh, links] = await Promise.all([
     pool.query(
@@ -238,21 +222,80 @@ async function swapSender({ linkId, newPhId, adminEmail, blockOldSender = false,
 async function sweepExpiredLinks({ limit = 100, adminEmail = 'system' } = {}) {
   const safeLimit = Math.min(Math.max(Number(limit) || 100, 1), 500);
   return withTransaction(async (client) => {
+    // First expire individual assigned links whose own deadline or parent PH
+    // payment deadline has elapsed. SKIP LOCKED makes concurrent invocations safe.
     const expired = await client.query(
-      `SELECT l.* FROM help_links l JOIN ph_requests p ON p.id=l.ph_id WHERE l.status IN ('PENDING','SLIP_UPLOADED') AND
-         (l.expires_at <= NOW() OR (p.ph_payment_deadline_at IS NOT NULL AND p.ph_payment_deadline_at <= NOW()))
+      `SELECT l.*, p.ph_payment_deadline_at, p.payment_sent_at,
+              (p.ph_payment_deadline_at IS NOT NULL AND p.ph_payment_deadline_at <= NOW()) AS ph_window_expired
+       FROM help_links l
+       JOIN ph_requests p ON p.id=l.ph_id
+       WHERE l.status IN ('PENDING','SLIP_UPLOADED')
+         AND (l.expires_at <= NOW()
+              OR (p.ph_payment_deadline_at IS NOT NULL AND p.ph_payment_deadline_at <= NOW()))
          AND p.payment_sent_at IS NULL
-       ORDER BY LEAST(l.expires_at,COALESCE(p.ph_payment_deadline_at,l.expires_at)) ASC
-       LIMIT $1 FOR UPDATE OF l SKIP LOCKED`, [safeLimit]
+       ORDER BY LEAST(l.expires_at, COALESCE(p.ph_payment_deadline_at,l.expires_at)), l.id
+       LIMIT $1
+       FOR UPDATE OF l SKIP LOCKED`, [safeLimit]
     );
+
     let processed = 0;
+    let phExpired = 0;
+    let ghRequeued = 0;
+
     for (const link of expired.rows) {
-      // Lock queue rows in a consistent PH-then-GH order before releasing reservations.
-      const ph = await client.query('SELECT id FROM ph_requests WHERE id=$1 FOR UPDATE', [link.ph_id]);
-      const gh = await client.query('SELECT id FROM gh_requests WHERE id=$1 FOR UPDATE', [link.gh_id]);
-      if (ph.rowCount) { await client.query('UPDATE ph_requests SET unmatched_balance=unmatched_balance+$1::numeric WHERE id=$2', [link.amount, link.ph_id]); await refreshPhStatus(client, link.ph_id); }
-      if (gh.rowCount) {
+      // Lock PH then GH rows and re-check payment/deadline after acquiring locks.
+      const phResult = await client.query(
+        `SELECT id, member_id, amount, status, metadata, ph_payment_deadline_at,
+                payment_sent_at, expired_at
+         FROM ph_requests WHERE id=$1 FOR UPDATE`, [link.ph_id]
+      );
+      const ph = phResult.rows[0];
+      const ghResult = await client.query(
+        `SELECT id, status, unmatched_balance, priority, metadata
+         FROM gh_requests WHERE id=$1 FOR UPDATE`, [link.gh_id]
+      );
+      const gh = ghResult.rows[0];
+
+      // A concurrent payment confirmation wins over expiry.
+      if (!ph || ph.payment_sent_at || link.status === 'COMPLETED') continue;
+
+      const parentDeadlinePassed = Boolean(link.ph_window_expired);
+
+      if (!parentDeadlinePassed) {
         await client.query(
+          'UPDATE ph_requests SET unmatched_balance=unmatched_balance+$1::numeric WHERE id=$2 AND payment_sent_at IS NULL AND expired_at IS NULL',
+          [link.amount, link.ph_id]
+        );
+        await refreshPhStatus(client, link.ph_id);
+      } else {
+        await client.query(
+          `UPDATE ph_requests
+           SET status='EXPIRED', expired_at=COALESCE(expired_at,NOW()), unmatched_balance=0,
+               metadata=metadata || jsonb_build_object(
+                 'expiryReason','PH_PAYMENT_WINDOW_EXPIRED','expiredAt',NOW()
+               )
+           WHERE id=$1 AND payment_sent_at IS NULL`, [link.ph_id]
+        );
+        const pinId = ph.metadata?.pinId;
+        if (pinId) {
+          await client.query(
+            `UPDATE pin_purchases SET status='BURNED'
+             WHERE id=$1 AND member_id=$2 AND status NOT IN ('CONSUMED','BURNED')`,
+            [pinId, ph.member_id]
+          );
+          await client.query(
+            `INSERT INTO pin_wallet_ledger(pin_id,member_id,event_type,reference_id)
+             SELECT $1,$2,'BURNED',$3
+             WHERE NOT EXISTS (
+               SELECT 1 FROM pin_wallet_ledger WHERE pin_id=$1 AND event_type='BURNED'
+             )`,
+            [pinId, ph.member_id, ph.id]
+          );
+        }
+      }
+
+      if (gh && !['COMPLETED','CANCELLED'].includes(String(gh.status || '').toUpperCase())) {
+        const reopened = await client.query(
           `UPDATE gh_requests
            SET unmatched_balance=unmatched_balance+$1::numeric,
                status='OPEN',
@@ -262,19 +305,117 @@ async function sweepExpiredLinks({ limit = 100, adminEmail = 'system' } = {}) {
                  'requeuedAt',NOW(),
                  'requeuedFromLinkId',$3::text
                )
-           WHERE id=$2`,
+           WHERE id=$2 AND status NOT IN ('COMPLETED','CANCELLED')
+           RETURNING id`,
           [link.amount, link.gh_id, String(link.id)]
         );
+        if (reopened.rowCount) ghRequeued++;
       }
-      await client.query("UPDATE help_links SET status='EXPIRED' WHERE id=$1", [link.id]);
-      await client.query("UPDATE members SET status='blocked',updated_at=NOW() WHERE id=$1", [link.sender_id]);
-      await audit(client, adminEmail, 'LINK_EXPIRED_REQUEUED', link.id, { phId: link.ph_id, ghId: link.gh_id, amount: link.amount, senderBlocked: true });
+
+      await client.query(
+        `UPDATE help_links SET status='EXPIRED',updated_at=NOW()
+         WHERE id=$1 AND status IN ('PENDING','SLIP_UPLOADED')`, [link.id]
+      );
+      // Preserve the existing PEERGOLD policy for senders whose assigned PH
+      // window expires; do not silently change this business rule in this patch.
+      await client.query(
+        "UPDATE members SET status='blocked',updated_at=NOW() WHERE id=$1 AND status='active'",
+        [link.sender_id]
+      );
+      await audit(client, adminEmail, 'LINK_EXPIRED_REQUEUED', link.id, {
+        phId: link.ph_id, ghId: link.gh_id, amount: link.amount,
+        senderBlocked: true, parentDeadlineExpired: parentDeadlinePassed
+      });
+      processed++;
+      if (parentDeadlinePassed) phExpired++;
+    }
+
+    // Recover legacy links that older builds marked EXPIRED directly from the
+    // member activity endpoint before releasing the reserved GH amount. Only
+    // links without our requeue audit event are eligible, so this runs once.
+    const legacyExpired = await client.query(
+      `SELECT l.*
+       FROM help_links l
+       JOIN ph_requests p ON p.id=l.ph_id
+       WHERE l.status='EXPIRED'
+         AND p.payment_sent_at IS NULL
+         AND p.expired_at IS NOT NULL
+         AND NOT EXISTS (
+           SELECT 1 FROM link_swap_logs a
+           WHERE a.link_id=l.id AND a.action IN ('LINK_EXPIRED_REQUEUED','LINK_EXPIRED_REQUEUED_LEGACY_RECOVERY')
+         )
+       ORDER BY l.updated_at,l.id
+       LIMIT $1
+       FOR UPDATE OF l SKIP LOCKED`,
+      [safeLimit]
+    );
+    for (const link of legacyExpired.rows) {
+      const ghResult = await client.query(
+        `SELECT id,status FROM gh_requests WHERE id=$1 FOR UPDATE`, [link.gh_id]
+      );
+      const gh = ghResult.rows[0];
+      if (gh && !['COMPLETED','CANCELLED'].includes(String(gh.status || '').toUpperCase())) {
+        const reopened = await client.query(
+          `UPDATE gh_requests
+           SET unmatched_balance=unmatched_balance+$1::numeric,status='OPEN',priority=32767,
+               metadata=metadata || jsonb_build_object(
+                 'requeuedAfter24h',true,'requeuedAt',NOW(),'requeuedFromLinkId',$3::text
+               )
+           WHERE id=$2 AND status NOT IN ('COMPLETED','CANCELLED')
+           RETURNING id`,
+          [link.amount,link.gh_id,String(link.id)]
+        );
+        if (reopened.rowCount) ghRequeued++;
+      }
+      await audit(client,adminEmail,'LINK_EXPIRED_REQUEUED_LEGACY_RECOVERY',link.id,{
+        phId:link.ph_id,ghId:link.gh_id,amount:link.amount,legacyRecovery:true
+      });
       processed++;
     }
-    return { success: true, processed };
+
+    // Expire PH payment windows even if they have no remaining active link row.
+    // This is also idempotent and burns the linked PIN once.
+    const orphanExpiredPh = await client.query(
+      `SELECT id,member_id,metadata FROM ph_requests
+       WHERE payment_sent_at IS NULL AND expired_at IS NULL
+         AND ph_payment_deadline_at IS NOT NULL AND ph_payment_deadline_at <= NOW()
+       ORDER BY ph_payment_deadline_at,id
+       LIMIT $1 FOR UPDATE SKIP LOCKED`,
+      [Math.max(1, safeLimit - processed)]
+    );
+    for (const ph of orphanExpiredPh.rows) {
+      await client.query(
+        `UPDATE ph_requests
+         SET status='EXPIRED',expired_at=NOW(),unmatched_balance=0,
+             metadata=metadata || jsonb_build_object(
+               'expiryReason','PH_PAYMENT_WINDOW_EXPIRED','expiredAt',NOW()
+             )
+         WHERE id=$1 AND payment_sent_at IS NULL AND expired_at IS NULL`, [ph.id]
+      );
+      const pinId = ph.metadata?.pinId;
+      if (pinId) {
+        await client.query(
+          `UPDATE pin_purchases SET status='BURNED'
+           WHERE id=$1 AND member_id=$2 AND status NOT IN ('CONSUMED','BURNED')`,
+          [pinId, ph.member_id]
+        );
+        await client.query(
+          `INSERT INTO pin_wallet_ledger(pin_id,member_id,event_type,reference_id)
+           SELECT $1,$2,'BURNED',$3
+           WHERE NOT EXISTS (SELECT 1 FROM pin_wallet_ledger WHERE pin_id=$1 AND event_type='BURNED')`,
+          [pinId, ph.member_id, ph.id]
+        );
+      }
+      phExpired++;
+    }
+
+    await client.query(
+      "UPDATE gh_requests SET status='OPEN' WHERE status='SCHEDULED' AND eligible_at <= NOW()"
+    );
+
+    return { success: true, processed, phExpired, ghRequeued };
   });
 }
-
 
 async function assignBatch({ phIds, ghIds, adminEmail }) {
   if (!Array.isArray(phIds) || !Array.isArray(ghIds) || phIds.length < 1 || phIds.length !== ghIds.length || phIds.length > 100) {

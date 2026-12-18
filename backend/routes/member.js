@@ -4,6 +4,7 @@ const { pool } = require('../db');
 const { requireAuth } = require('../auth');
 const { generateId } = require('../idGenerator');
 const { recordCompletedPhIncome } = require('../services/commissionEngine');
+const { sweepExpiredLinks } = require('../services/linkSwap');
 const router = express.Router();
 
 router.use(requireAuth);
@@ -137,26 +138,10 @@ router.get('/activity', async (req, res, next) => {
     const historyPageSize=Math.min(100,Math.max(10,Number.parseInt(req.query.historyPageSize,10)||50));
     const historyOffset=(historyPage-1)*historyPageSize;
     const historySort=String(req.query.historySort||'desc').toLowerCase()==='asc'?'ASC':'DESC';
-    // Expire only PH requests whose assigned recipient details were exposed and
-    // whose 24-hour payment window elapsed. Unrequested/queued PINs never expire.
-    await pool.query(`WITH expired AS (
-        UPDATE ph_requests SET status='EXPIRED',expired_at=NOW(),unmatched_balance=0,
-          metadata=metadata || jsonb_build_object('expiryReason','PH_PAYMENT_WINDOW_EXPIRED','expiredAt',NOW())
-        WHERE member_id=$1 AND payment_sent_at IS NULL AND expired_at IS NULL
-          AND ph_payment_deadline_at IS NOT NULL AND ph_payment_deadline_at < NOW()
-        RETURNING id,member_id,metadata
-      ), burned AS (
-        UPDATE pin_purchases pp SET status='BURNED' FROM expired e
-        WHERE pp.id=e.metadata->>'pinId' AND pp.member_id=e.member_id AND pp.status NOT IN ('CONSUMED','BURNED')
-        RETURNING pp.id
-      )
-      UPDATE help_links l SET status='EXPIRED',updated_at=NOW() FROM expired e
-      WHERE l.ph_id=e.id AND l.status IN ('PENDING','SLIP_UPLOADED')`,[memberId]);
-    await pool.query(`INSERT INTO pin_wallet_ledger(pin_id,member_id,event_type,reference_id)
-      SELECT pp.id,pp.member_id,'BURNED',pr.id FROM pin_purchases pp
-      JOIN ph_requests pr ON pr.metadata->>'pinId'=pp.id
-      WHERE pp.member_id=$1 AND pp.status='BURNED'
-        AND NOT EXISTS(SELECT 1 FROM pin_wallet_ledger pl WHERE pl.pin_id=pp.id AND pl.event_type='BURNED')`,[memberId]);
+    // Run the shared, transaction-safe expiry worker before returning live
+    // member activity. This keeps member-side expiry from marking links EXPIRED
+    // before their GH reservations have been released and re-queued.
+    await sweepExpiredLinks({ limit: 500, adminEmail: 'member-activity-expiry' });
     // Idempotently backfill this member's already-sent practice PH records. This
     // also corrects still-scheduled legacy day-10/day-20 entitlements to day 8/day 16.
     const previouslySentPh = await pool.query(`SELECT id,member_id,member_name,amount,payment_sent_at

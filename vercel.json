@@ -2,13 +2,7 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "/api?__peergold_api_path=:path*"
-    }
-  ],
-  "crons": [
-    {
-      "path": "/api/cron/link-swap-expiry",
-      "schedule": "*/5 * * * *"
+      "destination": "/api?_peergold_api_path=:path*"
     }
   ]
 }
