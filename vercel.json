@@ -3,6 +3,10 @@
     {
       "source": "/api/:path*",
       "destination": "/api?_peergold_api_path=:path*"
+    },
+    {
+      "source": "/(.*)",
+      "destination": "/index.html"
     }
   ]
 }
