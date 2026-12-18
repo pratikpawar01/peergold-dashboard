@@ -205,3 +205,85 @@
   .pg-ph-payment-details { grid-template-columns: 1fr; }
   .pg-ph-payment-action-stack { grid-column: auto; }
 }
+
+
+/* PEERGOLD performance + My Team mobile layout patch */
+@media (max-width: 760px) {
+  .pg-team-level-toggle {
+    display: grid;
+    grid-template-columns: 38px minmax(0, 1fr) 28px;
+    grid-template-rows: auto auto;
+    align-items: center;
+    column-gap: 10px;
+    row-gap: 9px;
+    padding: 13px 11px;
+  }
+  .pg-team-level-badge { grid-column: 1; grid-row: 1 / span 2; }
+  .pg-team-level-main {
+    grid-column: 2;
+    grid-row: 1;
+    min-width: 0;
+    overflow-wrap: normal;
+  }
+  .pg-team-level-main strong {
+    white-space: nowrap;
+    overflow-wrap: normal;
+    word-break: keep-all;
+  }
+  .pg-team-level-main small {
+    display: block;
+    white-space: normal;
+    overflow-wrap: break-word;
+    word-break: normal;
+    line-height: 1.35;
+  }
+  .pg-team-level-count {
+    grid-column: 2;
+    grid-row: 2;
+    display: flex;
+    align-items: baseline;
+    gap: 5px;
+    text-align: left;
+  }
+  .pg-team-level-count strong { font-size: 15px; }
+  .pg-team-level-count small { font-size: 10px; }
+  .pg-team-level-income {
+    grid-column: 2;
+    grid-row: 3;
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    text-align: left;
+    min-width: 0;
+  }
+  .pg-team-level-income strong { font-size: 12px; white-space: nowrap; }
+  .pg-team-level-income small { font-size: 10px; }
+  .pg-team-chevron {
+    grid-column: 3;
+    grid-row: 1 / span 3;
+    justify-self: end;
+  }
+  .pg-gh-schedule-strip {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+  .pg-gh-schedule-item {
+    width: 100%;
+    min-width: 0;
+    min-height: 68px;
+    padding: 13px;
+    border: 1px solid rgba(114, 91, 255, .42);
+    border-radius: 14px;
+    background: linear-gradient(135deg, rgba(114, 91, 255, .17), rgba(9, 6, 26, .98));
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.04);
+  }
+  .pg-gh-schedule-item > div { flex: 1; }
+  .pg-gh-schedule-day { white-space: nowrap; }
+}
+
+/* Avoid repainting large fixed backgrounds during touch scrolling. */
+.pg-shell { background-attachment: scroll; }

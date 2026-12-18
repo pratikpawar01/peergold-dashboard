@@ -56,7 +56,19 @@ const formatPHDate = (value) => value ? new Date(value).toLocaleString("en-IN", 
 export default function Dashboard({ user, onLogout }) {
   const { open: openWalletModal } = useAppKit();
   const { address: connectedWalletAddress, isConnected: isWalletConnected } = useAccount();
-  const [page, setPage] = useState("Home");
+  const memberPageStorageKey = `pg-member-active-page:${user?.userId || user?.id || user?.email || "session"}`;
+  const memberPages = ["Home", "My Team", "PIN Shop", "Profile", "Pin Wallet"];
+  const [page, setPage] = useState(() => {
+    try {
+      const savedPage = sessionStorage.getItem(memberPageStorageKey);
+      return memberPages.includes(savedPage) ? savedPage : "Home";
+    } catch { return "Home"; }
+  });
+  const changePage = (nextPage) => {
+    if (!memberPages.includes(nextPage)) return;
+    try { sessionStorage.setItem(memberPageStorageKey, nextPage); } catch { /* Storage may be unavailable in private browsing. */ }
+    setPage(nextPage);
+  };
   const [walletGuardMessage, setWalletGuardMessage] = useState("");
   const [pinQuantity, setPinQuantity] = useState(1);
   const [pinConfirmOpen, setPinConfirmOpen] = useState(false);
@@ -164,9 +176,23 @@ export default function Dashboard({ user, onLogout }) {
     return true;
   };
   useEffect(() => {
-    const timer = window.setInterval(() => setIstNow(new Date()), 1000);
-    return () => window.clearInterval(timer);
+    // Let the dashboard own scroll restoration so a browser refresh cannot
+    // restore an unrelated offset from the previous workspace.
+    if ("scrollRestoration" in window.history) window.history.scrollRestoration = "manual";
   }, []);
+  useEffect(() => {
+    // A workspace switch should never inherit the previous workspace's scroll offset.
+    window.scrollTo({ top: 0, left: 0, behavior: "auto" });
+    document.documentElement.scrollTop = 0;
+    document.body.scrollTop = 0;
+    const main = document.querySelector(".pg-main");
+    if (main) main.scrollTop = 0;
+  }, [page]);
+  useEffect(() => {
+    if (page !== "Home" && page !== "My Team") return undefined;
+    const timer = window.setInterval(() => setIstNow(new Date()), 15000);
+    return () => window.clearInterval(timer);
+  }, [page]);
   const loadMemberActivity = async (historyPage = 1, appendHistory = false) => {
     const data = await apiRequest(`/member/activity?historyPage=${historyPage}&historyPageSize=1000&historySort=${pinWalletHistorySort}`);
     setPinRecords((data.pins || []).map(row => ({ id: row.id, quantity:Number(row.quantity||1), amount:Number(row.amount||0), status: row.status, createdAt: row.created_at, metadata:row.metadata||{} })));
@@ -214,20 +240,23 @@ export default function Dashboard({ user, onLogout }) {
       } catch { /* Keep the last successfully loaded platform settings during transient network errors. */ }
     };
     refreshPlatformSettings();
-    const timer = window.setInterval(refreshPlatformSettings, 15000);
+    const shouldPollSettings = ["Home", "My Team", "PIN Shop", "Pin Wallet"].includes(page);
+    if (!shouldPollSettings) return () => { active = false; };
+    const timer = window.setInterval(refreshPlatformSettings, 60000);
     return () => { active = false; window.clearInterval(timer); };
-  }, []);
+  }, [page]);
   useEffect(()=>{apiRequest("/member/income-history").then(data=>{setIncomeHistory(data.history||[]);setIncomeSummary(data.summary||{DIRECT_INCOME:0,LEVEL_INCOME:0,INCOME_ON_INCOME:0});}).catch(error=>setPinMessage(error.message));},[]);
   const loadTeamOverview=async()=>{setTeamLoading(true);setTeamError("");try{const data=await apiRequest("/member/team-overview");setTeamOverview(data);}catch(error){setTeamError(error.message||"Unable to load team overview.");}finally{setTeamLoading(false);}};
-  useEffect(()=>{loadTeamOverview();},[]);
-  useEffect(()=>{
-    const timer=window.setInterval(()=>{
-      loadTeamOverview().catch(()=>{});
-      // Refresh Day-8/Day-16 GH activity promptly when installments become due.
-      loadMemberActivity(1,false).catch(()=>{});
-    },15000);
-    return ()=>window.clearInterval(timer);
-  },[pinWalletHistorySort]);
+  useEffect(() => {
+    if (page !== "Home" && page !== "My Team") return undefined;
+    loadTeamOverview();
+    const timer = window.setInterval(() => {
+      loadTeamOverview().catch(() => {});
+      // Refresh detailed PH/GH activity only while its owning screen is visible.
+      if (page === "My Team") loadMemberActivity(1, false).catch(() => {});
+    }, 60000);
+    return () => window.clearInterval(timer);
+  }, [page, pinWalletHistorySort]);
   const pinTotal = pinQuantity * pinPrice;
   const buyDemoPins = async () => {
     if (!(await ensureWalletReadyForAction())) { setPinConfirmOpen(false); return; }
@@ -288,13 +317,13 @@ export default function Dashboard({ user, onLogout }) {
 
   const phCounts = {
     all: phRequests.length,
-    pending: phRequests.filter((item) => item.status !== "Payment Sent" && item.status !== "EXPIRED" && item.status !== "Rejected By Admin").length,
+    pending: phRequests.filter((item) => !["Completed", "COMPLETED", "Payment Sent"].includes(item.status) && item.status !== "EXPIRED" && item.status !== "Rejected By Admin").length,
     approved: phRequests.filter((item) => item.status === "Approved").length,
-    completed: phRequests.filter((item) => item.status === "Payment Sent").length
+    completed: phRequests.filter((item) => ["Completed", "COMPLETED", "Payment Sent"].includes(item.status)).length
   };
   const visiblePHRequests = phRequests.filter((request) => phFilter === "Completed"
-    ? request.status === "Payment Sent"
-    : request.status !== "Payment Sent" && request.status !== "Rejected By Admin" && request.status !== "EXPIRED");
+    ? ["Completed", "COMPLETED", "Payment Sent"].includes(request.status)
+    : !["Completed", "COMPLETED", "Payment Sent"].includes(request.status) && request.status !== "Rejected By Admin" && request.status !== "EXPIRED");
   const pagedPHRequests = visiblePHRequests.slice((phActivityPage-1)*PAGE_SIZE, phActivityPage*PAGE_SIZE);
   const pagedPHHistoryRows = phHistoryRows.slice((phHistoryPage-1)*PAGE_SIZE, phHistoryPage*PAGE_SIZE);
   const sortedGhActivity = [...ghActivity].sort((a,b)=>new Date(b.createdAt||b.dueAt||0)-new Date(a.createdAt||a.dueAt||0));
@@ -525,7 +554,7 @@ export default function Dashboard({ user, onLogout }) {
               <div className="pg-ph-stat"><span>Available PINs</span><strong>{availablePinCount}</strong></div>
               <div className="pg-ph-stat is-pending"><span>PH requests today</span><strong>{phRequestsToday}/{dailyPhLimit}</strong></div>
               <div className="pg-ph-stat is-approved"><span>Approved</span><strong>{phCounts.approved}</strong></div>
-              <div className="pg-ph-stat is-complete"><span>Payment completed</span><strong>{phCounts.completed}</strong></div>
+              <div className="pg-ph-stat is-complete"><span>PH completed</span><strong>{phCounts.completed}</strong></div>
             </div>
 
             <div className="pg-ph-bulk-request">
@@ -548,7 +577,7 @@ export default function Dashboard({ user, onLogout }) {
 
             <div className="pg-ph-list" aria-live="polite">
               {pagedPHRequests.length ? pagedPHRequests.map((request, index) => (
-                <article className={`pg-ph-request-card status-${request.status === "Payment Sent" ? "complete" : request.status === "Approved" ? "approved" : request.status === "Pending Approval" ? "pending" : "new"}`} key={request.id}>
+                <article className={`pg-ph-request-card status-${["Completed", "COMPLETED", "Payment Sent"].includes(request.status) ? "complete" : request.status === "Approved" ? "approved" : request.status === "Pending Approval" ? "pending" : "new"}`} key={request.id}>
                   <div className="pg-ph-request-main">
                     <div className="pg-ph-number">{String((phActivityPage-1)*PAGE_SIZE+index+1).padStart(2, "0")}</div>
                     <div className="pg-ph-request-title">
@@ -556,8 +585,8 @@ export default function Dashboard({ user, onLogout }) {
                       <strong>{request.pinId}</strong>
                       <small>Request ID: {request.id}{request.demo ? " · DEMO" : ""}</small>
                     </div>
-                    <span className={`pg-ph-status status-${request.status === "Payment Sent" ? "complete" : ["Approved", "Matched", "Awaiting PH Payment", "PARTIALLY_MATCHED"].includes(request.status) ? "approved" : request.status === "Pending Approval" ? "pending" : "new"}`}>
-                      <i/>{request.status === "Not Requested" ? "Not requested" : request.status === "Pending Approval" ? "Pending approval" : request.status === "Payment Sent" ? "Completed" : request.status === "EXPIRED" ? "Expired · PIN burned" : request.status}
+                    <span className={`pg-ph-status status-${["Completed", "COMPLETED", "Payment Sent"].includes(request.status) ? "complete" : ["Approved", "Matched", "Awaiting PH Payment", "PARTIALLY_MATCHED"].includes(request.status) ? "approved" : request.status === "Pending Approval" ? "pending" : "new"}`}>
+                      <i/>{request.status === "Not Requested" ? "Not requested" : request.status === "Pending Approval" ? "Pending approval" : ["Completed", "COMPLETED", "Payment Sent"].includes(request.status) ? "Completed" : request.status === "EXPIRED" ? "Expired · PIN burned" : request.status}
                     </span>
                   </div>
 
@@ -590,7 +619,7 @@ export default function Dashboard({ user, onLogout }) {
                     </div>;
                   })()}
                   {request.status === "EXPIRED" && <div className="pg-ph-simulation-note"><Icon name="clock" size={17}/><div><strong>PH request expired — PIN burned</strong><small>The 24-hour payment deadline passed. This PIN cannot be reused or transferred.</small></div></div>}
-                  {request.status === "Payment Sent" && (
+                  {["Completed", "COMPLETED", "Payment Sent"].includes(request.status) && (
                     <div className="pg-ph-complete-note"><Icon name="check" size={18}/><div><strong>PH payment recorded</strong><small>Database amount: {money(request.amount || 100)}</small><small>Recorded: {formatPHDate(request.sentAt)}</small></div></div>
                   )}
                 </article>
@@ -647,9 +676,8 @@ export default function Dashboard({ user, onLogout }) {
             </div>
 
             <div className="pg-gh-schedule-strip">
-              <div className="pg-gh-schedule-item"><span className="pg-gh-schedule-number">01</span><div><strong>First GH</strong><small>Due on day {ghInstallmentDays[0]}</small></div><span className="pg-gh-schedule-day">DAY {String(ghInstallmentDays[0]).padStart(2,"0")}</span></div>
-              <div className="pg-gh-schedule-divider" aria-hidden="true"/>
-              <div className="pg-gh-schedule-item"><span className="pg-gh-schedule-number">02</span><div><strong>Second GH</strong><small>Due on day {ghInstallmentDays[1]}</small></div><span className="pg-gh-schedule-day">DAY {String(ghInstallmentDays[1]).padStart(2,"0")}</span></div>
+              <div className="pg-gh-schedule-item pg-gh-schedule-first"><span className="pg-gh-schedule-number">01</span><div><strong>1st GH</strong><small>Due on day {ghInstallmentDays[0]}</small></div><span className="pg-gh-schedule-day">DAY {String(ghInstallmentDays[0]).padStart(2,"0")}</span></div>
+              <div className="pg-gh-schedule-item pg-gh-schedule-second"><span className="pg-gh-schedule-number">02</span><div><strong>2nd GH</strong><small>Due on day {ghInstallmentDays[1]}</small></div><span className="pg-gh-schedule-day">DAY {String(ghInstallmentDays[1]).padStart(2,"0")}</span></div>
             </div>
 
             <div className="pg-gh-metrics">
@@ -677,7 +705,7 @@ export default function Dashboard({ user, onLogout }) {
                   const dueLabel = status === "UPCOMING" ? timer(due) : status === "OVERDUE" ? "Overdue" : "Due now";
                   const actionLabel = status === "MATCHED" || status === "DUE" ? timer(deadline || (due ? due+86400000 : null)) : status === "OVERDUE" ? "Window expired" : "Starts when due";
                   return <article className="pg-gh-record" key={row.id || `${row.phId}-${row.sequence}`}>
-                    <div className="pg-gh-record-top"><div className="pg-gh-record-index">{String((ghActivePage-1)*PAGE_SIZE+index+1).padStart(2,"0")}</div><div className="pg-gh-record-title"><span>{`GH ENTITLEMENT ${row.sequence || (index%2+1)}`}</span><strong>{row.phId || "PH ID pending"}</strong></div><span className={`pg-gh-status-pill status-${status.toLowerCase()}`}>{status.replaceAll("_"," ")}</span></div>
+                    <div className="pg-gh-record-top"><div className="pg-gh-record-index">{String((ghActivePage-1)*PAGE_SIZE+index+1).padStart(2,"0")}</div><div className="pg-gh-record-title"><span>{Number(row.sequence || (index%2+1)) === 1 ? "1st GH" : "2nd GH"}</span><strong>{row.phId || "PH ID pending"}</strong></div><span className={`pg-gh-status-pill status-${status.toLowerCase()}`}>{status.replaceAll("_"," ")}</span></div>
                     {status !== "UPCOMING" && <div className="pg-gh-member-details"><div><small>PH USER ID</small><strong>{row.ghUserId || "Awaiting PH sender"}</strong></div><div><small>PH USERNAME</small><strong>{row.ghUsername || "Not assigned yet"}</strong></div>{row.ghWallet && <div><small>PH WALLET ADDRESS</small><strong>{row.ghWallet}</strong></div>}</div>}
                     <div className="pg-gh-countdowns"><div className="pg-gh-countdown-box"><span><Icon name="calendar-clock" size={14}/> {`${row.sequence === 2 ? ghInstallmentDays[1] : ghInstallmentDays[0]}-DAY SCHEDULE`}</span><strong>{dueLabel}</strong><small>{status === "UPCOMING" ? "Time until this GH is due" : "Scheduled release"}</small></div><div className="pg-gh-countdown-box pg-gh-countdown-deadline"><span><Icon name="timer" size={14}/> {ghDueHours}-HOUR ACTION WINDOW</span><strong>{actionLabel}</strong><small>{status === "MATCHED" || status === "DUE" ? `${ghDueHours}-hour window after due time` : status === "OVERDUE" ? `${ghDueHours}-hour window has ended` : "Begins when GH becomes due"}</small></div></div>
                     {status === "MATCHED" && <button type="button" className="pg-gold-button pg-gh-received-button" onClick={() => confirmGHReceived(row.id)}>Confirm GH Received · 100 USDT</button>}
@@ -826,7 +854,7 @@ export default function Dashboard({ user, onLogout }) {
         </section>}
       </main>
 
-      <nav className="pg-bottom-nav" aria-label="Main navigation">{nav.map(item=><button key={item.label} className={page===item.label?"pg-nav-item pg-active":"pg-nav-item"} onClick={()=>setPage(item.label)}><Icon name={item.icon} size={20}/><span>{item.label}</span></button>)}</nav>
+      <nav className="pg-bottom-nav" aria-label="Main navigation">{nav.map(item=><button key={item.label} className={page===item.label?"pg-nav-item pg-active":"pg-nav-item"} onClick={()=>changePage(item.label)}><Icon name={item.icon} size={20}/><span>{item.label}</span></button>)}</nav>
 
       {drawerOpen && <div className="pg-drawer-backdrop" onClick={()=>setDrawerOpen(false)}><aside className="pg-drawer" onClick={e=>e.stopPropagation()}><div className="pg-drawer-head"><div><p className="pg-eyebrow">QUICK MENU</p><h2>More options</h2></div><button className="pg-icon-button" onClick={()=>setDrawerOpen(false)} aria-label="Close menu"><Icon name="close"/></button></div>{[["settings","Settings"],["help","Help & Support"],["shield","Privacy Policy"],["help","Terms & Conditions"]].map(([icon,label])=><button className="pg-drawer-link" key={label} onClick={()=>setDrawerOpen(false)}><Icon name={icon}/><span>{label}</span><Icon name="arrow" size={16}/></button>)}<button className="pg-drawer-link pg-logout-link" onClick={()=>{setDrawerOpen(false); if (onLogout) onLogout(); else window.location.reload();}}><Icon name="logout"/><span>Logout</span><Icon name="arrow" size={16}/></button><div className="pg-drawer-foot">PEERGOLD <span>•</span> UI CONCEPT 01</div></aside></div>}
       <footer className="pg-footer-note">PEERGOLD UI CONCEPT · PRACTICE ENVIRONMENT</footer>

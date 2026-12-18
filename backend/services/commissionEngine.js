@@ -20,7 +20,7 @@ async function getUplines(client, memberId, limit = 10) {
       UNION ALL
       SELECT parent.id,parent.full_name,parent.referral_code,parent.sponsor_code,u.generation+1
       FROM uplines u JOIN members parent ON parent.referral_code=u.sponsor_code
-      WHERE u.generation < $2 AND u.sponsor_code<>''
+      WHERE u.generation < $2 AND COALESCE(u.sponsor_code,'')<>''
     )
     SELECT id,full_name,referral_code,sponsor_code,generation
     FROM uplines WHERE generation>1 ORDER BY generation
@@ -28,8 +28,19 @@ async function getUplines(client, memberId, limit = 10) {
   return result.rows.map(row => ({ ...row, generation: Number(row.generation) - 1 }));
 }
 
+// Active Direct = active direct referral with at least one PH recorded as completed.
 async function activeDirectCount(client, memberId) {
-  const result = await client.query(`SELECT COUNT(*)::int AS total FROM members child JOIN members parent ON parent.referral_code=child.sponsor_code WHERE parent.id=$1 AND child.status='active'`, [memberId]);
+  const result = await client.query(`
+    SELECT COUNT(*)::int AS total
+    FROM members child
+    JOIN members parent ON parent.referral_code=child.sponsor_code
+    WHERE parent.id=$1 AND child.status='active'
+      AND EXISTS (
+        SELECT 1 FROM ph_requests p
+        WHERE p.member_id=child.id
+          AND (p.payment_sent_at IS NOT NULL OR p.status IN ('Completed','COMPLETED','Payment Sent','SUCCESSFUL'))
+      )
+  `, [memberId]);
   return Number(result.rows[0]?.total || 0);
 }
 
@@ -46,7 +57,7 @@ async function insertLedger(client, { memberId, sourceType, sourceReference, amo
 }
 
 async function distributeIncomeOnIncome(client, { earningMemberId, earningAmount, eventKey, sourceReference, sourceMemberName, sourceType, settings }) {
-  if (sourceType === 'INCOME_ON_INCOME' || !settings.enabled) return [];
+  if (!['DIRECT_INCOME', 'LEVEL_INCOME'].includes(sourceType)) return [];
   const uplines = await getUplines(client, earningMemberId, 3);
   const posted = [];
   for (const upline of uplines) {
@@ -67,7 +78,7 @@ async function distributeIncomeOnIncome(client, { earningMemberId, earningAmount
         generation: upline.generation,
         baseAmount: normalizeAmount(earningAmount),
         rate,
-        calculation: 'eligible income credit; IOI entries excluded'
+        calculation: 'actual direct or level income; IOI excluded'
       }
     });
     if (row) posted.push(row);
@@ -76,75 +87,88 @@ async function distributeIncomeOnIncome(client, { earningMemberId, earningAmount
 }
 
 /**
- * Record an eligible income event and distribute its three independent commission types.
- * Call inside the same PostgreSQL transaction as the business event that earned the income.
- * The business workflow must pass a stable eventKey and the real credited amount.
+ * Distribute income exactly once when a PH becomes Completed.
+ * Must be called inside the same PostgreSQL transaction that marks the PH completed.
+ * Ledger contains reward entries only: no synthetic/base PH income rows.
  */
-async function recordIncomeEvent(client, {
-  memberId,
-  amount,
-  eventKey,
-  sourceType = 'WORKING_INCOME',
-  sourceReference = eventKey,
-  purchaseAmount = 0,
-  metadata = {}
-}) {
-  if (!memberId || !eventKey || String(eventKey).length > 100 || !Number.isFinite(Number(amount)) || Number(amount) <= 0) {
-    throw new Error('memberId, stable eventKey and positive income amount are required.');
+async function recordCompletedPhIncome(client, { phId, memberId, phAmount, memberName = '' }) {
+  if (!phId || !memberId || !Number.isFinite(Number(phAmount)) || Number(phAmount) <= 0) {
+    throw new Error('A valid completed PH ID, member ID and PH amount are required.');
   }
+  const eventKey = `PH:${String(phId)}`;
   const settings = await getSettings(client);
-  const baseType = String(sourceType).toUpperCase();
-  const base = await insertLedger(client, {
-    memberId, sourceType: baseType, sourceReference, amount,
-    eventKey: `${eventKey}:BASE`,
-    metadata: { ...metadata, eventType: baseType, baseIncome: true }
-  });
-  if (!base) return { duplicate: true, posted: [] };
-  const posted = [base];
-  if (!settings.enabled) return { duplicate: false, posted, commissionsDisabled: true };
+  if (settings.enabled !== true) {
+    return { duplicate: false, posted: [], commissionsDisabled: true };
+  }
 
   const uplines = await getUplines(client, memberId, 10);
   const direct = uplines.find(row => row.generation === 1);
-  const purchaseBase = normalizeAmount(purchaseAmount);
-  const postCommission = async (recipient, type, rate, extra) => {
-    if (!recipient || rate <= 0 || purchaseBase <= 0) return;
-    const commission = normalizeAmount(purchaseBase * rate / 100);
+  const posted = [];
+  const phBase = normalizeAmount(phAmount);
+
+  const postReward = async (recipient, sourceType, rate, metadata) => {
+    if (!recipient || !Number.isFinite(rate) || rate <= 0) return;
+    const reward = normalizeAmount(phBase * rate / 100);
+    if (reward <= MONEY_EPSILON) return;
+
+    const rewardEventKey = `${eventKey}:${sourceType}:${recipient.id}`;
     const row = await insertLedger(client, {
       memberId: recipient.id,
-      sourceType: type,
-      sourceReference,
-      amount: commission,
-      eventKey: `${eventKey}:${type}:${recipient.id}`,
-      metadata: { sourceMemberId: memberId, sourceMemberName: metadata.memberName || '', baseAmount: purchaseBase, rate, ...extra }
+      sourceType,
+      sourceReference: String(phId),
+      amount: reward,
+      eventKey: rewardEventKey,
+      metadata: {
+        sourceMemberId: memberId,
+        sourceMemberName: memberName,
+        phId: String(phId),
+        phAmount: phBase,
+        baseAmount: phBase,
+        rate,
+        ...metadata
+      }
     });
-    if (row) {
-      posted.push(row);
-      const ioi = await distributeIncomeOnIncome(client, {
-        earningMemberId: recipient.id, earningAmount: commission,
-        eventKey: `${eventKey}:${type}:${recipient.id}`,
-        sourceReference, sourceMemberName: metadata.memberName || '',
-        sourceType: type, settings
-      });
-      posted.push(...ioi);
-    }
+    if (!row) return;
+    posted.push(row);
+
+    // IOI is calculated only from the actual Direct/Level reward ledger entry.
+    const ioi = await distributeIncomeOnIncome(client, {
+      earningMemberId: recipient.id,
+      earningAmount: reward,
+      eventKey: rewardEventKey,
+      sourceReference: String(phId),
+      sourceMemberName: memberName,
+      sourceType,
+      settings
+    });
+    posted.push(...ioi);
   };
 
-  // Direct commission and level commissions are separate entries by design.
-  if (baseType !== 'INCOME_ON_INCOME' && direct) await postCommission(direct, 'DIRECT_INCOME', Number(settings.directRate || 0), { commissionKind: 'direct' });
-  if (baseType !== 'INCOME_ON_INCOME') for (const upline of uplines) {
+  if (direct) {
+    await postReward(direct, 'DIRECT_INCOME', Number(settings.directRate || 0), {
+      commissionKind: 'direct',
+      generation: 1
+    });
+  }
+
+  for (const upline of uplines) {
     const level = upline.generation;
     const rate = Number(settings.levelRates?.[level - 1] || 0);
     const required = Number(settings.levelUnlockDirects?.[level - 1] ?? level);
-    if (await activeDirectCount(client, upline.id) >= required) {
-      await postCommission(upline, 'LEVEL_INCOME', rate, { level, requiredActiveDirects: required });
+    if (rate <= 0) continue;
+    const activeDirects = await activeDirectCount(client, upline.id);
+    if (activeDirects >= required) {
+      await postReward(upline, 'LEVEL_INCOME', rate, {
+        commissionKind: 'level',
+        level,
+        requiredActiveDirects: required,
+        activeDirectsAtCompletion: activeDirects
+      });
     }
+    // Locked-level income is intentionally not recorded or queued.
   }
-  // Income on Income applies to every eligible base income credit, but never to itself.
-  posted.push(...await distributeIncomeOnIncome(client, {
-    earningMemberId: memberId, earningAmount: Number(amount), eventKey,
-    sourceReference, sourceMemberName: metadata.memberName || '', sourceType: baseType, settings
-  }));
+
   return { duplicate: false, posted, commissionsDisabled: false };
 }
 
-module.exports = { recordIncomeEvent, getSettings };
+module.exports = { recordCompletedPhIncome, getSettings, activeDirectCount };

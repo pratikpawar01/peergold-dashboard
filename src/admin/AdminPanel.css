@@ -1796,3 +1796,15 @@
 .pg-system-settings-form .pg-admin-primary { justify-self: start; min-width: 190px; }
 .pg-system-settings-form .pg-admin-secondary { justify-self: start; }
 @media (max-width: 700px) { .pg-system-settings-section { padding: 13px; } .pg-system-settings-form .pg-admin-primary,.pg-system-settings-form .pg-admin-secondary { width: 100%; } }
+
+/* GH records filters and sorting */
+.pg-gh-record-controls{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:12px 0 16px}
+.pg-gh-record-filters{display:flex;gap:7px;flex-wrap:wrap}
+.pg-gh-record-filters button{display:inline-flex;align-items:center;gap:7px;padding:7px 11px;border:1px solid rgba(255,255,255,.18);border-radius:999px;background:rgba(255,255,255,.07);color:inherit;font:inherit;font-size:12px;cursor:pointer}
+.pg-gh-record-filters button.active{background:rgba(255,255,255,.16);border-color:rgba(255,255,255,.42)}
+.pg-gh-record-filters button b{font-size:11px;opacity:.75}
+.pg-gh-record-sort{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--pg-text-muted,#aaa)}
+.pg-gh-record-sort select{min-width:180px;padding:8px 10px;border:1px solid rgba(255,255,255,.18);border-radius:9px;background:rgba(255,255,255,.07);color:inherit}
+.pg-gh-record-sort option{color:#171717}
+.pg-gh-wallet-address{min-width:180px;max-width:260px;overflow-wrap:anywhere;font-size:12px}
+@media(max-width:700px){.pg-gh-record-controls{align-items:stretch}.pg-gh-record-sort{justify-content:space-between}.pg-gh-record-sort select{flex:1;min-width:0}}

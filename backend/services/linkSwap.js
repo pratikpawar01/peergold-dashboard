@@ -61,7 +61,11 @@ async function refreshGhStatus(client, id) {
 }
 
 async function getQueues({ phLimit = 50, ghLimit = 50 } = {}) {
-  
+  // Process expired assignments first so the GH reservation is released before
+  // queue snapshots are returned. This is idempotent because only active links
+  // are selected by sweepExpiredLinks().
+  await sweepExpiredLinks({ limit: 500, adminEmail: 'system' });
+
   await pool.query(`WITH expired AS (
       UPDATE ph_requests SET status='EXPIRED',expired_at=NOW(),unmatched_balance=0,
         metadata=metadata || jsonb_build_object('expiryReason','PH_PAYMENT_WINDOW_EXPIRED','expiredAt',NOW())
@@ -77,8 +81,7 @@ async function getQueues({ phLimit = 50, ghLimit = 50 } = {}) {
       WHERE NOT EXISTS(SELECT 1 FROM pin_wallet_ledger pl WHERE pl.pin_id=b.id AND pl.event_type='BURNED')
       RETURNING id
     )
-    UPDATE help_links l SET status='EXPIRED',updated_at=NOW() FROM expired e
-    WHERE l.ph_id=e.id AND l.status IN ('PENDING','SLIP_UPLOADED')`);
+    SELECT id FROM expired`);
   await pool.query("UPDATE gh_requests SET status='OPEN' WHERE status='SCHEDULED' AND eligible_at <= NOW()");
   const [ph, gh, links] = await Promise.all([
     pool.query(
@@ -90,21 +93,28 @@ async function getQueues({ phLimit = 50, ghLimit = 50 } = {}) {
     ),
     pool.query(
       `SELECT g.id,g.member_id,g.member_name,g.requested_amount,g.unmatched_balance,g.priority,g.status,g.created_at,
-              g.gh_type,g.eligible_at,g.system_wallet_profile_id,COALESCE(g.system_id,m.user_code,m.referral_code) AS system_id,COALESCE(g.wallet_address,m.wallet_address,'') AS wallet_address, m.user_code,m.referral_code
-       FROM gh_requests g LEFT JOIN members m ON m.id=g.member_id
+              g.gh_type,g.eligible_at,g.system_wallet_profile_id,g.metadata,
+              COALESCE(g.system_id,m.user_code,m.referral_code) AS system_id,
+              COALESCE(NULLIF(g.wallet_address,''),NULLIF(m.wallet_address,''),sw.wallet_address,'') AS wallet_address,
+              m.user_code,m.referral_code
+       FROM gh_requests g
+       LEFT JOIN members m ON m.id=g.member_id
+       LEFT JOIN system_wallet_profiles sw ON sw.id=g.system_wallet_profile_id
        WHERE g.status='OPEN' AND g.eligible_at <= NOW() AND g.unmatched_balance > 0
        ORDER BY g.priority DESC,g.created_at ASC,g.id ASC LIMIT $1`, [Math.min(Math.max(Number(ghLimit) || 50, 1), 200)]
     ),
     pool.query(
       `SELECT l.id,l.ph_id,l.gh_id,l.sender_id,l.receiver_id,l.system_wallet_profile_id,l.amount,l.status,l.expires_at,l.created_at,
-              l.slip_url,sp.member_name AS sender_name,COALESCE(gp.member_name, 'System ID: '||sw.system_id) AS receiver_name,
-              gp.gh_type,COALESCE(gp.system_id,gm.user_code,gm.referral_code) AS system_id,COALESCE(gp.wallet_address,gm.wallet_address,'') AS wallet_address
+              l.slip_url,p.payment_sent_at AS ph_completed_at,p.created_at AS ph_requested_at,p.status AS ph_status,
+              sp.member_name AS sender_name,COALESCE(gp.member_name, 'System ID: '||sw.system_id) AS receiver_name,
+              gp.gh_type,COALESCE(gp.system_id,gm.user_code,gm.referral_code) AS system_id,COALESCE(NULLIF(gp.wallet_address,''),NULLIF(gm.wallet_address,''),sw.wallet_address,'') AS wallet_address
        FROM help_links l
+       LEFT JOIN ph_requests p ON p.id=l.ph_id
        LEFT JOIN ph_requests sp ON sp.id=l.ph_id
        LEFT JOIN gh_requests gp ON gp.id=l.gh_id
        LEFT JOIN members gm ON gm.id=l.receiver_id
        LEFT JOIN system_wallet_profiles sw ON sw.id=l.system_wallet_profile_id
-       ORDER BY l.created_at DESC LIMIT 100`
+       ORDER BY l.created_at DESC LIMIT 1000`
     )
   ]);
   return { phRequests: ph.rows, ghRequests: gh.rows, links: links.rows };
@@ -131,7 +141,7 @@ async function interceptLink({ phId, ghId, amount, adminEmail, extendHours: hour
     if (gh.member_id && !String(members.rows.find(m => m.id === gh.member_id)?.wallet_address || '').trim()) throw Object.assign(new Error('The assigned GH member must register a wallet address before receiving PH.'), { status: 409 });
     if (!gh.member_id) { const sw = await client.query('SELECT id FROM system_wallet_profiles WHERE id=$1 AND active=TRUE FOR UPDATE',[gh.system_wallet_profile_id]); if(!sw.rowCount) throw Object.assign(new Error('System ID wallet is no longer active.'),{status:409}); }
     await client.query('UPDATE ph_requests SET unmatched_balance=unmatched_balance-$1::numeric WHERE id=$2', [matchAmount, phId]);
-    await client.query('UPDATE gh_requests SET unmatched_balance=unmatched_balance-$1::numeric,priority=0 WHERE id=$2', [matchAmount, ghId]);
+    await client.query(`UPDATE gh_requests SET unmatched_balance=unmatched_balance-$1::numeric,priority=0,metadata=metadata || jsonb_build_object('requeuedAfter24h',false) WHERE id=$2`, [matchAmount, ghId]);
     await refreshPhStatus(client, phId); await refreshGhStatus(client, ghId);
     const inserted = await client.query(
       `INSERT INTO help_links(ph_id,gh_id,sender_id,receiver_id,system_wallet_profile_id,amount,status,expires_at)
@@ -170,7 +180,7 @@ async function swapReceiver({ linkId, newGhId, adminEmail, reason = '', extendHo
     if (!newGh.member_id && !newGh.system_wallet_profile_id) throw Object.assign(new Error('Replacement GH receiver is not a valid member or System ID.'), { status: 409 });
     if (!newGh.member_id) { const sw=await client.query('SELECT id FROM system_wallet_profiles WHERE id=$1 AND active=TRUE FOR UPDATE',[newGh.system_wallet_profile_id]); if(!sw.rowCount) throw Object.assign(new Error('Replacement System ID wallet is inactive.'),{status:409}); }
     await client.query(`UPDATE gh_requests SET unmatched_balance=unmatched_balance+$1::numeric,status='OPEN' WHERE id=$2`, [link.amount, oldGh.id]);
-    await client.query(`UPDATE gh_requests SET unmatched_balance=unmatched_balance-$1::numeric,priority=0 WHERE id=$2`, [link.amount, newGh.id]);
+    await client.query(`UPDATE gh_requests SET unmatched_balance=unmatched_balance-$1::numeric,priority=0,metadata=metadata || jsonb_build_object('requeuedAfter24h',false) WHERE id=$2`, [link.amount, newGh.id]);
     await refreshGhStatus(client, newGh.id);
     await client.query(`UPDATE help_links SET gh_id=$1,receiver_id=$2,system_wallet_profile_id=$3,expires_at=NOW()+($4::int * INTERVAL '1 hour'),status='PENDING',updated_at=NOW() WHERE id=$5`, [newGh.id,newGh.member_id,newGh.system_wallet_profile_id||null,timer,link.id]);
     await audit(client, adminEmail, 'RECEIVER_SWAP', link.id, { oldGhId: oldGh.id, newGhId, oldReceiverId: link.receiver_id, newReceiverId: newGh.member_id, systemWalletProfileId:newGh.system_wallet_profile_id||null, reason: String(reason).slice(0,500) });
@@ -210,7 +220,7 @@ async function swapSender({ linkId, newPhId, adminEmail, blockOldSender = false,
       if (!gh || gh.status !== 'OPEN' || !(await hasEnough(client, gh.unmatched_balance, old.amount))) {
         throw Object.assign(new Error('Receiver GH request no longer has enough available balance for replacement.'), { status: 409 });
       }
-      await client.query('UPDATE gh_requests SET unmatched_balance=unmatched_balance-$1::numeric,priority=0 WHERE id=$2', [old.amount, old.gh_id]);
+      await client.query(`UPDATE gh_requests SET unmatched_balance=unmatched_balance-$1::numeric,priority=0,metadata=metadata || jsonb_build_object('requeuedAfter24h',false) WHERE id=$2`, [old.amount, old.gh_id]);
       await refreshGhStatus(client, old.gh_id);
     }
     await client.query("UPDATE help_links SET status='SWAPPED' WHERE id=$1", [old.id]);
@@ -229,8 +239,11 @@ async function sweepExpiredLinks({ limit = 100, adminEmail = 'system' } = {}) {
   const safeLimit = Math.min(Math.max(Number(limit) || 100, 1), 500);
   return withTransaction(async (client) => {
     const expired = await client.query(
-      `SELECT l.* FROM help_links l JOIN ph_requests p ON p.id=l.ph_id WHERE l.status IN ('PENDING','SLIP_UPLOADED') AND l.expires_at <= NOW() AND p.payment_sent_at IS NULL
-       ORDER BY l.expires_at ASC LIMIT $1 FOR UPDATE OF l SKIP LOCKED`, [safeLimit]
+      `SELECT l.* FROM help_links l JOIN ph_requests p ON p.id=l.ph_id WHERE l.status IN ('PENDING','SLIP_UPLOADED') AND
+         (l.expires_at <= NOW() OR (p.ph_payment_deadline_at IS NOT NULL AND p.ph_payment_deadline_at <= NOW()))
+         AND p.payment_sent_at IS NULL
+       ORDER BY LEAST(l.expires_at,COALESCE(p.ph_payment_deadline_at,l.expires_at)) ASC
+       LIMIT $1 FOR UPDATE OF l SKIP LOCKED`, [safeLimit]
     );
     let processed = 0;
     for (const link of expired.rows) {
@@ -238,7 +251,21 @@ async function sweepExpiredLinks({ limit = 100, adminEmail = 'system' } = {}) {
       const ph = await client.query('SELECT id FROM ph_requests WHERE id=$1 FOR UPDATE', [link.ph_id]);
       const gh = await client.query('SELECT id FROM gh_requests WHERE id=$1 FOR UPDATE', [link.gh_id]);
       if (ph.rowCount) { await client.query('UPDATE ph_requests SET unmatched_balance=unmatched_balance+$1::numeric WHERE id=$2', [link.amount, link.ph_id]); await refreshPhStatus(client, link.ph_id); }
-      if (gh.rowCount) { await client.query("UPDATE gh_requests SET unmatched_balance=unmatched_balance+$1::numeric,status='OPEN',priority=1 WHERE id=$2", [link.amount, link.gh_id]); }
+      if (gh.rowCount) {
+        await client.query(
+          `UPDATE gh_requests
+           SET unmatched_balance=unmatched_balance+$1::numeric,
+               status='OPEN',
+               priority=32767,
+               metadata=metadata || jsonb_build_object(
+                 'requeuedAfter24h',true,
+                 'requeuedAt',NOW(),
+                 'requeuedFromLinkId',$3::text
+               )
+           WHERE id=$2`,
+          [link.amount, link.gh_id, String(link.id)]
+        );
+      }
       await client.query("UPDATE help_links SET status='EXPIRED' WHERE id=$1", [link.id]);
       await client.query("UPDATE members SET status='blocked',updated_at=NOW() WHERE id=$1", [link.sender_id]);
       await audit(client, adminEmail, 'LINK_EXPIRED_REQUEUED', link.id, { phId: link.ph_id, ghId: link.gh_id, amount: link.amount, senderBlocked: true });
@@ -282,7 +309,7 @@ async function assignBatch({ phIds, ghIds, adminEmail }) {
         if(!sw.rowCount) throw Object.assign(new Error('System ID wallet is no longer active.'),{status:409});
       }
       await client.query('UPDATE ph_requests SET unmatched_balance=GREATEST(0,unmatched_balance-$1::numeric) WHERE id=$2',[matchAmountSql,ph.id]);
-      await client.query("UPDATE gh_requests SET unmatched_balance=GREATEST(0,unmatched_balance-$1::numeric),priority=0,status=CASE WHEN unmatched_balance-$1::numeric<=0 THEN 'MATCHED' ELSE 'OPEN' END WHERE id=$2",[matchAmountSql,gh.id]);
+      await client.query("UPDATE gh_requests SET unmatched_balance=GREATEST(0,unmatched_balance-$1::numeric),priority=0,metadata=metadata || jsonb_build_object('requeuedAfter24h',false),status=CASE WHEN unmatched_balance-$1::numeric<=0 THEN 'MATCHED' ELSE 'OPEN' END WHERE id=$2",[matchAmountSql,gh.id]);
       await refreshPhStatus(client,ph.id);
       const link=await client.query(`INSERT INTO help_links(ph_id,gh_id,sender_id,receiver_id,system_wallet_profile_id,amount,status,expires_at)
         VALUES($1,$2,$3,$4,$5,$6::numeric,'PENDING',NOW()+INTERVAL '24 hours') RETURNING *`,

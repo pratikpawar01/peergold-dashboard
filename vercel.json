@@ -1,13 +1,14 @@
 {
-  "$schema": "https://openapi.vercel.sh/vercel.json",
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "/api/index?_peergold_api_path=:path*"
-    },
+      "destination": "/api?__peergold_api_path=:path*"
+    }
+  ],
+  "crons": [
     {
-      "source": "/((?!api/).*)",
-      "destination": "/index.html"
+      "path": "/api/cron/link-swap-expiry",
+      "schedule": "*/5 * * * *"
     }
   ]
 }

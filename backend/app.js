@@ -40,6 +40,30 @@ app.get("/api/health", async (_req, res) => {
     res.status(503).json({ success: false, status: "Degraded", database: "Disconnected", message: "Database connection failed." });
   }
 });
+// Vercel Cron invokes this protected Express route. Keep the expiry logic in
+// the existing service and centralized API gateway; no separate Vercel function.
+app.get("/api/cron/link-swap-expiry", async (req, res) => {
+  const crypto = require("crypto");
+  const configuredSecret = String(process.env.CRON_SECRET || "").trim();
+  if (!configuredSecret) {
+    return res.status(503).json({ success: false, message: "Scheduled expiry is not configured." });
+  }
+  const supplied = String(req.headers.authorization || "").replace(/^Bearer\s+/i, "").trim();
+  const expectedHash = crypto.createHash("sha256").update(configuredSecret).digest();
+  const suppliedHash = crypto.createHash("sha256").update(supplied).digest();
+  if (!supplied || !crypto.timingSafeEqual(expectedHash, suppliedHash)) {
+    return res.status(401).json({ success: false, message: "Unauthorized scheduled request." });
+  }
+  try {
+    const linkSwap = require("./services/linkSwap");
+    const result = await linkSwap.sweepExpiredLinks({ limit: 500, adminEmail: "vercel-cron" });
+    res.json({ success: true, ...result });
+  } catch (error) {
+    console.error("Scheduled link expiry failed:", error.message);
+    res.status(500).json({ success: false, message: "Scheduled link expiry failed." });
+  }
+});
+
 app.use("/api/auth", authRoutes);
 app.use("/api/admin", adminRoutes);
 // Wallet linking must remain accessible before the member dashboard is unlocked.

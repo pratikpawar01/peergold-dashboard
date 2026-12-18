@@ -3,6 +3,7 @@ const crypto = require('crypto');
 const { pool } = require('../db');
 const { requireAuth } = require('../auth');
 const { generateId } = require('../idGenerator');
+const { recordCompletedPhIncome } = require('../services/commissionEngine');
 const router = express.Router();
 
 router.use(requireAuth);
@@ -77,7 +78,7 @@ router.get('/team-overview', async (req,res,next)=>{
           WHERE member_id=d.id AND status NOT IN ('Not Requested','REJECTED','Rejected','CANCELLED','Cancelled','EXPIRED')
         ) inv ON TRUE
         LEFT JOIN LATERAL (
-          SELECT SUM(amount) FILTER (WHERE payment_sent_at IS NOT NULL OR status IN ('Approved','COMPLETED')) AS total_ph,
+          SELECT SUM(amount) FILTER (WHERE payment_sent_at IS NOT NULL OR status IN ('Completed','COMPLETED','Payment Sent','SUCCESSFUL')) AS total_ph,
                  (ARRAY_AGG(status ORDER BY created_at DESC))[1] AS latest_ph_status
           FROM ph_requests WHERE member_id=d.id
         ) ph ON TRUE
@@ -102,7 +103,7 @@ router.get('/team-overview', async (req,res,next)=>{
     const levels=Array.from({length:10},(_,i)=>{
       const level=i+1, rows=members.filter(m=>m.level===level);
       const required=Number(settings.levelUnlockDirects?.[i] ?? level);
-      const directCount=members.filter(m=>m.level===1 && m.status==='active').length;
+      const directCount=members.filter(m=>m.level===1 && m.status==='active' && Number(m.total_ph)>0).length;
       const unlocked=directCount>=required;
       return {level,requiredActiveDirects:required,unlocked,memberCount:rows.length,activeMembers:rows.filter(m=>m.status==='active').length,totalInvestment:rows.reduce((s,m)=>s+m.total_investment,0),levelIncome:rows.reduce((s,m)=>s+m.level_income,0),members:rows};
     });
@@ -282,7 +283,7 @@ router.get('/activity', async (req, res, next) => {
       success:true,
       pins:pins.rows,
       phRequests:ph.rows,
-      phHistory:ph.rows.filter(row => row.payment_sent_at && ['Payment Sent','SUCCESSFUL'].includes(row.status)),
+      phHistory:ph.rows.filter(row => row.payment_sent_at && ['Completed','COMPLETED','Payment Sent','SUCCESSFUL'].includes(row.status)),
       ghRequests:workingIncomeGhRows,
       timeBasedGhRequests:timeBasedGhRows,
       ghActivity,
@@ -425,7 +426,7 @@ router.post('/ph-requests/:id/payment-sent', async (req,res,next)=>{
     if(!ph.deadline_active){
       await client.query(`UPDATE ph_requests SET status='EXPIRED',expired_at=NOW(),unmatched_balance=0 WHERE id=$1`,[ph.id]);
       if(ph.metadata?.pinId){await client.query(`UPDATE pin_purchases SET status='BURNED' WHERE id=$1 AND member_id=$2`,[ph.metadata.pinId,req.auth.sub]);await client.query(`INSERT INTO pin_wallet_ledger(pin_id,member_id,event_type,reference_id) SELECT $1,$2,'BURNED',$3 WHERE NOT EXISTS(SELECT 1 FROM pin_wallet_ledger WHERE pin_id=$1 AND event_type='BURNED')`,[ph.metadata.pinId,req.auth.sub,ph.id]);}
-      await client.query(`UPDATE help_links SET status='EXPIRED',updated_at=NOW() WHERE ph_id=$1 AND status IN ('PENDING','SLIP_UPLOADED')`,[ph.id]);
+      // Keep active link rows for the expiry sweep so each reserved GH amount is released and re-queued.
       await client.query('COMMIT'); return res.status(409).json({success:false,message:'PH payment window expired. The PIN has been burned.'});
     }
     const links=await client.query(`SELECT id,amount FROM help_links WHERE ph_id=$1 AND status='PENDING' FOR UPDATE`,[ph.id]);
@@ -433,10 +434,17 @@ router.post('/ph-requests/:id/payment-sent', async (req,res,next)=>{
     if(Number(assigned.rows[0].total)<Number(ph.amount)) throw fail('The full PH amount has not been assigned yet.');
     if(links.rowCount===0) throw fail('No active recipient link is available.');
     await client.query(`UPDATE help_links SET status='SLIP_UPLOADED',updated_at=NOW() WHERE ph_id=$1 AND status='PENDING'`,[ph.id]);
-    const sent=await client.query(`UPDATE ph_requests SET payment_sent_at=NOW(),status='Payment Sent',payment_tx_hash=NULL,
+    const sent=await client.query(`UPDATE ph_requests SET payment_sent_at=NOW(),status='Completed',payment_tx_hash=NULL,
       metadata=metadata || jsonb_build_object('practiceMode',true,'simulatedPayment',true,'simulatedAmount',amount,'simulatedPaymentSentAt',NOW(),'paymentSubmittedByMember',true)
       WHERE id=$1 AND payment_sent_at IS NULL RETURNING payment_sent_at,amount`,[ph.id]);
     if(!sent.rowCount) throw fail('PH payment could not be recorded. Refresh and check its status.',409);
+    const memberResult = await client.query('SELECT full_name FROM members WHERE id=$1', [ph.member_id]);
+    await recordCompletedPhIncome(client, {
+      phId: ph.id,
+      memberId: ph.member_id,
+      phAmount: sent.rows[0].amount,
+      memberName: memberResult.rows[0]?.full_name || ''
+    });
     if(ph.metadata?.pinId){
       await client.query(`UPDATE pin_purchases SET status='CONSUMED' WHERE id=$1 AND member_id=$2`,[ph.metadata.pinId,req.auth.sub]);
       await client.query(`INSERT INTO pin_wallet_ledger(pin_id,member_id,event_type,reference_id) VALUES($1,$2,'USED',$3)`,[ph.metadata.pinId,req.auth.sub,ph.id]);

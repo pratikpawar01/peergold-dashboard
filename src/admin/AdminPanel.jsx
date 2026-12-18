@@ -22,7 +22,30 @@ export default function AdminPanel() {
   const [email, setEmail] = useState(IS_DEV ? DEMO_EMAIL : "");
   const [password, setPassword] = useState(IS_DEV ? DEMO_PASSWORD : "");
   const [error, setError] = useState("");
-  const [page, setPage] = useState("Overview");
+  const adminPageStorageKey = `pg-admin-active-page:${admin?.id || admin?.adminId || admin?.email || "session"}`;
+  const adminPageAllowed = (candidate, currentAdmin) => {
+    if (!currentAdmin) return candidate === "Overview";
+    const master = currentAdmin.role === "master_admin" || currentAdmin.role === "admin";
+    const access = {
+      "Overview": "reports", "User Management": "members", "User Income Details": "reports",
+      "PIN Management": "pin_management", "Pin Wallet Management": "pin_management",
+      "System ID & Wallet": "system_wallet", "PH History": "ph_requests",
+      "Link Swap Management": "link_swap", "Treasury": "treasury", "GH Management": "treasury",
+      "Admin Roles Workspace": "admin_roles", "System Settings": "system_settings"
+    };
+    return Boolean(access[candidate] && (master || currentAdmin.departments?.includes(access[candidate])));
+  };
+  const [page, setPage] = useState(() => {
+    try {
+      const savedPage = sessionStorage.getItem(adminPageStorageKey);
+      return adminPageAllowed(savedPage, admin) ? savedPage : "Overview";
+    } catch { return "Overview"; }
+  });
+  const changePage = (nextPage) => {
+    if (!adminPageAllowed(nextPage, admin)) return;
+    try { sessionStorage.setItem(adminPageStorageKey, nextPage); } catch { /* Storage may be unavailable. */ }
+    setPage(nextPage);
+  };
   const [stats, setStats] = useState(null);
   const [members, setMembers] = useState([]);
   const [requests, setRequests] = useState([]);
@@ -58,16 +81,33 @@ export default function AdminPanel() {
   useEffect(() => {
     if (!admin) return;
     loadData();
-    if (admin.role !== "master_admin" && admin.role !== "admin") {
+    // Keep a restored workspace when it is still permitted; otherwise select the
+    // first workspace available to this administrator.
+    if (!adminPageAllowed(page, admin)) {
       const order = [
         ["reports", "Overview"], ["members", "User Management"], ["pin_management", "PIN Management"],
         ["ph_requests", "PH History"], ["link_swap", "Link Swap Management"],
-        ["system_wallet", "System ID & Wallet"], ["treasury", "Treasury"], ["pin_management", "PIN Management"], ["system_settings", "System Settings"]
+        ["system_wallet", "System ID & Wallet"], ["treasury", "Treasury"], ["system_settings", "System Settings"]
       ];
       const first = order.find(([key]) => admin.departments?.includes(key));
-      if (first) setPage(first[1]);
+      const nextPage = (admin.role === "master_admin" || admin.role === "admin") ? "Overview" : (first?.[1] || "Overview");
+      try { sessionStorage.setItem(adminPageStorageKey, nextPage); } catch { /* Ignore unavailable storage. */ }
+      setPage(nextPage);
     }
   }, [admin]);
+
+  useEffect(() => {
+    // Keep browser reloads from restoring a stale scroll offset in another workspace.
+    if ("scrollRestoration" in window.history) window.history.scrollRestoration = "manual";
+  }, []);
+  useEffect(() => {
+    // Admin content uses the document scroll; reset it whenever the workspace changes.
+    window.scrollTo({ top: 0, left: 0, behavior: "auto" });
+    document.documentElement.scrollTop = 0;
+    document.body.scrollTop = 0;
+    const main = document.querySelector(".pg-admin-main");
+    if (main) main.scrollTop = 0;
+  }, [page]);
 
   useEffect(() => {
     if (admin && (admin.role === "master_admin" || admin.role === "admin" || admin.departments?.includes("treasury"))) {
@@ -115,6 +155,7 @@ export default function AdminPanel() {
 
   function logout() {
     sessionStorage.removeItem("pg-admin-session");
+    sessionStorage.removeItem(adminPageStorageKey);
     setAdmin(null);
     window.location.href = "/";
   }
@@ -166,7 +207,7 @@ export default function AdminPanel() {
         <div className="pg-admin-nav-label">WORKSPACE</div>
         <nav>{navItems.map(item => {
           const ItemIcon = item.icon;
-          return <button key={item.name} className={page === item.name ? "active" : ""} onClick={() => setPage(item.name)}><ItemIcon size={18}/>{item.name}{item.name === "PH History" && requests.length > 0 && <em>{requests.length}</em>}</button>;
+          return <button key={item.name} className={page === item.name ? "active" : ""} onClick={() => changePage(item.name)}><ItemIcon size={18}/>{item.name}{item.name === "PH History" && requests.length > 0 && <em>{requests.length}</em>}</button>;
         })}</nav>
         <div className="pg-admin-sidebar-bottom"><div className="pg-admin-status"><i/> Neon database connected</div><button onClick={logout}><LogOut size={17}/> Sign out</button></div>
       </aside>
@@ -188,7 +229,7 @@ export default function AdminPanel() {
             <Stat icon={Clock3} label="Pending PH" value={stats?.pendingPH ?? "0"} note="Awaiting admin action" accent/>
           </section>
           <section className="pg-admin-panel-grid">
-            <div className="pg-admin-panel pg-bl-section"><div className="pg-admin-panel-head"><div><h3>Recent Members</h3><p>Latest accounts registered in the simulator</p></div><button onClick={() => setPage("User Management")}>View all <ArrowUpRight size={15}/></button></div>
+            <div className="pg-admin-panel pg-bl-section"><div className="pg-admin-panel-head"><div><h3>Recent Members</h3><p>Latest accounts registered in the simulator</p></div><button onClick={() => changePage("User Management")}>View all <ArrowUpRight size={15}/></button></div>
               <MemberTable members={(stats?.recentMembers || []).slice(0, 5)} compact onToggle={updateMemberStatus}/></div>
             <div className="pg-admin-panel pg-admin-quick pg-bl-section pg-bl-accent-indigo"><div className="pg-admin-panel-head"><div><h3>Platform Snapshot</h3><p>Current development environment</p></div></div>
               <div className="pg-admin-snapshot"><span>System mode</span><b className="pg-admin-green">SIMULATION</b></div>
@@ -323,18 +364,17 @@ function PlatformSettingsWorkspace() {
 }
 
 function CompensationSettingsWorkspace() {
-  const [settings, setSettings] = useState({ directRate: 5, levelRates: Array(10).fill(0), incomeOnIncomeRates: [30, 20, 10], levelUnlockDirects: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], enabled: false }), [busy, setBusy] = useState(false), [error, setError] = useState(""), [notice, setNotice] = useState(""), [testUser, setTestUser] = useState(""), [testAmount, setTestAmount] = useState("100"), [testPurchase, setTestPurchase] = useState("100"), [testEventKey, setTestEventKey] = useState("");
+  const [settings, setSettings] = useState({ directRate: 5, levelRates: Array(10).fill(0), incomeOnIncomeRates: [30, 20, 10], levelUnlockDirects: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], enabled: false }), [busy, setBusy] = useState(false), [error, setError] = useState(""), [notice, setNotice] = useState("");
   async function load() { setBusy(true); try { const r = await fetch(`${API}/admin/compensation-settings`, { headers: adminHeaders() }); const d = await r.json(); if (!r.ok || !d.success) throw new Error(d.message || "Unable to load compensation settings."); setSettings(d.settings); } catch (e) { setError(e.message); } finally { setBusy(false); } }
   useEffect(() => { load(); }, []);
   const setArray = (key, index, value) => setSettings(old => ({ ...old, [key]: old[key].map((v, i) => i === index ? value : v) }));
   async function save(e) { e.preventDefault(); setBusy(true); setError(""); setNotice(""); try { const r = await fetch(`${API}/admin/compensation-settings`, { method: "PUT", headers: { "Content-Type": "application/json", ...adminHeaders() }, body: JSON.stringify(settings) }); const d = await r.json(); if (!r.ok || !d.success) throw new Error(d.message || "Could not save settings."); setSettings(d.settings); setNotice("Compensation settings saved."); } catch (e) { setError(e.message); } finally { setBusy(false); } }
-  return <section className="pg-admin-panel pg-admin-full-panel pg-bl-section"><div className="pg-admin-panel-head"><div><p className="pg-admin-kicker">COMPENSATION / CONFIGURATION</p><h2>Income Structure Settings</h2><p>Configure rates and level-unlock requirements. Commission posting remains disabled until explicitly enabled and connected to verified income events.</p></div><span className="pg-admin-count">Admin controlled</span></div>
+  return <section className="pg-admin-panel pg-admin-full-panel pg-bl-section"><div className="pg-admin-panel-head"><div><p className="pg-admin-kicker">COMPENSATION / CONFIGURATION</p><h2>Income Structure Settings</h2><p>Configure rates and level-unlock requirements. Direct and Level Income are generated only when a PH is marked Completed. IOI is generated only from those reward entries.</p></div><span className="pg-admin-count">Admin controlled</span></div>
     {error && <div className="pg-admin-alert">{error}</div>}{notice && <div className="pg-admin-success">{notice}</div>}
     <form onSubmit={save} className="pg-admin-compensation-form pg-bl-sub"><label className="pg-admin-compensation-toggle"><input type="checkbox" checked={Boolean(settings.enabled)} onChange={e => setSettings(old => ({ ...old, enabled: e.target.checked }))}/> Enable compensation posting <small>Keep disabled during configuration/testing until revenue and compliance validation is complete.</small></label>
       <div className="pg-admin-compensation-grid"><label>Direct Income rate (%)<input type="number" min="0" max="100" step="0.01" value={settings.directRate} onChange={e => setSettings(old => ({ ...old, directRate: Number(e.target.value) }))}/></label>{settings.levelRates.map((rate, i) => <label key={i}>Level {i + 1} rate (%)<input type="number" min="0" max="100" step="0.01" value={rate} onChange={e => setArray("levelRates", i, Number(e.target.value))}/><small>Unlock after {settings.levelUnlockDirects?.[i] ?? i + 1} active directs</small></label>)}{settings.incomeOnIncomeRates.map((rate, i) => <label key={`ioi-${i}`}>Income on Income · Generation {i + 1} (%)<input type="number" min="0" max="100" step="0.01" value={rate} onChange={e => setArray("incomeOnIncomeRates", i, Number(e.target.value))}/></label>)}</div>
       <button className="pg-admin-primary" type="submit" disabled={busy}>{busy ? "Saving…" : "Save Compensation Settings"}</button></form>
-    <div className="pg-admin-note"><ShieldCheck size={17}/> Income on Income is calculated on eligible non-Income-on-Income credits only. Its own commission entries are excluded to prevent recursive payouts. All commission events must use unique event keys to prevent duplicate credits.</div>
-    <form className="pg-admin-compensation-test pg-bl-sub" onSubmit={async e => { e.preventDefault(); setBusy(true); setError(""); setNotice(""); try { const eventKey = testEventKey.trim() || `TEST-${Date.now()}`; const r = await fetch(`${API}/admin/compensation/test-event`, { method: "POST", headers: { "Content-Type": "application/json", ...adminHeaders() }, body: JSON.stringify({ userId: testUser, amount: Number(testAmount), purchaseAmount: Number(testPurchase), eventKey, sourceType: "WORKING_INCOME" }) }); const d = await r.json(); if (!r.ok || !d.success) throw new Error(d.message || "Test event failed."); setTestEventKey(eventKey); setNotice(`${d.message} Event key: ${eventKey}`); } catch (e) { setError(e.message); } finally { setBusy(false); } }}><p className="pg-admin-kicker">DEVELOPMENT ONLY</p><h3>Test a qualifying income event</h3><p>Available only when the backend APP_MODE is development. Use a real test member UID. The event creates idempotent ledger rows and does not transfer funds.</p><label>Member UID<input value={testUser} onChange={e => setTestUser(e.target.value)} placeholder="PCH-123456" required/></label><label>Member income credited (USDT)<input type="number" min="0.000001" step="0.000001" value={testAmount} onChange={e => setTestAmount(e.target.value)} required/></label><label>Qualifying purchase amount (USDT)<input type="number" min="0" step="0.000001" value={testPurchase} onChange={e => setTestPurchase(e.target.value)} required/></label><label>Unique event key<input value={testEventKey} onChange={e => setTestEventKey(e.target.value)} placeholder="Auto-generated if blank"/></label><button className="pg-admin-primary" type="submit" disabled={busy || !settings.enabled}>{busy ? "Posting test event…" : "Run test income event"}</button><small>Enable compensation posting and configure rates before running the test. Reusing an event key will not create duplicate credits.</small></form></section>;
+    <div className="pg-admin-note"><ShieldCheck size={17}/> Direct and Level Income are calculated from completed PH value. IOI is calculated only on the resulting Direct and Level Income rewards, never on PH value or another IOI reward. Locked Level Income is forfeited; IOI has no unlock requirement.</div></section>;
 }
 
 function PHHistoryWorkspace() {
@@ -661,6 +701,7 @@ function TreasuryWorkspace() {
 
 function GHManagementWorkspace() {
   const [data, setData] = useState(null), [from, setFrom] = useState(""), [to, setTo] = useState(""), [busy, setBusy] = useState(false), [error, setError] = useState("");
+  const [typeFilter, setTypeFilter] = useState("all"), [sortBy, setSortBy] = useState("newest");
   async function load() {
     setBusy(true); setError("");
     try { const q = new URLSearchParams({ from, to }); const r = await fetch(`${API}/admin/gh-management?${q}`, { headers: adminHeaders() }); const d = await r.json(); if (!r.ok || !d.success) throw new Error(d.message || "Unable to load GH Management."); setData(d); }
@@ -669,13 +710,35 @@ function GHManagementWorkspace() {
   useEffect(() => { load(); }, []);
   const n = v => `${Number(v || 0).toFixed(2)} USDT`;
   const cards = [["Total GH Paid", data?.summary?.totalPaid], ["Total GH Pending", data?.summary?.totalPending], ["Upcoming GH · 24h", data?.summary?.upcoming24h], ["GH Paid · 24h", data?.summary?.paid24h], ["Working Income GH Paid", data?.summary?.workingIncomePaid], ["System GH Paid", data?.summary?.systemGHPaid], ["PH User GH Paid", data?.summary?.phUserGHPaid]];
+  const records = data?.records || [];
+  const isSystem = row => Boolean(row.system || row.ghType === "SYSTEM_ID");
+  const category = row => isSystem(row) ? "system" : row.ghType === "WORKING_INCOME" ? "working" : "ph";
+  const counts = { all: records.length, ph: records.filter(r => category(r) === "ph").length, system: records.filter(r => category(r) === "system").length, working: records.filter(r => category(r) === "working").length };
+  const visibleRecords = records.filter(row => typeFilter === "all" || category(row) === typeFilter).slice().sort((a,b) => {
+    if (sortBy === "oldest") return new Date(a.createdAt || 0) - new Date(b.createdAt || 0);
+    if (sortBy === "amount_high") return Number(b.amount || 0) - Number(a.amount || 0);
+    if (sortBy === "amount_low") return Number(a.amount || 0) - Number(b.amount || 0);
+    if (sortBy === "status") return String(a.status || "").localeCompare(String(b.status || ""));
+    return new Date(b.createdAt || 0) - new Date(a.createdAt || 0);
+  });
+  const filters = [{id:"all",label:"All GH"},{id:"ph",label:"PH Users GH"},{id:"system",label:"System GH"},{id:"working",label:"Working Income GH"}];
   return <section className="pg-admin-panel pg-admin-full-panel pg-bl-section pg-bl-accent-indigo">
     <div className="pg-admin-panel-head"><div><p className="pg-admin-kicker">GH OPERATIONS / PAYOUT TRACKING</p><h2>GH Management</h2><p>Paid, pending and upcoming GH requests with quantity and USDT value.</p></div><span className="pg-admin-count">IST</span></div>
     <ReportDateControls from={from} setFrom={setFrom} to={to} setTo={setTo} onRefresh={load} onDownload={() => downloadReport(`/admin/gh-management/export.csv?from=${from}&to=${to}`, "peergold-gh-management.csv").catch(e => setError(e.message))} busy={busy}/>
     {error && <div className="pg-admin-alert">{error}</div>}
     <div className="pg-admin-stat-grid">{cards.map(([label, item]) => <MetricCard key={label} label={label} value={`${item?.quantity ?? 0} · ${n(item?.amount)}`} note="Quantity · recorded USDT value"/>)}</div>
-    <div className="pg-admin-panel-head"><div><h3>GH Records</h3><p>Individual requests from the selected date range.</p></div><span className="pg-admin-count">{data?.records?.length || 0} records</span></div>
-    <div className="pg-admin-table-wrap"><table><thead><tr><th>GH ID</th><th>Type</th><th>Member UID</th><th>Member Name</th><th>Amount</th><th>Remaining</th><th>Status</th><th>Eligible At (IST)</th><th>Paid At (IST)</th></tr></thead><tbody>{(data?.records || []).map(row => <tr key={row.id}><td><code>{row.id}</code></td><td>{row.system ? "SYSTEM" : row.ghType}</td><td>{row.memberUid}</td><td>{row.memberName}</td><td>{n(row.amount)}</td><td>{n(row.remaining)}</td><td><span className={`pg-admin-pill ${row.status === "COMPLETED" ? "green" : row.status === "CANCELLED" ? "red" : "amber"}`}>{row.status}</span></td><td>{row.eligibleAt ? new Date(row.eligibleAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) : "—"}</td><td>{row.paidAt ? new Date(row.paidAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) : "—"}</td></tr>)}</tbody></table>{!busy && !data?.records?.length && <EmptyState text="No GH records found for this date range."/>}</div>
+    <div className="pg-admin-panel-head"><div><h3>GH Records</h3><p>Individual requests from the selected date range.</p></div><span className="pg-admin-count">{visibleRecords.length} records</span></div>
+    <div className="pg-gh-record-controls">
+      <div className="pg-gh-record-filters" role="group" aria-label="Filter GH records">
+        {filters.map(filter => <button type="button" key={filter.id} aria-pressed={typeFilter===filter.id} className={typeFilter===filter.id?"active":""} onClick={()=>setTypeFilter(filter.id)}>{filter.label}<b>{counts[filter.id]}</b></button>)}
+      </div>
+      <label className="pg-gh-record-sort">Sort records
+        <select value={sortBy} onChange={e=>setSortBy(e.target.value)}>
+          <option value="newest">Latest request first</option><option value="oldest">Oldest request first</option><option value="amount_high">Amount: high to low</option><option value="amount_low">Amount: low to high</option><option value="status">Status</option>
+        </select>
+      </label>
+    </div>
+    <div className="pg-admin-table-wrap"><table><thead><tr><th>Sr. No.</th><th>GH ID</th><th>Type</th><th>Member UID</th><th>Member Name</th><th>Wallet Address</th><th>Amount</th><th>Remaining</th><th>Status</th><th>Requested At (IST)</th><th>Eligible At (IST)</th><th>Paid At (IST)</th></tr></thead><tbody>{visibleRecords.map((row,index)=><tr key={row.id}><td>{index+1}</td><td><code>{row.id}</code></td><td>{isSystem(row)?"SYSTEM":row.ghType}</td><td>{row.memberUid}</td><td>{row.memberName}</td><td className="pg-gh-wallet-address">{row.walletAddress || "—"}</td><td>{n(row.amount)}</td><td>{n(row.remaining)}</td><td><span className={`pg-admin-pill ${row.status==="COMPLETED"?"green":row.status==="CANCELLED"?"red":"amber"}`}>{row.status}</span></td><td>{row.createdAt?new Date(row.createdAt).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"}):"—"}</td><td>{row.eligibleAt?new Date(row.eligibleAt).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"}):"—"}</td><td>{row.paidAt?new Date(row.paidAt).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"}):"—"}</td></tr>)}</tbody></table>{!busy&&!visibleRecords.length&&<EmptyState text="No GH records found for this filter and date range."/>}</div>
   </section>;
 }
 

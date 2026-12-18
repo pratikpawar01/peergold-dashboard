@@ -1214,3 +1214,16 @@
   .pg-ls-system-gh-profiles { grid-template-columns: 1fr; max-height: 240px; }
   .pg-ls-system-gh-modal { padding: 16px; }
 }
+
+/* Assigned link active/history navigation and 24-hour requeue marker */
+.pg-ls-history-tabs{display:flex;gap:8px;flex-wrap:wrap;padding:12px 16px;border-bottom:1px solid var(--pg-border,rgba(255,255,255,.10))}
+.pg-ls-history-tabs button{display:inline-flex;align-items:center;gap:8px;border:1px solid rgba(255,255,255,.16);border-radius:999px;background:rgba(255,255,255,.06);color:inherit;padding:8px 13px;font:inherit;cursor:pointer}
+.pg-ls-history-tabs button.active{border-color:rgba(190,160,255,.55);background:rgba(145,110,220,.16)}
+.pg-ls-history-tabs button b{font-size:.78em;opacity:.8}
+.pg-ls-gh-wait-tag{display:inline-flex;width:max-content;margin-top:5px;padding:3px 7px;border-radius:999px;background:rgba(245,145,45,.16);border:1px solid rgba(245,145,45,.55);color:#ffb15c;font-size:10px;font-weight:800;letter-spacing:.04em}
+
+/* Request index and timestamps inside the PH/GH matching list cards */
+.pg-ls-select-row{align-items:center}
+.pg-ls-row-index{flex:0 0 26px;min-width:26px;color:var(--pg-muted,#aaa);font-size:11px;font-weight:800;text-align:right}
+.pg-ls-select-row>span:not(.pg-ls-row-index){min-width:0;flex:1}
+.pg-ls-requested-at{display:block;margin-top:3px;font-size:10px;line-height:1.35;opacity:.72;white-space:normal}

@@ -47,6 +47,7 @@ function rowMatchesQuery(row, normalizedQuery) {
 
 export default function LinkSwapWorkspace() {
   const [tab, setTab] = useState("links");
+  const [linkHistoryTab, setLinkHistoryTab] = useState("active");
   const [data, setData] = useState({ phRequests: [], ghRequests: [], links: [] });
   const [logs, setLogs] = useState([]);
   const [busy, setBusy] = useState(false);
@@ -153,18 +154,21 @@ export default function LinkSwapWorkspace() {
 
   const normalizedSearch = search.trim().toLowerCase();
   const filteredPh = useMemo(
-    () => data.phRequests.filter(x => rowMatchesQuery(x, normalizedSearch)),
+    () => data.phRequests.filter(x => rowMatchesQuery(x, normalizedSearch))
+      .slice().sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0)),
     [data.phRequests, normalizedSearch]
   );
   const filteredGh = useMemo(
     () => data.ghRequests
       .filter(x => rowMatchesQuery(x, normalizedSearch))
-      .sort((a, b) => new Date(a.created_at || 0) - new Date(b.created_at || 0) || String(a.id).localeCompare(String(b.id))),
+      .sort((a, b) => Number(b.priority || 0) - Number(a.priority || 0) ||
+        new Date(a.created_at || 0) - new Date(b.created_at || 0) || String(a.id).localeCompare(String(b.id))),
     [data.ghRequests, normalizedSearch]
   );
   const filteredLinks = useMemo(
-    () => data.links.filter(x => rowMatchesQuery(x, normalizedSearch)),
-    [data.links, normalizedSearch]
+    () => data.links.filter(x => rowMatchesQuery(x, normalizedSearch))
+      .filter(x => linkHistoryTab === "history" ? Boolean(x.ph_completed_at) : !x.ph_completed_at),
+    [data.links, normalizedSearch, linkHistoryTab]
   );
   const filteredLogs = useMemo(
     () => logs.filter(x => rowMatchesQuery(x, normalizedSearch)),
@@ -681,8 +685,9 @@ export default function LinkSwapWorkspace() {
                 </div>
                 <span>{filteredPh.length} available</span>
               </div>
-              {filteredPh.map(x => (
+              {filteredPh.map((x, index) => (
                 <label className="pg-ls-select-row" key={x.id}>
+                  <span className="pg-ls-row-index">{index + 1}.</span>
                   <input
                     type="checkbox"
                     checked={selectedPh.includes(x.id)}
@@ -693,6 +698,7 @@ export default function LinkSwapWorkspace() {
                     <small>
                       {x.user_code || x.referral_code || short(x.member_id)} · {short(x.wallet_address)}
                     </small>
+                    <small className="pg-ls-requested-at">Requested: {dateOnly(x.created_at)} · {time(x.created_at)}</small>
                   </span>
                   <strong>{money(x.unmatched_balance)}</strong>
                 </label>
@@ -715,8 +721,9 @@ export default function LinkSwapWorkspace() {
                     onClick={() => setGhTypeFilter(filter.id)}>{filter.label}<b>{filter.count}</b></button>
                 ))}
               </div>
-              {filteredGhByCategory.map(x => (
+              {filteredGhByCategory.map((x, index) => (
                 <label className="pg-ls-select-row" key={x.id}>
+                  <span className="pg-ls-row-index">{index + 1}.</span>
                   <input
                     type="checkbox"
                     checked={selectedGh.includes(x.id)}
@@ -727,7 +734,9 @@ export default function LinkSwapWorkspace() {
                     <small>
                       {x.system_id || x.user_code || x.referral_code || short(x.member_id)} · {short(x.wallet_address)}
                     </small>
+                    <small className="pg-ls-requested-at">Requested: {dateOnly(x.created_at)} · {time(x.created_at)}</small>
                     <GHTypeBadge type={x.gh_type} />
+                    {x.metadata?.requeuedAfter24h && <small className="pg-ls-gh-wait-tag" title="Previous PH assignment exceeded 24 hours without completion.">24H WAIT</small>}
                   </span>
                   <strong>{money(x.unmatched_balance)}</strong>
                 </label>
@@ -766,6 +775,10 @@ export default function LinkSwapWorkspace() {
               </div>
               <span>{filteredLinks.length} records</span>
             </div>
+            <div className="pg-ls-history-tabs" role="tablist" aria-label="Assigned link records">
+              <button type="button" role="tab" aria-selected={linkHistoryTab === "active"} className={linkHistoryTab === "active" ? "active" : ""} onClick={() => setLinkHistoryTab("active")}>Active Assignments <b>{data.links.filter(x => !x.ph_completed_at).length}</b></button>
+              <button type="button" role="tab" aria-selected={linkHistoryTab === "history"} className={linkHistoryTab === "history" ? "active" : ""} onClick={() => setLinkHistoryTab("history")}>History <b>{data.links.filter(x => Boolean(x.ph_completed_at)).length}</b></button>
+            </div>
             <div className="pg-ls-table-wrap">
               <table>
                 <thead>
@@ -781,7 +794,7 @@ export default function LinkSwapWorkspace() {
                 </thead>
                 <tbody>
                   {filteredLinks.map(l => {
-                    const upperStatus = String(l.status || "").toUpperCase();
+                    const upperStatus = l.ph_completed_at ? "COMPLETED" : String(l.status || "").toUpperCase();
                     return (
                       <tr key={l.id}>
                         <td>
@@ -800,7 +813,7 @@ export default function LinkSwapWorkspace() {
                         </td>
                         <td className="amount">{money(l.amount)}</td>
                         <td>
-                          <Status value={l.status} />
+                          <Status value={upperStatus === "COMPLETED" ? "Completed" : l.status} />
                         </td>
                         <td>{date(l.expires_at)}</td>
                         <td>
@@ -1032,9 +1045,11 @@ function QueueTable({ title, description, rows, kind }) {
         <table>
           <thead>
             <tr>
+              <th>Sr. No.</th>
               <th>{kind === "gh" ? "Member / GH Type" : "Member / Sender ID"}</th>
               <th>Request ID</th>
-              <th>Created / Eligible</th>
+              <th>Date</th>
+              <th>Time</th>
               <th>Wallet Address</th>
               <th>Request Amount</th>
               <th>Available Balance</th>
@@ -1043,18 +1058,17 @@ function QueueTable({ title, description, rows, kind }) {
             </tr>
           </thead>
           <tbody>
-            {rows.map(x => (
+            {rows.map((x, index) => (
               <tr key={x.id}>
+                <td>{index + 1}</td>
                 <td>
                   <b>{x.member_name || "Member"}</b>
                   <small>{x.system_id || x.user_code || x.referral_code || short(x.member_id)}</small>
                   {kind === "gh" && <GHTypeBadge type={x.gh_type} />}
                 </td>
                 <td className="gold-text">{short(x.id)}</td>
-                <td>
-                  {date(x.created_at)}
-                  {kind === "gh" && x.eligible_at && <small>Eligible: {date(x.eligible_at)}</small>}
-                </td>
+                <td>{dateOnly(x.created_at)}</td>
+                <td>{time(x.created_at)}{kind === "gh" && x.eligible_at && <small>Eligible: {date(x.eligible_at)}</small>}</td>
                 <td className="pg-ls-wallet-cell">{x.wallet_address || "Wallet not registered"}</td>
                 <td className="amount">{money(kind === "ph" ? x.amount : x.requested_amount)}</td>
                 <td className="amount">{money(x.unmatched_balance)}</td>

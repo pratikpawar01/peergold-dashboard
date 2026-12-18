@@ -4,7 +4,7 @@ const bcrypt = require("bcryptjs");
 const { pool } = require("../db");
 const { createToken, requireAuth, requireAdmin } = require("../auth");
 const { generateId } = require("../idGenerator");
-const { recordIncomeEvent } = require("../services/commissionEngine");
+const { recordCompletedPhIncome } = require("../services/commissionEngine");
 const router = express.Router();
 
 const DEPARTMENTS = ["members", "pin_management", "ph_requests", "treasury", "reports", "system_settings", "admin_roles", "link_swap", "system_wallet"];
@@ -185,9 +185,12 @@ router.get("/gh-management",requireDepartment("treasury"),async(req,res,next)=>{
     const q=await pool.query(`SELECT g.id,g.gh_type,g.requested_amount,g.unmatched_balance,g.status,g.eligible_at,g.created_at,
       g.system_wallet_profile_id,g.system_id,g.metadata,
       COALESCE(NULLIF(g.member_name,''),m.full_name,'Member') AS member_name,
+      COALESCE(NULLIF(g.wallet_address,''),NULLIF(m.wallet_address,''),sw.wallet_address,'') AS wallet_address,
       COALESCE(m.user_code,m.referral_code,g.system_id,'—') AS member_uid,
       COALESCE(NULLIF(g.metadata->>'receiverConfirmedAt','')::timestamptz,g.created_at) AS paid_at
-      FROM gh_requests g LEFT JOIN members m ON m.id=g.member_id
+      FROM gh_requests g
+      LEFT JOIN members m ON m.id=g.member_id
+      LEFT JOIN system_wallet_profiles sw ON sw.id=g.system_wallet_profile_id
       WHERE 1=1${dateFilter} ORDER BY COALESCE(NULLIF(g.metadata->>'receiverConfirmedAt','')::timestamptz,g.created_at) DESC LIMIT 5000`,values);
     const rows=q.rows;
     const paid=rows.filter(r=>r.status==='COMPLETED');
@@ -203,7 +206,7 @@ router.get("/gh-management",requireDepartment("treasury"),async(req,res,next)=>{
     res.json({success:true,summary:{
       totalPaid:bucket(paid),totalPending:bucket(pending),upcoming24h:bucket(upcoming),paid24h:bucket(paid24),
       workingIncomePaid:bucket(working),systemGHPaid:bucket(system),phUserGHPaid:bucket(phUser)
-    },records:rows.map(r=>({id:r.id,ghType:r.gh_type,amount:Number(r.requested_amount||0),remaining:Number(r.unmatched_balance||0),status:r.status,eligibleAt:r.eligible_at,createdAt:r.created_at,paidAt:r.status==='COMPLETED'?r.paid_at:null,memberName:r.member_name,memberUid:r.member_uid,system:isSystem(r)})),dateRange:range,timezone:"Asia/Kolkata"});
+    },records:rows.map(r=>({id:r.id,ghType:r.gh_type,amount:Number(r.requested_amount||0),remaining:Number(r.unmatched_balance||0),status:r.status,eligibleAt:r.eligible_at,createdAt:r.created_at,paidAt:r.status==='COMPLETED'?r.paid_at:null,memberName:r.member_name,memberUid:r.member_uid,walletAddress:r.wallet_address||'',metadata:r.metadata||{},system:isSystem(r)})),dateRange:range,timezone:"Asia/Kolkata"});
   }catch(e){next(e);}
 });
 router.get("/gh-management/export.csv",requireDepartment("treasury"),async(req,res,next)=>{
@@ -211,9 +214,12 @@ router.get("/gh-management/export.csv",requireDepartment("treasury"),async(req,r
     const range=adminDateRange(req),values=[],dateFilter=reportDateWhere("COALESCE(NULLIF(g.metadata->>'receiverConfirmedAt','')::timestamptz,g.created_at)",range,values);
     const q=await pool.query(`SELECT g.id,g.gh_type,g.requested_amount,g.unmatched_balance,g.status,g.eligible_at,g.created_at,
       COALESCE(NULLIF(g.metadata->>'receiverConfirmedAt','')::timestamptz,g.created_at) AS paid_at,
-      COALESCE(NULLIF(g.member_name,''),m.full_name,'Member') AS member_name,COALESCE(m.user_code,m.referral_code,g.system_id,'—') AS member_uid
-      FROM gh_requests g LEFT JOIN members m ON m.id=g.member_id WHERE 1=1${dateFilter} ORDER BY g.created_at DESC`,values);
-    sendCsv(res,"peergold-gh-management.csv",["GH ID","GH Type","Member UID","Member Name","Amount USDT","Remaining USDT","Status","Eligible At","Paid At"],q.rows.map(r=>[r.id,r.gh_type,r.member_uid,r.member_name,r.requested_amount,r.unmatched_balance,r.status,r.eligible_at?new Date(r.eligible_at).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"}):"",r.status==="COMPLETED"?new Date(r.paid_at).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"}):""]));
+      COALESCE(NULLIF(g.member_name,''),m.full_name,'Member') AS member_name,
+      COALESCE(NULLIF(g.wallet_address,''),NULLIF(m.wallet_address,''),sw.wallet_address,'') AS wallet_address,
+      COALESCE(m.user_code,m.referral_code,g.system_id,'—') AS member_uid
+      FROM gh_requests g LEFT JOIN members m ON m.id=g.member_id LEFT JOIN system_wallet_profiles sw ON sw.id=g.system_wallet_profile_id
+      WHERE 1=1${dateFilter} ORDER BY g.created_at DESC`,values);
+    sendCsv(res,"peergold-gh-management.csv",["GH ID","GH Type","Member UID","Member Name","Wallet Address","Amount USDT","Remaining USDT","Status","Eligible At","Paid At"],q.rows.map(r=>[r.id,r.gh_type,r.member_uid,r.member_name,r.wallet_address,r.requested_amount,r.unmatched_balance,r.status,r.eligible_at?new Date(r.eligible_at).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"}):"",r.status==="COMPLETED"?new Date(r.paid_at).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"}):""]));
   }catch(e){next(e);}
 });
 router.get("/audit",requireDepartment("admin_roles"),async(_req,res,next)=>{try{const r=await pool.query("SELECT id,actor_email,action,target_email,details,created_at FROM admin_audit_log ORDER BY created_at DESC LIMIT 200");res.json({success:true,events:r.rows});}catch(e){next(e);}});
@@ -433,25 +439,10 @@ router.post('/link-swap/expiry-sweep', requireDepartment('link_swap'), async (re
     res.json(result);
   } catch (error) { next(error); }
 });
-// Development-only simulator to exercise the commission engine against a real test member.
-router.post('/compensation/test-event', requireMaster, async(req,res,next)=>{
-  if(process.env.APP_MODE!=='development')return res.status(404).json({success:false,message:'This testing endpoint is available only in development mode.'});
-  const userId=String(req.body?.userId||'').trim();
-  const amount=Number(req.body?.amount);
-  const purchaseAmount=Number(req.body?.purchaseAmount||0);
-  const eventKey=String(req.body?.eventKey||'').trim();
-  const sourceType=String(req.body?.sourceType||'WORKING_INCOME').trim().toUpperCase();
-  if(!userId||!eventKey||eventKey.length>100||!Number.isFinite(amount)||amount<=0||!Number.isFinite(purchaseAmount)||purchaseAmount<0)return res.status(400).json({success:false,message:'Provide a member UID, unique event key, positive credited income and a non-negative purchase amount.'});
-  
-  const client=await pool.connect();
-  try{await client.query('BEGIN');
-    const member=await client.query("SELECT id,full_name,user_code FROM members WHERE user_code=$1 OR referral_code=$1 LIMIT 1 FOR UPDATE",[userId]);
-    if(!member.rowCount){await client.query('ROLLBACK');return res.status(404).json({success:false,message:'Test member not found.'});}
-    const result=await recordIncomeEvent(client,{memberId:member.rows[0].id,amount,eventKey,sourceType,purchaseAmount,sourceReference:eventKey,metadata:{memberName:member.rows[0].full_name,simulated:true,adminEmail:req.auth.email}});
-    await client.query('COMMIT');
-    await audit(req.auth.email,'COMPENSATION_TEST_EVENT',member.rows[0].full_name,{userId,amount,purchaseAmount,eventKey,postedCount:result.posted.length,duplicate:result.duplicate}).catch(()=>{});
-    res.status(201).json({success:true,...result,message:result.duplicate?'This event key was already processed; no duplicate commissions were created.':`${result.posted.length} ledger entries recorded.`});
-  }catch(error){await client.query('ROLLBACK').catch(()=>{});next(error);}finally{client.release();}
+// Commission testing is performed through real completed PH test records so
+// the same PH event key, unlock checks and IOI path are exercised.
+router.post('/compensation/test-event', requireMaster, async(_req,res)=>{
+  return res.status(410).json({success:false,message:'The generic income simulator is retired. Test commissions using a dedicated test PH and the normal PH completion workflow.'});
 });
 
 router.get('/platform-settings', requireDepartment('system_settings'), async(_req,res,next)=>{
@@ -736,7 +727,7 @@ router.post('/link-swap/:linkId/mark-payment-sent', requireDepartment('link_swap
       await client.query(`UPDATE ph_requests SET status='EXPIRED',expired_at=NOW(),unmatched_balance=0 WHERE id=$1`,[link.ph_id]);
       const pinId=link.metadata?.pinId;
       if(pinId){await client.query(`UPDATE pin_purchases SET status='BURNED' WHERE id=$1 AND member_id=$2 AND status='REQUESTED'`,[pinId,link.member_id]);await client.query(`INSERT INTO pin_wallet_ledger(pin_id,member_id,event_type,reference_id) SELECT $1,$2,'BURNED',$3 WHERE NOT EXISTS(SELECT 1 FROM pin_wallet_ledger WHERE pin_id=$1 AND event_type='BURNED')`,[pinId,link.member_id,link.ph_id]);}
-      await client.query(`UPDATE help_links SET status='EXPIRED',updated_at=NOW() WHERE ph_id=$1 AND status IN ('PENDING','SLIP_UPLOADED')`,[link.ph_id]);
+      // Leave active links for the expiry sweep to release their GH reservations exactly once.
       await client.query('COMMIT');return res.status(409).json({success:false,message:'PH payment deadline expired. The PIN has been burned.'});
     }
     if(!['PENDING','SLIP_UPLOADED'].includes(link.status)){await client.query('ROLLBACK');return res.status(409).json({success:false,message:'Only active links can record a simulated PH payment.'});}
@@ -748,7 +739,7 @@ router.post('/link-swap/:linkId/mark-payment-sent', requireDepartment('link_swap
     let paymentRecorded = Boolean(phTotal.payment_sent_at);
     if(!phTotal.payment_sent_at && Number(phTotal.sent_amount)>=Number(phTotal.amount)){
       const sent=await client.query(`UPDATE ph_requests
-        SET payment_sent_at=NOW(),status='Payment Sent',
+        SET payment_sent_at=NOW(),status='Completed',
             metadata=metadata || jsonb_build_object(
               'practiceMode',true,'simulatedPayment',true,'simulatedAmount',amount,
               'simulatedPaymentSentAt',NOW(),'paymentSentRecordedBy',$2::text
@@ -757,6 +748,12 @@ router.post('/link-swap/:linkId/mark-payment-sent', requireDepartment('link_swap
         RETURNING payment_sent_at,amount`,[link.ph_id,req.auth.email]);
       paymentRecorded = sent.rowCount > 0;
       if(paymentRecorded){
+        await recordCompletedPhIncome(client, {
+          phId: link.ph_id,
+          memberId: link.member_id,
+          phAmount: sent.rows[0].amount,
+          memberName: (await client.query('SELECT full_name FROM members WHERE id=$1', [link.member_id])).rows[0]?.full_name || ''
+        });
         const pinId = lr.rows[0] && (await client.query(`SELECT metadata->>'pinId' AS pin_id FROM ph_requests WHERE id=$1`,[link.ph_id])).rows[0]?.pin_id;
         if(pinId){await client.query(`UPDATE pin_purchases SET status='CONSUMED' WHERE id=$1 AND member_id=$2`,[pinId,link.member_id]);await client.query(`INSERT INTO pin_wallet_ledger(pin_id,member_id,event_type,reference_id) SELECT $1,$2,'USED',$3 WHERE NOT EXISTS(SELECT 1 FROM pin_wallet_ledger WHERE pin_id=$1 AND event_type='USED')`,[pinId,link.member_id,link.ph_id]);}
         for(const installment of [1,2]){

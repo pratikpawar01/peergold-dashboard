@@ -1479,3 +1479,91 @@
 .pg-ph-send-button{white-space:nowrap}
 @media(max-width:900px){.pg-ph-payment-details{grid-template-columns:1fr 1fr}.pg-ph-payment-action-stack{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr;align-items:stretch}}
 @media(max-width:560px){.pg-ph-request-card{padding:10px}.pg-ph-request-main{flex-wrap:wrap}.pg-ph-status{margin-left:auto}.pg-ph-timestamps{flex-wrap:wrap}.pg-ph-payment-details{grid-template-columns:1fr}.pg-ph-payment-action-stack{grid-template-columns:1fr}.pg-ph-payment-details>.pg-gold-button{grid-column:1/-1}}
+
+
+/* PEERGOLD performance patch: independent rounded GH schedule cards. */
+.pg-gh-schedule-strip {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.pg-gh-schedule-item {
+  min-height: 68px;
+  padding: 13px;
+  border: 1px solid rgba(114, 91, 255, .42);
+  border-radius: 14px;
+  background: linear-gradient(135deg, rgba(114, 91, 255, .17), rgba(9, 6, 26, .98));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.04);
+}
+.pg-gh-schedule-divider { display: none; }
+
+/* Reduce costly continuous animation/blur work while retaining the glow styling. */
+@media (prefers-reduced-motion: reduce) {
+  .pg-shell .pg-halo-surface::before,
+  .pg-shell .pg-halo-surface::after,
+  .pg-shell .pg-hero::before {
+    animation: none !important;
+  }
+}
+
+/* Keep the existing ambient glow, but avoid continuously animating large blurred layers. */
+.pg-shell { background-attachment: scroll; }
+.pg-shell .pg-halo-surface::before {
+  animation: none;
+}
+
+
+/* PEERGOLD status side-rail accents — align dashboard summaries with PIN Wallet history. */
+
+/* Home > PH Activity: yellow for availability/requests, green for successful PH states. */
+.pg-ph-stats .pg-ph-stat {
+  border-left: 3px solid #FFBA2B;
+}
+.pg-ph-stats .pg-ph-stat:not(.is-approved):not(.is-complete) > span {
+  color: #FFBA2B;
+}
+.pg-ph-stats .pg-ph-stat.is-pending {
+  border-left-color: #FFBA2B;
+}
+.pg-ph-stats .pg-ph-stat.is-pending > span,
+.pg-ph-stats .pg-ph-stat.is-pending strong {
+  color: #FFBA2B;
+}
+.pg-ph-stats .pg-ph-stat.is-approved {
+  border-left-color: #34D399;
+}
+.pg-ph-stats .pg-ph-stat.is-approved > span,
+.pg-ph-stats .pg-ph-stat.is-approved strong {
+  color: #34D399;
+}
+.pg-ph-stats .pg-ph-stat.is-complete {
+  border-left-color: #34D399;
+}
+.pg-ph-stats .pg-ph-stat.is-complete > span,
+.pg-ph-stats .pg-ph-stat.is-complete strong {
+  color: #6EE7B7;
+}
+
+/* GH Activity: both installment cards use the PIN purchase yellow accent. */
+.pg-gh-schedule-first,
+.pg-gh-schedule-second {
+  border-left: 3px solid #FFBA2B !important;
+}
+.pg-gh-schedule-first .pg-gh-schedule-number,
+.pg-gh-schedule-second .pg-gh-schedule-number {
+  border-color: rgba(255, 186, 43, .62);
+  color: #FFBA2B;
+}
+
+/* GH summary metrics use the orange accent from PINs Used / Burned history. */
+.pg-gh-metrics .pg-gh-metric {
+  border-left: 3px solid #D95C00;
+}
+.pg-gh-metrics .pg-gh-metric > span,
+.pg-gh-metrics .pg-gh-metric strong {
+  color: #FF9A45;
+}
