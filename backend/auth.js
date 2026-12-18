@@ -17,6 +17,20 @@ function createToken(user) {
   );
 }
 
+function createWalletSessionToken(user, walletAddress) {
+  return jwt.sign(
+    { sub: user.id, role: user.role, email: user.email, walletAddress: String(walletAddress).toLowerCase(), tokenUse: "wallet_session" },
+    getSecret(),
+    { expiresIn: "12h", issuer: "peergold-api", audience: "peergold-app" }
+  );
+}
+
+function verifyWalletSessionToken(token) {
+  const payload = jwt.verify(token, getSecret(), { issuer: "peergold-api", audience: "peergold-app" });
+  if (payload.tokenUse !== "wallet_session") throw new Error("Invalid wallet session.");
+  return payload;
+}
+
 function requireAuth(req, res, next) {
   const header = req.headers.authorization || "";
   const token = header.startsWith("Bearer ") ? header.slice(7) : "";
@@ -34,4 +48,4 @@ function requireAdmin(req, res, next) {
   next();
 }
 
-module.exports = { createToken, requireAuth, requireAdmin };
+module.exports = { createToken, createWalletSessionToken, verifyWalletSessionToken, requireAuth, requireAdmin };

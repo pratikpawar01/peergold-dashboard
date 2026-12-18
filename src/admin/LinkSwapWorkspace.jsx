@@ -54,6 +54,11 @@ export default function LinkSwapWorkspace() {
   const [notice, setNotice] = useState("");
   const [search, setSearch] = useState("");
   const [ghTypeFilter, setGhTypeFilter] = useState("all");
+  const [systemGhOpen, setSystemGhOpen] = useState(false);
+  const [systemGhProfiles, setSystemGhProfiles] = useState([]);
+  const [systemGhProfileId, setSystemGhProfileId] = useState("");
+  const [systemGhAmount, setSystemGhAmount] = useState("100");
+  const [systemGhLoading, setSystemGhLoading] = useState(false);
   const [selectedPh, setSelectedPh] = useState([]);
   const [selectedGh, setSelectedGh] = useState([]);
   const [modal, setModal] = useState(null);
@@ -111,14 +116,23 @@ export default function LinkSwapWorkspace() {
     load();
   }, [load]);
 
+  // Refresh queues so scheduled Day-8/Day-16 GH is released as soon as due.
   useEffect(() => {
-    if (!modal) return;
+    const timer = window.setInterval(() => load(), 15000);
+    return () => window.clearInterval(timer);
+  }, [load]);
+
+  useEffect(() => {
+    if (!modal && !systemGhOpen) return;
     const onKeyDown = e => {
-      if (e.key === "Escape") setModal(null);
+      if (e.key === "Escape") {
+        setModal(null);
+        setSystemGhOpen(false);
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [modal]);
+  }, [modal, systemGhOpen]);
 
   const openPh = useMemo(
     () => data.phRequests.reduce((s, x) => s + Number(x.unmatched_balance || 0), 0),
@@ -143,7 +157,9 @@ export default function LinkSwapWorkspace() {
     [data.phRequests, normalizedSearch]
   );
   const filteredGh = useMemo(
-    () => data.ghRequests.filter(x => rowMatchesQuery(x, normalizedSearch)),
+    () => data.ghRequests
+      .filter(x => rowMatchesQuery(x, normalizedSearch))
+      .sort((a, b) => new Date(a.created_at || 0) - new Date(b.created_at || 0) || String(a.id).localeCompare(String(b.id))),
     [data.ghRequests, normalizedSearch]
   );
   const filteredLinks = useMemo(
@@ -251,30 +267,40 @@ export default function LinkSwapWorkspace() {
     setter(current.includes(id) ? current.filter(x => x !== id) : [...current, id]);
 
   async function createSystemGh() {
-    const raw = window.prompt("System ID GH amount (USDT):", "100");
-    if (raw === null) return;
-    const trimmed = raw.trim();
-    const numeric = Number(trimmed);
-    if (!trimmed || !Number.isFinite(numeric) || numeric <= 0) {
-      setError("Enter a valid positive USDT amount for System ID GH.");
-      return;
-    }
-    setBusy(true);
     setError("");
     setNotice("");
+    setSystemGhLoading(true);
+    try {
+      const result = await request("/admin/link-swap/system-gh-options");
+      const profiles = Array.isArray(result.profiles) ? result.profiles : [];
+      setSystemGhProfiles(profiles);
+      // Require an explicit admin choice; never silently allocate to a default System UID.
+      setSystemGhProfileId("");
+      setSystemGhAmount("100");
+      setSystemGhOpen(true);
+    } catch (e) {
+      setError(e.message || "Unable to load System ID receivers.");
+    } finally {
+      setSystemGhLoading(false);
+    }
+  }
+
+  async function submitSystemGh(event) {
+    event.preventDefault();
+    const amount = String(systemGhAmount).trim();
+    if (!systemGhProfileId) { setError("Select an active System ID with a configured wallet address."); return; }
+    if (!/^\d+(?:\.\d{1,6})?$/.test(amount) || Number(amount) <= 0) { setError("Enter a valid positive GH amount in USDT."); return; }
+    setBusy(true); setError(""); setNotice("");
     try {
       const result = await request("/admin/link-swap/system-gh", {
         method: "POST",
-        body: JSON.stringify({ amount: trimmed })
+        body: JSON.stringify({ systemWalletProfileId: systemGhProfileId, amount })
       });
       setNotice(result.message || "System ID GH created.");
-      setTab("gh");
+      setSystemGhOpen(false); setTab("gh"); setGhTypeFilter("green");
       await load();
-    } catch (e) {
-      setError(e.message);
-    } finally {
-      setBusy(false);
-    }
+    } catch (e) { setError(e.message || "Unable to create System ID GH."); }
+    finally { setBusy(false); }
   }
 
   async function markPaymentSent(link) {
@@ -497,6 +523,47 @@ export default function LinkSwapWorkspace() {
     </div>
   ) : null;
 
+  const systemGhModalMarkup = systemGhOpen ? (
+    <div className="pg-ls-overlay" data-theme="midnight-indigo" onMouseDown={e => { if (e.target === e.currentTarget) setSystemGhOpen(false); }}>
+      <form className="pg-ls-modal pg-ls-system-gh-modal" role="dialog" aria-modal="true" aria-labelledby="pg-system-gh-title" onSubmit={submitSystemGh}>
+        <div className="pg-ls-modal-head">
+          <div><p className="pg-admin-kicker">SYSTEM RECEIVER ALLOCATION</p><h2 id="pg-system-gh-title">Confirm System GH Request</h2><p>Select the exact System UID and specify the GH amount to place in Link Assign.</p></div>
+          <button type="button" aria-label="Close modal" onClick={() => setSystemGhOpen(false)}><X size={18}/></button>
+        </div>
+        <Field label="Select System User">
+          <select required value={systemGhProfileId} onChange={e => setSystemGhProfileId(e.target.value)}>
+            <option value="">Choose a System UID</option>
+            {systemGhProfiles.map(profile => <option key={profile.id} value={profile.id} disabled={!profile.active || !/^0x[a-fA-F0-9]{40}$/.test(String(profile.wallet_address || ""))}>{profile.public_uid || profile.system_id} · {profile.active ? "Active" : "Inactive"}</option>)}
+          </select>
+        </Field>
+        <div className="pg-ls-system-gh-profiles">
+          {systemGhProfiles.map(profile => (
+            <button type="button" key={profile.id}
+              className={`pg-ls-system-gh-profile ${String(profile.id) === systemGhProfileId ? "selected" : ""} ${!profile.active || !/^0x[a-fA-F0-9]{40}$/.test(String(profile.wallet_address || "")) ? "disabled" : ""}`}
+              onClick={() => { if (profile.active && /^0x[a-fA-F0-9]{40}$/.test(String(profile.wallet_address || ""))) setSystemGhProfileId(String(profile.id)); }}
+              disabled={!profile.active || !/^0x[a-fA-F0-9]{40}$/.test(String(profile.wallet_address || ""))}>
+              <span className="pg-ls-system-gh-profile-top"><b>{profile.public_uid || profile.system_id}</b><small>{profile.active ? "ACTIVE" : "INACTIVE"}</small></span>
+              <span className="pg-ls-system-gh-address">{profile.wallet_address || "Wallet address not configured"}</span>
+              <span className="pg-ls-system-gh-stats">
+                <span>Received GH (confirmed) <b>{Number(profile.received_gh_count || 0)}</b></span>
+                <span>Received total <b>{money(profile.received_gh_amount)}</b></span>
+                <span>Awaiting confirmation <b>{Number(profile.awaiting_confirmation_count || 0)} · {money(profile.awaiting_confirmation_amount)}</b></span>
+                <span>Pending GH <b>{Number(profile.pending_gh_count || 0)} · {money(profile.pending_gh_amount)}</b></span>
+              </span>
+            </button>
+          ))}
+          {!systemGhProfiles.length && <Empty text="No System IDs found. Generate and configure a System ID wallet first."/>}
+        </div>
+        <Field label="GH Amount (USDT)"><input required type="number" min="0.000001" step="0.000001" value={systemGhAmount} onChange={e => setSystemGhAmount(e.target.value)} /></Field>
+        <div className="pg-ls-modal-note"><ShieldCheck size={16}/> The selected System UID and its saved wallet address will be attached to this GH request. This action is recorded in the admin audit log.</div>
+        <div className="pg-ls-modal-actions">
+          <button type="button" className="pg-ls-btn secondary" onClick={() => setSystemGhOpen(false)}>Cancel</button>
+          <button type="submit" className="pg-ls-btn gold" disabled={busy || !systemGhProfileId || !systemGhProfiles.some(p => String(p.id) === systemGhProfileId && p.active && /^0x[a-fA-F0-9]{40}$/.test(String(p.wallet_address || "")))}>{busy ? "Creating…" : "Confirm & Add GH"}</button>
+        </div>
+      </form>
+    </div>
+  ) : null;
+
   return (
     <section className="pg-ls-workspace" data-theme="midnight-indigo" data-border="antique-bronze">
       <div className="pg-ls-heading">
@@ -509,8 +576,8 @@ export default function LinkSwapWorkspace() {
           <button type="button" className="pg-ls-btn secondary" onClick={load} disabled={busy}>
             <RefreshCw size={15} /> Refresh
           </button>
-          <button type="button" className="pg-ls-btn gold" onClick={createSystemGh} disabled={busy}>
-            <Users size={15} /> Add System GH
+          <button type="button" className="pg-ls-btn gold" onClick={createSystemGh} disabled={busy || systemGhLoading}>
+            <Users size={15} /> {systemGhLoading ? "Loading System IDs…" : "Add System GH"}
           </button>
         </div>
       </div>
@@ -639,9 +706,16 @@ export default function LinkSwapWorkspace() {
                   <h2>GH User List</h2>
                   <p>Eligible users and system receivers</p>
                 </div>
-                <span>{filteredGh.length} available</span>
+                <span>{filteredGhByCategory.length} available</span>
               </div>
-              {filteredGh.map(x => (
+              <div className="pg-ls-gh-filters pg-ls-gh-filters-compact" role="group" aria-label="Filter GH receiver type">
+                {ghFilters.map(filter => (
+                  <button type="button" key={`list-${filter.id}`} aria-pressed={ghTypeFilter === filter.id}
+                    className={`pg-ls-gh-filter ${filter.id} ${ghTypeFilter === filter.id ? "active" : ""}`}
+                    onClick={() => setGhTypeFilter(filter.id)}>{filter.label}<b>{filter.count}</b></button>
+                ))}
+              </div>
+              {filteredGhByCategory.map(x => (
                 <label className="pg-ls-select-row" key={x.id}>
                   <input
                     type="checkbox"
@@ -658,7 +732,7 @@ export default function LinkSwapWorkspace() {
                   <strong>{money(x.unmatched_balance)}</strong>
                 </label>
               ))}
-              {!filteredGh.length && <Empty text="No eligible GH users." />}
+              {!filteredGhByCategory.length && <Empty text="No eligible GH users in this category." />}
             </div>
           </div>
 
@@ -670,7 +744,7 @@ export default function LinkSwapWorkspace() {
               <b>{selectedGh.length} GH</b>
               <span>selected</span>
               <small>
-                Fixed amount: 100 USDT per one-to-one match
+                Each pair matches up to the lower available PH/GH balance.
                 {selectionMismatch ? " · Select equal PH and GH counts to enable assignment" : ""}
               </small>
             </div>
@@ -886,6 +960,7 @@ export default function LinkSwapWorkspace() {
       )}
 
       {modalMarkup && typeof document !== "undefined" ? createPortal(modalMarkup, document.body) : null}
+      {systemGhModalMarkup && typeof document !== "undefined" ? createPortal(systemGhModalMarkup, document.body) : null}
     </section>
   );
 }

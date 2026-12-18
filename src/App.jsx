@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import Dashboard from "./dashboard/Dashboard";
 import AdminPanel from "./admin/AdminPanel";
 import EmailOtpVerification from "./auth/EmailOtpVerification";
@@ -37,6 +37,7 @@ export default function App() {
   const [otpCode, setOtpCode] = useState("");
   const [otpSecondsLeft, setOtpSecondsLeft] = useState(600);
   const isLoggedIn = Boolean(session?.token && session?.user);
+  const handleWalletVerified = useCallback((nextSession) => { saveMemberSession(nextSession); setSession(nextSession); }, []);
 
   const isSignup = mode === "signup";
 
@@ -171,6 +172,8 @@ if (window.location.pathname.startsWith("/admin")) {
 }
 
 if (isLoggedIn) {
+  // Wallet linking is optional at sign-in. Transaction APIs enforce the
+  // permanently linked wallet separately; dashboard reads remain available.
   return <Dashboard user={session.user} onLogout={handleLogout} />;
 }
 

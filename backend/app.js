@@ -17,6 +17,7 @@ const { pool, ensureSchema } = require("./db");
 const authRoutes = require("./routes/auth");
 const adminRoutes = require("./routes/admin");
 const memberRoutes = require("./routes/member");
+const walletRoutes = require("./routes/wallet");
 const { requireAuth } = require("./auth");
 
 const app = express();
@@ -25,7 +26,7 @@ app.use(helmet());
 app.use(cors({
   origin: process.env.CORS_ORIGIN ? process.env.CORS_ORIGIN.split(",").map((item) => item.trim()) : true,
   methods: ["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
-  allowedHeaders: ["Content-Type", "Authorization"],
+  allowedHeaders: ["Content-Type", "Authorization", "X-Connected-Wallet", "X-Wallet-Session"],
 }));
 app.use(express.json({ limit: "1mb" }));
 
@@ -41,6 +42,8 @@ app.get("/api/health", async (_req, res) => {
 });
 app.use("/api/auth", authRoutes);
 app.use("/api/admin", adminRoutes);
+// Wallet linking must remain accessible before the member dashboard is unlocked.
+app.use("/api/wallet", walletRoutes);
 app.use("/api/member", memberRoutes);
 app.get("/api/member/me", requireAuth, async (req, res, next) => {
   try {
@@ -51,6 +54,17 @@ app.get("/api/member/me", requireAuth, async (req, res, next) => {
     if (row.status !== "active") return res.status(403).json({ success: false, message: "This account is blocked." });
     res.json({ success: true, user: { id: row.id, fullName: row.full_name, email: row.email, referralCode: row.referral_code, sponsorCode: row.sponsor_code, status: row.status, role: row.role, createdAt: row.created_at } });
   } catch (error) { next(error); }
+});
+
+
+// Always return JSON for unknown API paths. This prevents admin/member clients
+// from trying to parse a hosting-platform HTML 404 page as JSON.
+app.use("/api", (req, res) => {
+  res.status(404).json({
+    success: false,
+    message: "API endpoint not found.",
+    path: req.originalUrl
+  });
 });
 
 

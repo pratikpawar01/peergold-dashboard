@@ -1,0 +1,224 @@
+const express = require("express");
+const crypto = require("crypto");
+const { getAddress, verifyMessage } = require("ethers");
+const { pool, ensureSchema } = require("../db");
+const { requireAuth, createWalletSessionToken } = require("../auth");
+
+const router = express.Router();
+const BSC_CHAIN_ID = 56;
+const CHALLENGE_TTL_MINUTES = 5;
+
+function normalizeAddress(value) {
+  if (typeof value !== "string" || !/^0x[a-fA-F0-9]{40}$/.test(value)) {
+    const error = new Error("Enter a valid EVM wallet address.");
+    error.status = 400;
+    throw error;
+  }
+  try {
+    return getAddress(value).toLowerCase();
+  } catch {
+    const error = new Error("Wallet address checksum is invalid.");
+    error.status = 400;
+    throw error;
+  }
+}
+
+router.use(requireAuth);
+
+// Check whether the authenticated member already has a verified account wallet.
+router.get("/status", async (req, res, next) => {
+  try {
+    await ensureSchema();
+    const result = await pool.query(
+      "SELECT verified_wallet_address FROM members WHERE id=$1 AND status='active'",
+      [req.auth.sub]
+    );
+    if (!result.rowCount) {
+      return res.status(404).json({ success: false, message: "Member account not found." });
+    }
+    const walletAddress = result.rows[0].verified_wallet_address || "";
+    return res.json({
+      success: true,
+      verified: Boolean(walletAddress),
+      walletAddress: walletAddress || null
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// Check an address against the permanent whitelist without creating a challenge.
+router.get("/check", async (req, res, next) => {
+  try {
+    await ensureSchema();
+    const address = normalizeAddress(req.query?.address);
+    const owner = await pool.query(
+      "SELECT id FROM members WHERE LOWER(verified_wallet_address)=LOWER($1) LIMIT 1",
+      [address]
+    );
+    if (owner.rowCount && owner.rows[0].id !== req.auth.sub) {
+      return res.status(409).json({ success: false, code: "WALLET_WHITELISTED_BY_ANOTHER_USER", message: "This wallet is whitelisted with another PEERGOLD user." });
+    }
+    const member = await pool.query(
+      "SELECT verified_wallet_address FROM members WHERE id=$1 AND status='active'",
+      [req.auth.sub]
+    );
+    const linked = member.rows[0]?.verified_wallet_address || "";
+    if (linked && linked.toLowerCase() !== address) {
+      return res.status(409).json({ success: false, code: "WALLET_NOT_LINKED_TO_ACCOUNT", message: "This wallet address is not linked with your PEERGOLD ID." });
+    }
+    return res.json({ success: true, available: true, walletAddress: address });
+  } catch (error) { next(error); }
+});
+
+// Create a short-lived, single-use message challenge. No transaction or gas is involved.
+router.post("/nonce", async (req, res, next) => {
+  try {
+    await ensureSchema();
+    const address = normalizeAddress(req.body?.address);
+    const chainId = Number(req.body?.chainId);
+    if (chainId !== BSC_CHAIN_ID) {
+      return res.status(400).json({ success: false, message: "Only BNB Smart Chain Mainnet (Chain ID 56) is supported." });
+    }
+
+    const member = await pool.query(
+      "SELECT id,email,verified_wallet_address FROM members WHERE id=$1 AND status='active'",
+      [req.auth.sub]
+    );
+    if (!member.rowCount) {
+      return res.status(403).json({ success: false, message: "Active member account required." });
+    }
+    const owner = await pool.query(
+      "SELECT id FROM members WHERE LOWER(verified_wallet_address)=LOWER($1) AND id<>$2 LIMIT 1",
+      [address, req.auth.sub]
+    );
+    if (owner.rowCount) {
+      return res.status(409).json({ success: false, code: "WALLET_WHITELISTED_BY_ANOTHER_USER", message: "This wallet is whitelisted with another PEERGOLD user." });
+    }
+    const alreadyLinked = member.rows[0].verified_wallet_address;
+    if (alreadyLinked && alreadyLinked.toLowerCase() !== address) {
+      return res.status(409).json({ success: false, code: "WALLET_NOT_LINKED_TO_ACCOUNT", message: "This wallet address is not linked with your PEERGOLD ID." });
+    }
+
+    const challengeId = crypto.randomUUID();
+    const nonce = crypto.randomBytes(24).toString("hex");
+    const issuedAt = new Date();
+    const expiresAt = new Date(issuedAt.getTime() + CHALLENGE_TTL_MINUTES * 60 * 1000);
+    const origin = String(req.headers.origin || process.env.APP_ORIGIN || "PEERGOLD").replace(/[\r\n]/g, "");
+    const message = [
+      "PEERGOLD Wallet Ownership Verification",
+      "",
+      `Account: ${member.rows[0].id}`,
+      `Email: ${member.rows[0].email}`,
+      `Wallet: ${address}`,
+      `Chain ID: ${BSC_CHAIN_ID}`,
+      `Challenge: ${challengeId}`,
+      `Nonce: ${nonce}`,
+      `Issued At: ${issuedAt.toISOString()}`,
+      `Expires At: ${expiresAt.toISOString()}`,
+      `Origin: ${origin}`,
+      "",
+      "Sign this message to prove control of this wallet. This request does not authorize a token transfer or blockchain transaction."
+    ].join("\n");
+
+    await pool.query(
+      `INSERT INTO wallet_link_challenges
+        (id,member_id,wallet_address,chain_id,message,expires_at)
+       VALUES($1,$2,$3,$4,$5,$6)`,
+      [challengeId, req.auth.sub, address, BSC_CHAIN_ID, message, expiresAt]
+    );
+
+    return res.status(201).json({ success: true, challengeId, message, expiresAt });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// Verify the signed challenge and permanently bind the account wallet.
+router.post("/verify", async (req, res, next) => {
+  const challengeId = String(req.body?.challengeId || "");
+  const signature = String(req.body?.signature || "");
+  let address;
+  try {
+    await ensureSchema();
+    address = normalizeAddress(req.body?.address);
+    if (!/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$/.test(challengeId)) {
+      return res.status(400).json({ success: false, message: "Invalid or expired verification challenge. Request a new one." });
+    }
+    if (!/^0x[0-9a-fA-F]{130}$/.test(signature)) {
+      return res.status(400).json({ success: false, message: "Wallet signature is missing or invalid." });
+    }
+
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const found = await client.query(
+        `SELECT id,member_id,wallet_address,chain_id,message,expires_at,consumed_at
+         FROM wallet_link_challenges
+         WHERE id=$1 AND member_id=$2
+         FOR UPDATE`,
+        [challengeId, req.auth.sub]
+      );
+      const challenge = found.rows[0];
+      if (!challenge || challenge.consumed_at ||
+          new Date(challenge.expires_at).getTime() <= Date.now() ||
+          challenge.chain_id !== BSC_CHAIN_ID ||
+          challenge.wallet_address.toLowerCase() !== address) {
+        await client.query("ROLLBACK");
+        return res.status(400).json({ success: false, message: "Verification challenge is invalid, expired, or already used. Please try again." });
+      }
+
+      let recovered;
+      try {
+        recovered = verifyMessage(challenge.message, signature).toLowerCase();
+      } catch {
+        await client.query("ROLLBACK");
+        return res.status(400).json({ success: false, message: "Wallet signature could not be verified. Please sign the new message." });
+      }
+      if (recovered !== address) {
+        await client.query("ROLLBACK");
+        return res.status(400).json({ success: false, message: "The signature does not match the connected wallet." });
+      }
+
+      const updated = await client.query(
+        `UPDATE members
+         SET verified_wallet_address=$1, updated_at=NOW()
+         WHERE id=$2
+           AND status='active'
+           AND (verified_wallet_address IS NULL OR LOWER(verified_wallet_address)=LOWER($1))
+         RETURNING verified_wallet_address`,
+        [address, req.auth.sub]
+      );
+      if (!updated.rowCount) {
+        await client.query("ROLLBACK");
+        return res.status(409).json({ success: false, code: "WALLET_NOT_LINKED_TO_ACCOUNT", message: "This wallet address is not linked with your PEERGOLD ID. Your account already has a different permanently linked wallet." });
+      }
+
+      await client.query(
+        "UPDATE wallet_link_challenges SET consumed_at=NOW() WHERE id=$1",
+        [challengeId]
+      );
+      await client.query("COMMIT");
+
+      return res.json({
+        success: true,
+        verified: true,
+        walletAddress: updated.rows[0].verified_wallet_address,
+        walletSessionToken: createWalletSessionToken({ id: req.auth.sub, role: req.auth.role, email: req.auth.email }, updated.rows[0].verified_wallet_address),
+        message: "Wallet ownership verified and linked to your PEERGOLD account."
+      });
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => {});
+      if (error.code === "23505") {
+        return res.status(409).json({ success: false, code: "WALLET_WHITELISTED_BY_ANOTHER_USER", message: "This wallet is whitelisted with another PEERGOLD user." });
+      }
+      throw error;
+    } finally {
+      client.release();
+    }
+  } catch (error) {
+    next(error);
+  }
+});
+
+module.exports = router;

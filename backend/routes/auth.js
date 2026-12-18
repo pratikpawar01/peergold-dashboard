@@ -69,6 +69,7 @@ function cleanUser(row) {
     referralCode: row.referral_code,
     userId: row.user_code || "",
     sponsorCode: row.sponsor_code || "",
+    verifiedWalletAddress: row.verified_wallet_address || "",
     status: row.status,
     role: row.role,
     createdAt: row.created_at
@@ -415,10 +416,11 @@ router.post(
   "/verify-registration",
   verifyOtpLimiter,
   async (req, res, next) => {
+    await ensureSchema();
+
     const client = await pool.connect();
 
     try {
-      await ensureSchema();
 
       const challengeId = String(req.body.challengeId || "");
       const code = String(req.body.code || "").trim();

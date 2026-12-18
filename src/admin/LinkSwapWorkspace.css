@@ -1132,3 +1132,85 @@
     justify-content: center;
   }
 }
+
+
+/* System GH confirmation modal: selected receiver and lifetime receipt summary. */
+.pg-ls-system-gh-modal {
+  width: min(760px, calc(100vw - 28px));
+  max-height: min(88vh, 900px);
+  overflow-y: auto;
+}
+.pg-ls-system-gh-profiles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  max-height: 280px;
+  overflow-y: auto;
+  padding: 3px 2px 8px;
+  margin: 2px 0 12px;
+}
+.pg-ls-system-gh-profile {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px;
+  text-align: left;
+  color: var(--mi-ink, #f3f5ff);
+  background: linear-gradient(145deg, rgba(24,30,68,.82), rgba(8,11,29,.94));
+  border: 1px solid rgba(138,94,47,.55);
+  border-radius: 12px;
+  cursor: pointer;
+}
+.pg-ls-system-gh-profile.selected {
+  border-color: var(--mi-green, #42d99a);
+  box-shadow: 0 0 0 1px rgba(66,217,154,.24), 0 0 18px rgba(66,217,154,.12);
+}
+.pg-ls-system-gh-profile.disabled {
+  opacity: .48;
+  cursor: not-allowed;
+}
+.pg-ls-system-gh-profile-top,
+.pg-ls-system-gh-stats,
+.pg-ls-system-gh-stats span {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.pg-ls-system-gh-profile-top b {
+  color: var(--mi-saffron-soft, #ffe08a);
+  font-size: 12px;
+}
+.pg-ls-system-gh-profile-top small {
+  color: var(--mi-green, #42d99a);
+  font-size: 9px;
+  letter-spacing: .5px;
+}
+.pg-ls-system-gh-address {
+  color: var(--mi-ink-muted, #8a94bd);
+  font: 10px var(--mi-font-mono, monospace);
+  overflow-wrap: anywhere;
+}
+.pg-ls-system-gh-stats {
+  flex-direction: column;
+  border-top: 1px solid rgba(138,148,189,.18);
+  padding-top: 7px;
+}
+.pg-ls-system-gh-stats span {
+  align-items: center;
+  color: var(--mi-ink-muted, #8a94bd);
+  font-size: 10px;
+}
+.pg-ls-system-gh-stats b {
+  color: var(--mi-ink, #f3f5ff);
+  font-size: 10px;
+  text-align: right;
+}
+.pg-ls-gh-filters-compact {
+  margin: 8px 0 10px;
+}
+@media (max-width: 620px) {
+  .pg-ls-system-gh-profiles { grid-template-columns: 1fr; max-height: 240px; }
+  .pg-ls-system-gh-modal { padding: 16px; }
+}

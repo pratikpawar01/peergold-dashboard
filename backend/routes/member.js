@@ -6,9 +6,43 @@ const { generateId } = require('../idGenerator');
 const router = express.Router();
 
 router.use(requireAuth);
+// Dashboard reads are available without wallet linking. Any member mutation
+// (PH/GH, PIN transfers, payment confirmations, etc.) requires the linked wallet.
+const { requireVerifiedWallet } = require("../middleware/requireVerifiedWallet");
+router.use((req, res, next) => {
+  if (req.method === "GET" || req.method === "HEAD" || req.method === "OPTIONS") return next();
+  return requireVerifiedWallet(req, res, next);
+});
 const id = (prefix) => generateId(prefix === 'PGPIN' ? 'PIN' : prefix.startsWith('GH') ? 'GH' : prefix);
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
 const getPlatformSettings = async (db=pool) => { const r=await db.query("SELECT value FROM app_settings WHERE key='platform_settings'"); const v=r.rows[0]?.value||{}; return {pinPrice:Number(v.pinPrice??5),dailyPhLimit:Math.max(1,Math.min(1000,Math.floor(Number(v.dailyPhLimit??10))))}; };
+
+
+// Member-facing settings endpoint used by the dashboard refresh loop.
+ // Keep this separate from the admin settings endpoint: members may read the
+ // values that affect their own PIN/PH limits but cannot modify platform rules.
+router.get('/platform-settings', async (req,res,next) => {
+  try {
+    await ensureSchema();
+    const settings = await getPlatformSettings();
+    const usage = await pool.query(`SELECT COUNT(*)::int AS today
+      FROM ph_requests
+      WHERE member_id=$1 AND metadata->>'memberSubmitted'='true'
+        AND (created_at AT TIME ZONE 'Asia/Kolkata')::date=(NOW() AT TIME ZONE 'Asia/Kolkata')::date`,
+      [req.auth.sub]);
+    const phRequestsToday = Number(usage.rows[0]?.today || 0);
+    res.json({
+      success: true,
+      ...settings,
+      phRequestsToday,
+      phRequestsRemaining: Math.max(0, settings.dailyPhLimit - phRequestsToday),
+      ghInstallmentDays: [8, 16],
+      ghDueHours: 24
+    });
+  } catch (error) {
+    next(error);
+  }
+});
 
 
 router.get('/team-overview', async (req,res,next)=>{
@@ -274,9 +308,9 @@ router.get('/activity', async (req, res, next) => {
 router.post('/pins', async (req, res, next) => {
   const quantity = Number(req.body?.quantity);
   if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > 5000) return res.status(400).json({ success:false, message:'Enter a quantity between 1 and 5,000 PINs per order. There is no daily purchase limit.' });
+  await ensureSchema();
   const client = await pool.connect();
   try {
-    await ensureSchema();
     await client.query('BEGIN');
     const member = await client.query('SELECT id,status FROM members WHERE id=$1 FOR UPDATE', [req.auth.sub]);
     if (!member.rowCount || member.rows[0].status !== 'active') throw fail('Active member account required.', 403);
@@ -314,9 +348,9 @@ router.post('/wallet', async (req,res,next)=>{
 router.post('/ph-requests/request-batch', async (req,res,next)=>{
   const quantity=Number(req.body?.quantity);
   if(!Number.isSafeInteger(quantity)||quantity<1||quantity>1000) return res.status(400).json({success:false,message:'Choose a valid PH request quantity.'});
+  await ensureSchema();
   const client=await pool.connect();
-  try{
-    await ensureSchema(); await client.query('BEGIN');
+  try{ await client.query('BEGIN');
     const platformSettings=await getPlatformSettings(client);
     if(quantity>platformSettings.dailyPhLimit) throw fail(`The current system-wide daily PH limit is ${platformSettings.dailyPhLimit}.`,400);
     const member=await client.query("SELECT id,status FROM members WHERE id=$1 FOR UPDATE",[req.auth.sub]);
@@ -353,9 +387,9 @@ router.post('/ph-requests/request-batch', async (req,res,next)=>{
 
 // Backward-compatible one-PIN request endpoint; it uses the same daily quota.
 router.post('/ph-requests/:id/request', async (req,res,next)=>{
+  await ensureSchema();
   const client=await pool.connect();
-  try{
-    await ensureSchema(); await client.query('BEGIN');
+  try{ await client.query('BEGIN');
     const platformSettings=await getPlatformSettings(client);
     const member=await client.query("SELECT id,status FROM members WHERE id=$1 FOR UPDATE",[req.auth.sub]);
     if(!member.rowCount||member.rows[0].status!=='active') throw fail('Active member account required.',403);
@@ -380,9 +414,9 @@ router.post('/ph-requests/:id/request', async (req,res,next)=>{
 // Practice payment action: records a simulated user-side PH payment only after
 // complete link assignment and before the server-side 24-hour deadline.
 router.post('/ph-requests/:id/payment-sent', async (req,res,next)=>{
+  await ensureSchema();
   const client=await pool.connect();
-  try{
-    await ensureSchema(); await client.query('BEGIN');
+  try{ await client.query('BEGIN');
     const locked=await client.query(`SELECT id,member_id,amount,status,metadata,ph_payment_deadline_at,payment_sent_at,(ph_payment_deadline_at > NOW()) AS deadline_active FROM ph_requests WHERE id=$1 AND member_id=$2 FOR UPDATE`,[req.params.id,req.auth.sub]);
     const ph=locked.rows[0];
     if(!ph) throw fail('PH request not found.',404);
@@ -473,9 +507,9 @@ router.post('/pins/transfer', async(req,res,next)=>{
   if(!recipientCode) return res.status(400).json({success:false,message:'Recipient User ID is required.'});
   if(!Number.isInteger(quantity)||quantity<1||quantity>5000) return res.status(400).json({success:false,message:'Enter a PIN quantity between 1 and 5,000.'});
   if(!idempotencyKey||idempotencyKey.length>120) return res.status(400).json({success:false,message:'A valid transfer request key is required. Refresh and retry.'});
+  await ensureSchema();
   const client=await pool.connect();
-  try{
-    await ensureSchema(); await client.query('BEGIN');
+  try{ await client.query('BEGIN');
     const prior=await client.query(`SELECT b.transfer_id,b.quantity,b.receiver_member_id,m.user_code,m.full_name
       FROM pin_transfer_batches b JOIN members m ON m.id=b.receiver_member_id
       WHERE b.idempotency_key=$1 AND b.sender_member_id=$2`,[idempotencyKey,req.auth.sub]);
@@ -517,9 +551,9 @@ router.post('/pins/transfer', async(req,res,next)=>{
 });
 
 router.post('/gh-requests', async (req,res,next) => {
+  await ensureSchema();
   const client=await pool.connect();
-  try {
-    await ensureSchema(); await client.query('BEGIN');
+  try { await client.query('BEGIN');
     const quantity=Number(req.body?.quantity ?? 1);
     if(!Number.isInteger(quantity)||quantity<1||quantity>100) throw fail('Choose between 1 and 100 GH requests.');
     const member=await client.query('SELECT full_name,status FROM members WHERE id=$1 FOR UPDATE',[req.auth.sub]);

@@ -1729,3 +1729,59 @@
     flex-direction: column;
   }
 }
+/* Verified PEERGOLD wallet shown beneath member email in User Management. */
+.pg-admin-wallet-subline {
+  display: block;
+  max-width: 260px;
+  overflow-wrap: anywhere;
+  color: #8f9bbd !important;
+  font-size: 10px !important;
+  line-height: 1.4;
+  margin-top: 3px;
+}
+
+
+/* Dedicated PIN receiving-wallet administration tab. */
+.pg-pin-wallet-admin{display:grid;gap:20px}
+.pg-pin-wallet-rotation{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.pg-pin-wallet-rotation>div{display:flex;flex-direction:column;gap:7px;padding:17px;border:1px solid rgba(202,174,112,.2);border-radius:15px;background:linear-gradient(145deg,rgba(45,43,91,.7),rgba(20,23,51,.72))}
+.pg-pin-wallet-rotation small{font-size:10px;letter-spacing:.1em;color:#cbb77f;font-weight:800}
+.pg-pin-wallet-rotation strong{font-size:21px;color:#f1d58d;overflow-wrap:anywhere}
+.pg-pin-wallet-rotation span{font-size:12px;color:#aeb4d0;overflow-wrap:anywhere}
+.pg-pin-wallet-slots{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px}
+.pg-pin-wallet-slot{padding:16px;border:1px solid rgba(255,255,255,.09);border-radius:14px;background:rgba(17,21,48,.65);min-width:0}
+.pg-pin-wallet-slot.is-active{border-color:rgba(224,190,113,.75);box-shadow:0 0 0 1px rgba(224,190,113,.12),0 0 22px rgba(224,190,113,.08)}
+.pg-pin-wallet-slot-title{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:11px;color:#f3e9cf}
+.pg-pin-wallet-slot-title span{font-size:9px;letter-spacing:.1em;color:#e6c77d;font-weight:800}
+.pg-pin-wallet-slot-controls{display:flex;gap:9px;min-width:0}
+.pg-pin-wallet-slot-controls input{flex:1;min-width:0;width:100%;padding:11px 12px;border:1px solid rgba(255,255,255,.13);border-radius:9px;background:rgba(5,9,28,.55);color:#fff}
+.pg-pin-wallet-slot-controls button{flex:0 0 auto;min-width:76px}
+.pg-pin-wallet-slot>small{display:block;margin-top:9px;color:#969fbe;font-size:10px}
+.pg-admin-success{padding:11px 14px;border:1px solid rgba(91,207,157,.35);border-radius:10px;background:rgba(37,128,93,.13);color:#9be2bf}
+@media(max-width:850px){.pg-pin-wallet-rotation{grid-template-columns:1fr}.pg-pin-wallet-slots{grid-template-columns:1fr}}
+
+
+/* Admin workspace navigation: fixed brand/footer with independently scrollable menu. */
+.pg-admin-sidebar{min-height:0;height:100vh;overflow:hidden}
+.pg-admin-brand,.pg-admin-nav-label,.pg-admin-sidebar-bottom{flex-shrink:0}
+.pg-admin-sidebar nav{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;align-content:start;padding:0 3px 12px;scrollbar-width:thin;scrollbar-color:rgba(221,185,104,.42) transparent}
+.pg-admin-sidebar nav::-webkit-scrollbar{width:6px}
+.pg-admin-sidebar nav::-webkit-scrollbar-thumb{background:rgba(221,185,104,.38);border-radius:10px}
+.pg-admin-sidebar-bottom{margin-top:8px}
+.pg-pin-wallet-slot-controls{align-items:center}
+.pg-pin-wallet-slot-controls input{flex:1 1 auto;min-width:0}
+.pg-pin-wallet-slot-controls button{flex:0 0 82px;width:82px;min-width:82px;padding:10px 12px;white-space:nowrap}
+.pg-pin-wallet-history{display:grid;gap:14px}
+.pg-pin-wallet-history-tools{display:flex;flex-wrap:wrap;align-items:end;gap:10px}
+.pg-pin-wallet-history-tools>input{flex:1 1 240px;min-width:180px}
+.pg-pin-wallet-history-tools label{display:grid;gap:5px;color:#d8d2c1;font-size:11px}
+.pg-pin-wallet-history-tools input,.pg-pin-wallet-history-tools select{min-height:39px;padding:8px 10px;border:1px solid rgba(255,255,255,.14);border-radius:9px;background:#10152f;color:#f5f1e8}
+.pg-pin-wallet-history-tools label input,.pg-pin-wallet-history-tools label select{min-width:145px}
+.pg-pin-admin-verify-row{display:flex;align-items:center;gap:9px}
+.pg-pin-admin-verify-row input{flex:1;min-width:0}
+.pg-pin-admin-verify-row button{flex:0 0 auto;white-space:nowrap}
+.pg-pin-admin-verified{display:flex;align-items:center;gap:10px;padding:11px 12px;margin-top:10px;border:1px solid rgba(81,205,151,.35);border-radius:10px;background:rgba(35,132,91,.12);color:#8ce0b5}
+.pg-pin-admin-verified div{display:grid;gap:3px;min-width:0}
+.pg-pin-admin-verified small{color:#b8c6c1;overflow-wrap:anywhere}
+.pg-pin-admin-verified>span{margin-left:auto;font-size:9px;font-weight:800;letter-spacing:.12em}
+@media(max-width:700px){.pg-pin-wallet-slot-controls button{flex-basis:72px;width:72px;min-width:72px}.pg-pin-wallet-history-tools>*{flex:1 1 100%}.pg-admin-sidebar{overflow-y:auto}.pg-admin-sidebar nav{overflow:visible;flex:none}}

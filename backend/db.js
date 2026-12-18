@@ -40,6 +40,25 @@ async function ensureSchema() {
       CREATE INDEX IF NOT EXISTS members_sponsor_code_idx ON members (sponsor_code);
       ALTER TABLE members ADD COLUMN IF NOT EXISTS wallet_address TEXT NOT NULL DEFAULT '';
 
+      -- Keep the account-login wallet separate from the existing PH/GH payment wallet.
+      ALTER TABLE members ADD COLUMN IF NOT EXISTS verified_wallet_address VARCHAR(42);
+      CREATE UNIQUE INDEX IF NOT EXISTS members_verified_wallet_address_uidx
+        ON members (LOWER(verified_wallet_address))
+        WHERE verified_wallet_address IS NOT NULL AND verified_wallet_address <> '';
+
+      CREATE TABLE IF NOT EXISTS wallet_link_challenges (
+        id UUID PRIMARY KEY,
+        member_id UUID NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+        wallet_address VARCHAR(42) NOT NULL,
+        chain_id INTEGER NOT NULL CHECK (chain_id = 56),
+        message TEXT NOT NULL,
+        expires_at TIMESTAMPTZ NOT NULL,
+        consumed_at TIMESTAMPTZ,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS wallet_link_challenges_member_created_idx
+        ON wallet_link_challenges(member_id, created_at DESC);
+
       ALTER TABLE members ADD COLUMN IF NOT EXISTS user_code VARCHAR(32);
       UPDATE members SET user_code = 'PCH-' || LPAD(FLOOR(RANDOM()*1000000)::int::text,6,'0') WHERE user_code IS NULL OR user_code = '' OR user_code = referral_code;
       CREATE UNIQUE INDEX IF NOT EXISTS members_user_code_uidx ON members(user_code);

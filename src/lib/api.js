@@ -27,11 +27,16 @@ export async function apiRequest(path, options = {}) {
   const headers = { ...(options.headers || {}) };
   if (options.body && !headers["Content-Type"]) headers["Content-Type"] = "application/json";
   if (session?.token) headers.Authorization = `Bearer ${session.token}`;
+  const connectedWallet = sessionStorage.getItem("peergold-connected-wallet");
+  if (connectedWallet && !headers["X-Connected-Wallet"]) headers["X-Connected-Wallet"] = connectedWallet;
+  const walletSession = sessionStorage.getItem("peergold-wallet-session");
+  if (walletSession && !headers["X-Wallet-Session"]) headers["X-Wallet-Session"] = walletSession;
   const response = await fetch(`${API}${path}`, { ...options, headers });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
     const error = new Error(data.message || `Request failed (${response.status}).`);
     error.status = response.status;
+    error.code = data.code;
     throw error;
   }
   return data;

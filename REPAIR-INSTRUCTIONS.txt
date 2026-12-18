@@ -1,0 +1,19 @@
+PEERGOLD Reown wallet integration repair
+
+This repair fixes the Reown/Wagmi peer dependency mismatch. Reown AppKit 1.8.24 + adapter 1.8.24 are the compatible line for the existing Wagmi 2.x project. Do NOT install Reown 2.0.0 with Wagmi 2.x.
+
+1) Stop Vite with Ctrl+C.
+2) Extract this ZIP into the project root: F:\project\auth-ui-project\auth-ui-project
+3) Allow overwrite for the listed files. Ensure these exact files exist:
+   src\lib\WalletProviders.jsx
+   src\lib\walletKit.js
+   src\auth\WalletLinkGate.jsx
+   src\auth\WalletLinkGate.css
+4) In CMD at the project root run:
+   npm install
+5) If install succeeds, run:
+   npm run dev
+
+If npm still reports ERESOLVE, do not use --force. Send the complete new error and your package.json.
+
+This ZIP contains only the frontend wallet integration files and root package.json. It does not change backend files or environment files.

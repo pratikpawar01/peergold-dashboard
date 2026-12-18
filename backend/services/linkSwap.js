@@ -93,7 +93,7 @@ async function getQueues({ phLimit = 50, ghLimit = 50 } = {}) {
               g.gh_type,g.eligible_at,g.system_wallet_profile_id,COALESCE(g.system_id,m.user_code,m.referral_code) AS system_id,COALESCE(g.wallet_address,m.wallet_address,'') AS wallet_address, m.user_code,m.referral_code
        FROM gh_requests g LEFT JOIN members m ON m.id=g.member_id
        WHERE g.status='OPEN' AND g.eligible_at <= NOW() AND g.unmatched_balance > 0
-       ORDER BY g.priority DESC,g.created_at ASC LIMIT $1`, [Math.min(Math.max(Number(ghLimit) || 50, 1), 200)]
+       ORDER BY g.priority DESC,g.created_at ASC,g.id ASC LIMIT $1`, [Math.min(Math.max(Number(ghLimit) || 50, 1), 200)]
     ),
     pool.query(
       `SELECT l.id,l.ph_id,l.gh_id,l.sender_id,l.receiver_id,l.system_wallet_profile_id,l.amount,l.status,l.expires_at,l.created_at,
@@ -265,8 +265,13 @@ async function assignBatch({ phIds, ghIds, adminEmail }) {
     const created = [];
     for (let i=0;i<uniquePh.length;i++) {
       const ph=phMap.get(uniquePh[i]), gh=ghMap.get(uniqueGh[i]);
-      if (!['Approved','Confirmed','PARTIALLY_MATCHED'].includes(ph.status) || Number(ph.unmatched_balance)<100) throw Object.assign(new Error(`PH request ${ph.id} is not eligible for a full 100 USDT match.`), { status: 409 });
-      if (gh.status!=='OPEN' || new Date(gh.eligible_at||0).getTime()>Date.now() || Number(gh.unmatched_balance)<100) throw Object.assign(new Error(`GH request ${gh.id} is not eligible for a full 100 USDT match.`), { status: 409 });
+      const phBalance = Number(ph.unmatched_balance);
+      const ghBalance = Number(gh.unmatched_balance);
+      const matchAmount = Math.min(phBalance, ghBalance);
+      if (!['Approved','Confirmed','PARTIALLY_MATCHED'].includes(ph.status) || !Number.isFinite(phBalance) || phBalance <= 0) throw Object.assign(new Error(`PH request ${ph.id} has no eligible unmatched balance.`), { status: 409 });
+      if (gh.status!=='OPEN' || new Date(gh.eligible_at||0).getTime()>Date.now() || !Number.isFinite(ghBalance) || ghBalance <= 0) throw Object.assign(new Error(`GH request ${gh.id} has no eligible unmatched balance.`), { status: 409 });
+      if (!Number.isFinite(matchAmount) || matchAmount <= 0) throw Object.assign(new Error('The selected PH/GH pair has no matchable balance.'), { status: 409 });
+      const matchAmountSql = matchAmount.toFixed(6);
       if (!ph.member_id || (gh.member_id && ph.member_id===gh.member_id)) throw Object.assign(new Error('Invalid PH/GH member pairing.'), { status: 409 });
       if (gh.member_id) {
         const members=await client.query("SELECT id,status,wallet_address FROM members WHERE id=ANY($1::uuid[]) FOR UPDATE",[ [ph.member_id,gh.member_id] ]);
@@ -276,18 +281,19 @@ async function assignBatch({ phIds, ghIds, adminEmail }) {
         const sw=await client.query('SELECT id FROM system_wallet_profiles WHERE id=$1 AND active=TRUE FOR UPDATE',[gh.system_wallet_profile_id]);
         if(!sw.rowCount) throw Object.assign(new Error('System ID wallet is no longer active.'),{status:409});
       }
-      await client.query('UPDATE ph_requests SET unmatched_balance=unmatched_balance-100 WHERE id=$1',[ph.id]);
-      await client.query("UPDATE gh_requests SET unmatched_balance=unmatched_balance-100,priority=0,status=CASE WHEN unmatched_balance-100<=0 THEN 'MATCHED' ELSE 'OPEN' END WHERE id=$1",[gh.id]);
+      await client.query('UPDATE ph_requests SET unmatched_balance=GREATEST(0,unmatched_balance-$1::numeric) WHERE id=$2',[matchAmountSql,ph.id]);
+      await client.query("UPDATE gh_requests SET unmatched_balance=GREATEST(0,unmatched_balance-$1::numeric),priority=0,status=CASE WHEN unmatched_balance-$1::numeric<=0 THEN 'MATCHED' ELSE 'OPEN' END WHERE id=$2",[matchAmountSql,gh.id]);
       await refreshPhStatus(client,ph.id);
       const link=await client.query(`INSERT INTO help_links(ph_id,gh_id,sender_id,receiver_id,system_wallet_profile_id,amount,status,expires_at)
-        VALUES($1,$2,$3,$4,$5,100,'PENDING',NOW()+INTERVAL '24 hours') RETURNING *`,
-        [ph.id,gh.id,ph.member_id,gh.member_id,gh.system_wallet_profile_id||null]);
+        VALUES($1,$2,$3,$4,$5,$6::numeric,'PENDING',NOW()+INTERVAL '24 hours') RETURNING *`,
+        [ph.id,gh.id,ph.member_id,gh.member_id,gh.system_wallet_profile_id||null,matchAmountSql]);
       const assigned=await client.query(`SELECT COALESCE(SUM(amount),0)::numeric AS total FROM help_links WHERE ph_id=$1 AND status IN ('PENDING','SLIP_UPLOADED','CONFIRMED')`,[ph.id]);
       if(Number(assigned.rows[0].total)>=Number(ph.amount)) await client.query(`UPDATE ph_requests SET recipient_details_visible_at=COALESCE(recipient_details_visible_at,NOW()),ph_payment_deadline_at=COALESCE(ph_payment_deadline_at,NOW()+INTERVAL '24 hours'),status='Awaiting PH Payment' WHERE id=$1 AND payment_sent_at IS NULL AND expired_at IS NULL`,[ph.id]);
-      await audit(client,adminEmail,'LINK_BATCH_ASSIGN',link.rows[0].id,{phId:ph.id,ghId:gh.id,amount:100,ghType:gh.gh_type||'PH_USER'});
+      await audit(client,adminEmail,'LINK_BATCH_ASSIGN',link.rows[0].id,{phId:ph.id,ghId:gh.id,amount:matchAmountSql,ghType:gh.gh_type||'PH_USER'});
       created.push(link.rows[0]);
     }
-    return {success:true,links:created,assignedCount:created.length,totalAmount:created.length*100};
+    const totalAmount = created.reduce((sum, link) => sum + Number(link.amount || 0), 0);
+    return {success:true,links:created,assignedCount:created.length,totalAmount:Number(totalAmount.toFixed(6))};
   });
 }
 
