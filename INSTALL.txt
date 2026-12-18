@@ -1,0 +1,30 @@
+PEERGOLD centralized Vercel API routing patch
+
+Files:
+- api/index.js (new centralized entry point)
+- vercel.json (route all /api/:path* requests to api/index)
+
+Manual removal:
+- Delete the old api/[...route].js after adding api/index.js.
+
+Do not change backend/app.js or backend/routes/*. Business logic remains in Express.
+
+Install:
+1. Extract/replace the two files at the project root, preserving the api/ folder.
+2. Delete api/[...route].js.
+3. Confirm api/ contains only index.js.
+4. Commit and push to trigger a Vercel Production deployment.
+
+After deployment, test in CMD:
+  curl -i https://peergold-dashboard.vercel.app/api/health
+  curl -i https://peergold-dashboard.vercel.app/api/admin/system-wallet
+  curl -i https://peergold-dashboard.vercel.app/api/wallet/status
+
+Expected:
+- /api/health should return JSON with HTTP 200 if DB is connected.
+- /api/admin/system-wallet should return an Express response (likely 401/403 when unauthenticated, not Vercel NOT_FOUND).
+- /api/wallet/status should return an Express auth response (likely 401 when unauthenticated, not Vercel NOT_FOUND).
+
+The latter two require the correct logged-in auth headers to return protected data.
+This patch has not been deployed or live-tested. It uses Vercel's documented wildcard rewrite
+syntax; verify all three endpoints on the resulting deployment before considering it fixed.
