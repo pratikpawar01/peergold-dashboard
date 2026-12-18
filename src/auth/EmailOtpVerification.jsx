@@ -667,7 +667,7 @@ export default function EmailOtpVerification({
   const inputsDisabled = stageMode !== "cutting" || btnState === "success" || btnState === "verifying" || btnState === "verifying-success";
 
   return (
-    <div className="pg-otp-shell" data-theme="midnight-indigo" data-border="antique-bronze">
+    <div className="pg-otp-shell" data-theme="midnight-indigo" data-border="antique-bronze" data-power="balanced">
       {/* Top-right sound toggle */}
       <button
         type="button"
@@ -691,7 +691,7 @@ export default function EmailOtpVerification({
         We sent a 6-digit verification code to <strong>{email}</strong>
       </p>
 
-      {/* PEERGOLD Expiration Bar */}
+      {/* PEERGOLD Expiration Bar (with refined moving backlight) */}
       <div className="pg-otp-timer-bar">
         <span className="pg-otp-timer-label">CODE EXPIRES IN</span>
         <strong className={secondsLeft <= 60 ? "low" : ""}>{formatTimer(secondsLeft)}</strong>
@@ -766,7 +766,7 @@ export default function EmailOtpVerification({
             </linearGradient>
             <filter id="pgKeyShadow" x="-12%" y="-18%" width="124%" height="150%">
               <feDropShadow dx="0" dy="10" stdDeviation="8" floodColor="#020410" floodOpacity="0.72" />
-              <feDropShadow dx="0" dy="2" stdDeviation="6" floodColor="#4F5BFF" floodOpacity="0.24" />
+              <feDropShadow dx="0" dy="2" stdDeviation="6" floodColor="#4F5BFF" floodOpacity="0.22" />
             </filter>
             <filter id="pgLaserGlow" x="-50%" y="-10%" width="200%" height="120%">
               <feGaussianBlur stdDeviation="2.6" result="blur" />
@@ -777,14 +777,12 @@ export default function EmailOtpVerification({
             </filter>
           </defs>
 
-          {/* 6 Vertical Dashed Guide Lines */}
           <g stroke="rgba(124, 138, 255, 0.36)" strokeWidth="1.5" strokeDasharray="3.5 3.5" strokeLinecap="round">
             {SLOT_X.map((x) => (
               <line key={x} x1={x} y1="58" x2={x} y2="144" />
             ))}
           </g>
 
-          {/* 6 Laser Cut Beams */}
           <g filter="url(#pgLaserGlow)">
             {SLOT_X.map((x, idx) => (
               <rect
@@ -803,7 +801,6 @@ export default function EmailOtpVerification({
             ))}
           </g>
 
-          {/* Molten Saffron Key Assembly */}
           <g filter="url(#pgKeyShadow)">
             <path
               ref={keyBladePathRef}
@@ -843,7 +840,6 @@ export default function EmailOtpVerification({
         >
           <svg width="346" height="238" viewBox="0 0 346 238" fill="none" xmlns="http://www.w3.org/2000/svg">
             <defs>
-              {/* Self-contained key gradients so padlock never relies on Stage 1 SVG defs */}
               <linearGradient id="pgPadlockBrassBlade" x1="0" y1="138" x2="0" y2="198" gradientUnits="userSpaceOnUse">
                 <stop offset="0%" stopColor="#FFE8A3" />
                 <stop offset="28%" stopColor="#FFBA2B" />
@@ -890,11 +886,10 @@ export default function EmailOtpVerification({
               </linearGradient>
               <filter id="pgLockShadow" x="-12%" y="-12%" width="130%" height="135%">
                 <feDropShadow dx="0" dy="14" stdDeviation="12" floodColor="#020410" floodOpacity="0.78" />
-                <feDropShadow dx="0" dy="0" stdDeviation="8" floodColor="#4F5BFF" floodOpacity="0.22" />
+                <feDropShadow dx="0" dy="0" stdDeviation="8" floodColor="#4F5BFF" floodOpacity="0.20" />
               </filter>
             </defs>
 
-            {/* Forged Indigo-Platinum Shackle */}
             <g className="pg-otp-shackle">
               <path
                 d="M90 80 V52 C90 22 114 10 144 10 C174 10 198 22 198 52 V80"
@@ -913,7 +908,6 @@ export default function EmailOtpVerification({
               />
             </g>
 
-            {/* Protruding Molten Saffron Key Bow */}
             <g className="pg-otp-lock-bow" transform="translate(274, 150)">
               <rect x="-4" y="-12" width="12" height="24" rx="3" fill="url(#pgPadlockBrassBlade)" stroke="#5C3D1E" strokeWidth="1" />
               <circle cx="24" cy="-15" r="13" fill="url(#pgPadlockBrassBow)" stroke="#5C3D1E" strokeWidth="1.2" />
@@ -927,7 +921,6 @@ export default function EmailOtpVerification({
               <circle cx="23" cy="0" r="3" fill="#FFF5D6" stroke="#8A5E2F" strokeWidth="1" />
             </g>
 
-            {/* Padlock Body */}
             <g filter="url(#pgLockShadow)">
               <rect x="12" y="70" width="264" height="148" rx="22" fill="url(#pgLockBodyGrad)" stroke="#5C3D1E" strokeWidth="1.8" />
               <rect x="16" y="74" width="256" height="140" rx="18" fill="none" stroke="#FFF5D6" strokeWidth="1.4" opacity="0.58" />
@@ -937,7 +930,6 @@ export default function EmailOtpVerification({
               <circle cx="262" cy="204" r="3.2" fill="#5C3D1E" stroke="#FFE8A3" strokeWidth="0.8" />
             </g>
 
-            {/* Midnight Indigo Cutaway Window */}
             <rect x="22" y="88" width="244" height="108" rx="12" fill="url(#pgLockRecess)" stroke="#3D2712" strokeWidth="2.2" />
             <rect
               x="22"
@@ -958,7 +950,6 @@ export default function EmailOtpVerification({
               style={{ transition: "fill 0.3s ease, opacity 0.3s ease" }}
             />
 
-            {/* Scanner Beam */}
             <rect
               x={scanIndex >= 0 ? SLOT_X[scanIndex] - 20 : 22}
               y="90"
@@ -970,7 +961,6 @@ export default function EmailOtpVerification({
               style={{ transition: "x 0.18s ease, opacity 0.18s ease" }}
             />
 
-            {/* 6 Pin-Tumbler Chambers */}
             <g>
               {SLOT_X.map((cx, i) => {
                 const notchY = 174 + targetDepthsRef.current[i];
@@ -1014,7 +1004,6 @@ export default function EmailOtpVerification({
               })}
             </g>
 
-            {/* Shear Line */}
             <line
               x1="24"
               y1={SHEAR_Y}
@@ -1033,7 +1022,6 @@ export default function EmailOtpVerification({
               style={{ transition: "stroke 0.3s ease, opacity 0.3s ease" }}
             />
 
-            {/* Inserted Key Silhouette */}
             <path d={padlockBladePath} fill="url(#pgPadlockBrassBlade)" stroke="#5C3D1E" strokeWidth="1" opacity="0.96" />
             <path d="M26 92 H262 V106 L26 122 Z" fill="#F3F5FF" opacity="0.06" pointerEvents="none" />
           </svg>
