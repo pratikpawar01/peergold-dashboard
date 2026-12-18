@@ -459,22 +459,16 @@ router.get('/platform-settings', requireDepartment('system_settings'), async(_re
     await ensureSchema();
     const r=await pool.query("SELECT value FROM app_settings WHERE key='platform_settings'");
     const v=r.rows[0]?.value||{};
-    res.json({success:true,settings:{pinPrice:Number(v.pinPrice??5),dailyPhLimit:Number(v.dailyPhLimit??10),ghInstallmentDays:Array.isArray(v.ghInstallmentDays)?v.ghInstallmentDays:[8,16],ghDueHours:Number(v.ghDueHours??24)}});
+    res.json({success:true,settings:{pinPrice:Number(v.pinPrice??5),dailyPhLimit:Number(v.dailyPhLimit??10)}});
   } catch(e){next(e);}
 });
 router.put('/platform-settings', requireDepartment('system_settings'), async(req,res,next)=>{
   try {
     await ensureSchema();
     const pinPrice=Number(req.body?.pinPrice), dailyPhLimit=Number(req.body?.dailyPhLimit);
-    const days=Array.isArray(req.body?.ghInstallmentDays)?req.body.ghInstallmentDays.map(Number):[8,16];
-    const ghDueHours=Number(req.body?.ghDueHours??24);
     if(!Number.isFinite(pinPrice)||pinPrice<=0||pinPrice>100000||!Number.isInteger(dailyPhLimit)||dailyPhLimit<1||dailyPhLimit>1000)
       return res.status(400).json({success:false,message:'PIN price must be greater than 0 (maximum 100,000 USDT) and daily PH limit must be a whole number from 1 to 1,000.'});
-    if(days.length!==2||!days.every(day=>Number.isInteger(day)&&day>=1&&day<=365)||days[1]<=days[0])
-      return res.status(400).json({success:false,message:'GH schedule must contain two whole-number days from 1 to 365, and the second day must be later than the first.'});
-    if(!Number.isInteger(ghDueHours)||ghDueHours<1||ghDueHours>168)
-      return res.status(400).json({success:false,message:'GH due window must be between 1 and 168 hours.'});
-    const settings={pinPrice,dailyPhLimit,ghInstallmentDays:days,ghDueHours};
+    const settings={pinPrice,dailyPhLimit};
     await pool.query("INSERT INTO app_settings(key,value) VALUES('platform_settings',$1::jsonb) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value",[JSON.stringify(settings)]);
     await audit(req.auth.email,'platform_settings_updated',null,settings);
     res.json({success:true,settings});
@@ -520,10 +514,10 @@ async function readPinWalletSettings(db=pool) {
 router.get('/pin-wallet-management', requireDepartment('pin_management'), async (_req,res,next)=>{
   try{await ensureSchema();res.json({success:true,settings:await readPinWalletSettings()});}catch(error){next(error);}
 });
-router.put('/pin-wallet-management/:slot', requireDepartment('pin_management'), async(req,res,next)=>{
+async function savePinWalletSlot(req,res,next) {
   try{
     await ensureSchema();
-    const slot=Number(req.params.slot);
+    const slot=Number(req.params.slot ?? req.body?.slot);
     const address=String(req.body?.address||'').trim();
     if(!Number.isInteger(slot)||slot<1||slot>10)return res.status(400).json({success:false,message:'Choose a wallet slot from 1 to 10.'});
     if(address&&!/^0x[a-fA-F0-9]{40}$/.test(address))return res.status(400).json({success:false,message:'Enter a valid EVM wallet address or leave the slot empty.'});
@@ -542,7 +536,11 @@ router.put('/pin-wallet-management/:slot', requireDepartment('pin_management'), 
     await audit(req.auth.email,'pin_wallet_slot_updated',null,{slot,addressConfigured:Boolean(address)});
     res.json({success:true,settings:updated,message:`Pin Wallet ${slot} saved successfully.`});
   }catch(error){next(error);}
-});
+}
+// Keep both URL forms during the Vercel-to-VPS transition. The root form
+// accepts { slot, address }; the slot-specific form accepts { address }.
+router.put('/pin-wallet-management', requireDepartment('pin_management'), savePinWalletSlot);
+router.put('/pin-wallet-management/:slot', requireDepartment('pin_management'), savePinWalletSlot);
 
 // SYSTEM FALLBACK WALLETS — multiple internal receiver accounts with member-format UIDs.
 router.get('/system-wallet', requireDepartment('system_wallet'), async (_req, res, next) => {
@@ -756,14 +754,11 @@ router.post('/link-swap/:linkId/mark-payment-sent', requireDepartment('link_swap
         WHERE id=$1 AND payment_sent_at IS NULL
         RETURNING payment_sent_at,amount`,[link.ph_id,req.auth.email]);
       paymentRecorded = sent.rowCount > 0;
-      let configuredDays = [8,16];
       if(paymentRecorded){
         const pinId = lr.rows[0] && (await client.query(`SELECT metadata->>'pinId' AS pin_id FROM ph_requests WHERE id=$1`,[link.ph_id])).rows[0]?.pin_id;
         if(pinId){await client.query(`UPDATE pin_purchases SET status='CONSUMED' WHERE id=$1 AND member_id=$2`,[pinId,link.member_id]);await client.query(`INSERT INTO pin_wallet_ledger(pin_id,member_id,event_type,reference_id) SELECT $1,$2,'USED',$3 WHERE NOT EXISTS(SELECT 1 FROM pin_wallet_ledger WHERE pin_id=$1 AND event_type='USED')`,[pinId,link.member_id,link.ph_id]);}
-        const scheduleResult = await client.query("SELECT value FROM app_settings WHERE key='platform_settings'");
-        configuredDays = Array.isArray(scheduleResult.rows[0]?.value?.ghInstallmentDays) ? scheduleResult.rows[0].value.ghInstallmentDays.map(Number) : [8,16];
         for(const installment of [1,2]){
-          const days=Number(configuredDays[installment-1]);
+          const days=installment===1?8:16;
           await client.query(`INSERT INTO gh_requests(id,member_id,member_name,requested_amount,unmatched_balance,status,metadata,gh_type,eligible_at,source_ph_id,source_installment)
             SELECT $4,m.id,m.full_name,p.amount,p.amount,'SCHEDULED',
               jsonb_build_object('source','PH_USER','practiceMode',true,'simulatedPayment',true,'simulatedAmount',p.amount),
@@ -776,11 +771,11 @@ router.post('/link-swap/:linkId/mark-payment-sent', requireDepartment('link_swap
     }
     // Incoming GH remains MATCHED until its recipient confirms receipt.
     await client.query(`INSERT INTO link_swap_logs(actor_email,action,link_id,details)
-      VALUES($1,'SIMULATED_PH_PAYMENT_SENT',$2,jsonb_build_object('phId',$3::text,'simulatedAmount',$4::numeric,'paymentRecorded',$5::boolean,'scheduleDays',$6::int[]))`,
-      [req.auth.email,link.id,link.ph_id,phTotal.amount,paymentRecorded,configuredDays]);
+      VALUES($1,'SIMULATED_PH_PAYMENT_SENT',$2,jsonb_build_object('phId',$3::text,'simulatedAmount',$4::numeric,'paymentRecorded',$5::boolean,'scheduleDays',ARRAY[8,16]))`,
+      [req.auth.email,link.id,link.ph_id,phTotal.amount,paymentRecorded]);
     await client.query('COMMIT');
     res.json({success:true,practiceMode:true,paymentRecorded,simulatedAmount:Number(phTotal.amount),message:paymentRecorded
-      ? `Simulated PH payment recorded in the database. Two GH entitlements are scheduled for day ${configuredDays[0]} and day ${configuredDays[1]}. No blockchain transfer occurred.`
+      ? 'Simulated PH payment recorded in the database. Two GH entitlements are scheduled for day 8 and day 16. No blockchain transfer occurred.'
       : 'This link is recorded as simulated payment. The PH amount is not fully covered yet; GH entitlements will be created when all linked amounts reach the full PH amount.'});
   }catch(error){try{await client.query('ROLLBACK');}catch(_){}next(error);}
   finally{client.release();}
