@@ -1,9 +1,8 @@
-const { pool, ensureSchema } = require("../db");
+const { pool } = require("../db");
 const { verifyWalletSessionToken } = require("../auth");
 
 async function requireVerifiedWallet(req, res, next) {
   try {
-    await ensureSchema();
     const result = await pool.query(
       "SELECT verified_wallet_address FROM members WHERE id=$1 AND status='active'",
       [req.auth.sub]

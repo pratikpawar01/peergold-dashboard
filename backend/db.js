@@ -16,14 +16,7 @@ const pool = new Pool({
 
 let schemaPromise;
 
-async function ensureSchema() {
-  if (!process.env.DATABASE_URL) {
-    const error = new Error("Database is not configured. Set DATABASE_URL.");
-    error.status = 503;
-    throw error;
-  }
-  if (!schemaPromise) {
-    schemaPromise = pool.query(`
+const SCHEMA_SQL = `
       CREATE TABLE IF NOT EXISTS members (
         id UUID PRIMARY KEY,
         full_name VARCHAR(120) NOT NULL,
@@ -350,12 +343,31 @@ async function ensureSchema() {
       FROM pin_purchases pp JOIN ph_requests pr ON pr.metadata->>'pinId'=pp.id
       WHERE pp.member_id IS NOT NULL AND pp.status IN ('CONSUMED','BURNED')
         AND NOT EXISTS(SELECT 1 FROM pin_wallet_ledger pl WHERE pl.pin_id=pp.id AND pl.event_type IN ('USED','BURNED'));
-    `).catch((error) => {
-      schemaPromise = null;
-      throw error;
-    });
+`;
+
+// Schema changes are deployment operations, never part of an HTTP request.
+// A transaction-scoped advisory lock serializes concurrent migration runners
+// across Vercel instances/processes. The entire migration is atomic.
+async function migrateSchema() {
+  if (!process.env.DATABASE_URL) {
+    const error = new Error("Database is not configured. Set DATABASE_URL.");
+    error.status = 503;
+    throw error;
   }
-  await schemaPromise;
+
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SELECT pg_advisory_xact_lock($1)", [734921806]);
+    await client.query(SCHEMA_SQL);
+    await client.query("COMMIT");
+    console.log("[DB MIGRATION] Schema migration completed successfully.");
+  } catch (error) {
+    try { await client.query("ROLLBACK"); } catch (_) {}
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
-module.exports = { pool, ensureSchema };
+module.exports = { pool, migrateSchema };

@@ -13,7 +13,7 @@ console.log(`[OTP CONFIG] OTP_PEPPER length: ${otpPepper.length}`);
 const express = require("express");
 const cors = require("cors");
 const helmet = require("helmet");
-const { pool, ensureSchema } = require("./db");
+const { pool } = require("./db");
 const authRoutes = require("./routes/auth");
 const adminRoutes = require("./routes/admin");
 const memberRoutes = require("./routes/member");
@@ -47,7 +47,6 @@ app.use("/api/wallet", walletRoutes);
 app.use("/api/member", memberRoutes);
 app.get("/api/member/me", requireAuth, async (req, res, next) => {
   try {
-    await ensureSchema();
     const result = await pool.query("SELECT id, full_name, email, referral_code, sponsor_code, status, role, created_at FROM members WHERE id = $1", [req.auth.sub]);
     if (!result.rowCount) return res.status(404).json({ success: false, message: "Member not found." });
     const row = result.rows[0];

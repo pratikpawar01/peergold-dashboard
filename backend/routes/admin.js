@@ -1,7 +1,7 @@
 const express = require("express");
 const crypto = require("crypto");
 const bcrypt = require("bcryptjs");
-const { pool, ensureSchema } = require("../db");
+const { pool } = require("../db");
 const { createToken, requireAuth, requireAdmin } = require("../auth");
 const { generateId } = require("../idGenerator");
 const { recordIncomeEvent } = require("../services/commissionEngine");
@@ -48,7 +48,7 @@ function sendCsv(res, filename, headers, rows){
 
 router.post("/login", async (req,res,next)=>{
   try {
-    await ensureSchema();
+    
     const email=String(req.body?.email||"").trim().toLowerCase();
     const password=String(req.body?.password||"");
     if(!email||!password) return res.status(400).json({success:false,message:"Enter your admin email and password."});
@@ -78,11 +78,11 @@ router.post("/login", async (req,res,next)=>{
 
 router.use(requireAuth,requireAdmin);
 router.get("/roles",requireMaster,async(_req,res,next)=>{
-  try{await ensureSchema();const r=await pool.query("SELECT id,name,email,departments,status,created_at,updated_at FROM admin_accounts ORDER BY created_at DESC");res.json({success:true,admins:r.rows});}catch(e){next(e);}
+  try{const r=await pool.query("SELECT id,name,email,departments,status,created_at,updated_at FROM admin_accounts ORDER BY created_at DESC");res.json({success:true,admins:r.rows});}catch(e){next(e);}
 });
 router.post("/roles",requireMaster,async(req,res,next)=>{
   try{
-    await ensureSchema();
+    
     const name=String(req.body.name||"").trim(),email=String(req.body.email||"").trim().toLowerCase(),password=String(req.body.password||"");
     const departments=[...new Set(Array.isArray(req.body.departments)?req.body.departments:[])];
     if(name.length<2||!/^\S+@\S+\.\S+$/.test(email)||password.length<12||departments.length===0||departments.some(d=>!DEPARTMENTS.includes(d))) return res.status(400).json({success:false,message:"Enter a valid name, email, password (12+ characters) and at least one valid department."});
@@ -119,7 +119,7 @@ function reportDateWhere(column, range, values) {
 }
 router.get("/treasury",requireDepartment("treasury"),async(req,res,next)=>{
   try {
-    await ensureSchema();
+    
     const range=adminDateRange(req);
     const txValues=[],phValues=[],pinValues=[],ghValues=[];
     const txDate=reportDateWhere("t.created_at",range,txValues);
@@ -178,7 +178,7 @@ router.get("/treasury/export.csv",requireDepartment("treasury"),async(req,res,ne
 });
 router.get("/gh-management",requireDepartment("treasury"),async(req,res,next)=>{
   try {
-    await ensureSchema();
+    
     const range=adminDateRange(req);
     const values=[];
     const dateFilter=reportDateWhere("COALESCE(NULLIF(g.metadata->>'receiverConfirmedAt','')::timestamptz,g.created_at)",range,values);
@@ -219,7 +219,7 @@ router.get("/gh-management/export.csv",requireDepartment("treasury"),async(req,r
 router.get("/audit",requireDepartment("admin_roles"),async(_req,res,next)=>{try{const r=await pool.query("SELECT id,actor_email,action,target_email,details,created_at FROM admin_audit_log ORDER BY created_at DESC LIMIT 200");res.json({success:true,events:r.rows});}catch(e){next(e);}});
 router.get("/overview", requireDepartment("reports"), async (_req, res, next) => {
   try {
-    await ensureSchema();
+    
     const [members, pins, ph, withdrawals] = await Promise.all([
       pool.query(`SELECT COUNT(*)::int AS total, COUNT(*) FILTER (WHERE status = 'active')::int AS active, COUNT(*) FILTER (WHERE status = 'blocked')::int AS blocked FROM members`),
       pool.query("SELECT COALESCE(SUM(quantity), 0)::int AS total FROM pin_purchases"),
@@ -241,7 +241,7 @@ router.get("/overview", requireDepartment("reports"), async (_req, res, next) =>
 
 router.get("/members/export.csv", requireDepartment("members"), async (req,res,next)=>{
   try{
-    await ensureSchema();
+    
     const values=[]; const where=[];
     if(req.query.search){values.push(`%${String(req.query.search).slice(0,100)}%`);where.push(`(m.full_name ILIKE $${values.length} OR m.email ILIKE $${values.length} OR m.referral_code ILIKE $${values.length} OR m.user_code ILIKE $${values.length})`);}
     if(req.query.from){values.push(req.query.from);where.push(`m.created_at >= $${values.length}::date`);}
@@ -252,7 +252,7 @@ router.get("/members/export.csv", requireDepartment("members"), async (req,res,n
 });
 router.get("/members", requireDepartment("members"), async (req, res, next) => {
   try {
-    await ensureSchema();
+    
     const values=[]; const where=[];
     if(req.query.search){values.push(`%${String(req.query.search).slice(0,100)}%`);where.push(`(m.full_name ILIKE $${values.length} OR m.email ILIKE $${values.length} OR m.referral_code ILIKE $${values.length} OR m.user_code ILIKE $${values.length} OR m.sponsor_code ILIKE $${values.length})`);}
     if(req.query.from){values.push(req.query.from);where.push(`m.created_at >= $${values.length}::date`);}
@@ -265,7 +265,7 @@ router.get("/members", requireDepartment("members"), async (req, res, next) => {
 
 router.get("/income", requireDepartment("reports"), async (req,res,next)=>{
   try{
-    await ensureSchema();
+    
     const values=[];const where=[];
     if(req.query.search){values.push(`%${String(req.query.search).slice(0,100)}%`);where.push(`(m.user_code ILIKE $${values.length} OR m.referral_code ILIKE $${values.length} OR m.full_name ILIKE $${values.length} OR m.sponsor_code ILIKE $${values.length})`);}
     if(req.query.from){values.push(req.query.from);where.push(`COALESCE(l.claimed_at,l.earned_at) >= $${values.length}::date`);}
@@ -276,7 +276,7 @@ router.get("/income", requireDepartment("reports"), async (req,res,next)=>{
 });
 router.get("/income/:userId/history", requireDepartment("reports"), async(req,res,next)=>{
   try{
-    await ensureSchema();
+    
     const member=await pool.query("SELECT id FROM members WHERE user_code=$1 OR referral_code=$1 LIMIT 1",[req.params.userId]);
     if(!member.rowCount)return res.status(404).json({success:false,message:"Member not found."});
     const history=await pool.query("SELECT id,source_type,source_reference,amount,status,earned_at,claimed_at,metadata FROM member_income_ledger WHERE member_id=$1 ORDER BY earned_at DESC LIMIT 500",[member.rows[0].id]);
@@ -286,7 +286,7 @@ router.get("/income/:userId/history", requireDepartment("reports"), async(req,re
 
 router.get("/income/export.csv", requireDepartment("reports"), async(req,res,next)=>{
   try{
-    await ensureSchema();
+    
     const values=[];const where=[];
     if(req.query.search){values.push(`%${String(req.query.search).slice(0,100)}%`);where.push(`(m.user_code ILIKE $${values.length} OR m.referral_code ILIKE $${values.length} OR m.full_name ILIKE $${values.length} OR m.sponsor_code ILIKE $${values.length})`);}
     if(req.query.from){values.push(req.query.from);where.push(`COALESCE(l.claimed_at,l.earned_at) >= $${values.length}::date`);}
@@ -298,7 +298,7 @@ router.get("/income/export.csv", requireDepartment("reports"), async(req,res,nex
 
 router.patch("/members/:id/status", requireDepartment("members"), async (req, res, next) => {
   try {
-    await ensureSchema();
+    
     const nextStatus = req.body.status;
     if (!["active", "blocked"].includes(nextStatus)) return res.status(400).json({ success: false, message: "Invalid member status." });
     const result = await pool.query(
@@ -314,7 +314,7 @@ router.patch("/members/:id/status", requireDepartment("members"), async (req, re
 
 router.get("/ph-requests/export.csv", requireDepartment("ph_requests"), async(req,res,next)=>{
   try{
-    await ensureSchema();
+    
     const values=[];const where=[`p.status IN ('Approved','Payment Sent','COMPLETED','Completed')`];
     if(req.query.search){values.push(`%${String(req.query.search).slice(0,100)}%`);where.push(`(p.id ILIKE $${values.length} OR p.member_name ILIKE $${values.length} OR p.member_id::text ILIKE $${values.length})`);}
     if(req.query.from){values.push(req.query.from);where.push(`p.created_at >= $${values.length}::date`);}
@@ -326,7 +326,7 @@ router.get("/ph-requests/export.csv", requireDepartment("ph_requests"), async(re
 });
 router.get("/ph-requests", requireDepartment("ph_requests"), async (req, res, next) => {
   try {
-    await ensureSchema();
+    
     const values=[];const where=[`p.status IN ('Approved','Payment Sent','COMPLETED','Completed')`];
     if(req.query.search){values.push(`%${String(req.query.search).slice(0,100)}%`);where.push(`(p.id ILIKE $${values.length} OR p.member_name ILIKE $${values.length} OR p.member_id::text ILIKE $${values.length})`);}
     if(req.query.from){values.push(req.query.from);where.push(`p.created_at >= $${values.length}::date`);}
@@ -361,7 +361,7 @@ router.get("/ph-requests", requireDepartment("ph_requests"), async (req, res, ne
 
 // PH approval no longer assigns a recipient or asks the admin to enter a wallet address.
 router.post('/ph-requests/:id/confirm', requireDepartment('ph_requests'), async (req,res,next) => {
-  await ensureSchema();
+  
   const client = await pool.connect();
   try { await client.query('BEGIN');
     const locked = await client.query(`SELECT id,member_id,amount,status FROM ph_requests WHERE id=$1 FOR UPDATE`, [req.params.id]);
@@ -376,7 +376,7 @@ router.post('/ph-requests/:id/confirm', requireDepartment('ph_requests'), async 
   } catch(error) { try{await client.query('ROLLBACK');}catch(_){} next(error); } finally { client.release(); }
 });
 router.post('/ph-requests/:id/reject', requireDepartment('ph_requests'), async (req,res,next) => {
-  try { await ensureSchema(); const reason=String(req.body?.reason||'').trim().slice(0,500);
+  try {  const reason=String(req.body?.reason||'').trim().slice(0,500);
     const result=await pool.query(`UPDATE ph_requests SET status='Rejected By Admin',rejected_at=NOW(),rejection_reason=$2,unmatched_balance=0 WHERE id=$1 AND status='Pending Approval' RETURNING id,status,rejected_at,rejection_reason`,[req.params.id,reason]);
     if(!result.rowCount)return res.status(409).json({success:false,message:'Only pending PH requests can be rejected.'});
     await audit(req.auth.email,'PH_REJECTED',null,{phId:req.params.id,reason});
@@ -442,7 +442,7 @@ router.post('/compensation/test-event', requireMaster, async(req,res,next)=>{
   const eventKey=String(req.body?.eventKey||'').trim();
   const sourceType=String(req.body?.sourceType||'WORKING_INCOME').trim().toUpperCase();
   if(!userId||!eventKey||eventKey.length>100||!Number.isFinite(amount)||amount<=0||!Number.isFinite(purchaseAmount)||purchaseAmount<0)return res.status(400).json({success:false,message:'Provide a member UID, unique event key, positive credited income and a non-negative purchase amount.'});
-  await ensureSchema();
+  
   const client=await pool.connect();
   try{await client.query('BEGIN');
     const member=await client.query("SELECT id,full_name,user_code FROM members WHERE user_code=$1 OR referral_code=$1 LIMIT 1 FOR UPDATE",[userId]);
@@ -456,7 +456,7 @@ router.post('/compensation/test-event', requireMaster, async(req,res,next)=>{
 
 router.get('/platform-settings', requireDepartment('system_settings'), async(_req,res,next)=>{
   try {
-    await ensureSchema();
+    
     const r=await pool.query("SELECT value FROM app_settings WHERE key='platform_settings'");
     const v=r.rows[0]?.value||{};
     res.json({success:true,settings:{pinPrice:Number(v.pinPrice??5),dailyPhLimit:Number(v.dailyPhLimit??10)}});
@@ -464,7 +464,7 @@ router.get('/platform-settings', requireDepartment('system_settings'), async(_re
 });
 router.put('/platform-settings', requireDepartment('system_settings'), async(req,res,next)=>{
   try {
-    await ensureSchema();
+    
     const pinPrice=Number(req.body?.pinPrice), dailyPhLimit=Number(req.body?.dailyPhLimit);
     if(!Number.isFinite(pinPrice)||pinPrice<=0||pinPrice>100000||!Number.isInteger(dailyPhLimit)||dailyPhLimit<1||dailyPhLimit>1000)
       return res.status(400).json({success:false,message:'PIN price must be greater than 0 (maximum 100,000 USDT) and daily PH limit must be a whole number from 1 to 1,000.'});
@@ -476,11 +476,11 @@ router.put('/platform-settings', requireDepartment('system_settings'), async(req
 });
 
 router.get('/compensation-settings', requireDepartment('system_settings'), async(_req,res,next)=>{
-  try{await ensureSchema();const r=await pool.query("SELECT value FROM app_settings WHERE key='compensation'");res.json({success:true,settings:r.rows[0]?.value||{directRate:5,levelRates:Array(10).fill(0),incomeOnIncomeRates:[30,20,10],levelUnlockDirects:[1,2,3,4,5,6,7,8,9,10],enabled:false}});}catch(e){next(e);}
+  try{const r=await pool.query("SELECT value FROM app_settings WHERE key='compensation'");res.json({success:true,settings:r.rows[0]?.value||{directRate:5,levelRates:Array(10).fill(0),incomeOnIncomeRates:[30,20,10],levelUnlockDirects:[1,2,3,4,5,6,7,8,9,10],enabled:false}});}catch(e){next(e);}
 });
 router.put('/compensation-settings', requireDepartment('system_settings'), async(req,res,next)=>{
   try{
-    await ensureSchema();const s=req.body||{};
+    const s=req.body||{};
     const validRate=v=>Number.isFinite(Number(v))&&Number(v)>=0&&Number(v)<=100;
     if(!validRate(s.directRate)||!Array.isArray(s.levelRates)||s.levelRates.length!==10||!s.levelRates.every(validRate)||!Array.isArray(s.incomeOnIncomeRates)||s.incomeOnIncomeRates.length!==3||!s.incomeOnIncomeRates.every(validRate))return res.status(400).json({success:false,message:'Rates must be between 0 and 100. Provide exactly 10 level rates and 3 generation rates.'});
     const settings={directRate:Number(s.directRate),levelRates:s.levelRates.map(Number),incomeOnIncomeRates:s.incomeOnIncomeRates.map(Number),levelUnlockDirects:[1,2,3,4,5,6,7,8,9,10],enabled:s.enabled===true};
@@ -512,11 +512,11 @@ async function readPinWalletSettings(db=pool) {
   return {slots,rotationStartedAt:startedAt,activeSlot:activeSlot?.slot||null,activeAddress:activeSlot?.address||'',nextRotationAt,rotationHours:4,simulatorMode:true};
 }
 router.get('/pin-wallet-management', requireDepartment('pin_management'), async (_req,res,next)=>{
-  try{await ensureSchema();res.json({success:true,settings:await readPinWalletSettings()});}catch(error){next(error);}
+  try{res.json({success:true,settings:await readPinWalletSettings()});}catch(error){next(error);}
 });
 async function savePinWalletSlot(req,res,next) {
   try{
-    await ensureSchema();
+    
     const slot=Number(req.params.slot ?? req.body?.slot);
     const address=String(req.body?.address||'').trim();
     if(!Number.isInteger(slot)||slot<1||slot>10)return res.status(400).json({success:false,message:'Choose a wallet slot from 1 to 10.'});
@@ -545,14 +545,13 @@ router.put('/pin-wallet-management/:slot', requireDepartment('pin_management'), 
 // SYSTEM FALLBACK WALLETS — multiple internal receiver accounts with member-format UIDs.
 router.get('/system-wallet', requireDepartment('system_wallet'), async (_req, res, next) => {
   try {
-    await ensureSchema();
     const result = await pool.query("SELECT id,system_id,COALESCE(public_uid,system_id) AS public_uid,full_name,wallet_address,active,created_at,updated_at FROM system_wallet_profiles ORDER BY created_at DESC,id DESC");
     res.json({ success:true, profiles:result.rows, profile:result.rows.find(row=>row.active) || null });
   } catch (error) { next(error); }
 });
 router.post('/system-wallet/generate', requireDepartment('system_wallet'), async (req, res, next) => {
   try {
-    await ensureSchema();
+    
     const quantity=Number(req.body?.quantity ?? 1);
     const fullName=String(req.body?.fullName||'').trim();
     if(!fullName || fullName.length>120) return res.status(400).json({success:false,message:'Enter the full name for this System ID.'});
@@ -581,7 +580,7 @@ router.post('/system-wallet/generate', requireDepartment('system_wallet'), async
 });
 router.put('/system-wallet/:id/address', requireDepartment('system_wallet'), async (req,res,next)=>{
   try{
-    await ensureSchema();
+    
     const address=String(req.body?.walletAddress||'').trim();
     if(!/^0x[a-fA-F0-9]{40}$/.test(address)) return res.status(400).json({success:false,message:'Enter a valid BEP-20 wallet address (0x followed by 40 hexadecimal characters).'});
     const result=await pool.query("UPDATE system_wallet_profiles SET wallet_address=$1,updated_at=NOW() WHERE id=$2 RETURNING id,system_id,COALESCE(public_uid,system_id) AS public_uid,full_name,wallet_address,active,created_at,updated_at",[address,req.params.id]);
@@ -592,7 +591,7 @@ router.put('/system-wallet/:id/address', requireDepartment('system_wallet'), asy
 });
 router.patch('/system-wallet/:id/status', requireDepartment('system_wallet'), async(req,res,next)=>{
   try{
-    await ensureSchema();
+    
     if(typeof req.body?.active!=='boolean')return res.status(400).json({success:false,message:'Active must be true or false.'});
     const result=await pool.query("UPDATE system_wallet_profiles SET active=$1,updated_at=NOW() WHERE id=$2 RETURNING id,system_id,COALESCE(public_uid,system_id) AS public_uid,full_name,wallet_address,active,created_at,updated_at",[req.body.active,req.params.id]);
     if(!result.rowCount)return res.status(404).json({success:false,message:'System ID not found.'});
@@ -603,7 +602,7 @@ router.patch('/system-wallet/:id/status', requireDepartment('system_wallet'), as
 // Backward-compatible endpoint for older admin clients; updates the newest active profile.
 router.put('/system-wallet/address', requireDepartment('system_wallet'), async(req,res,next)=>{
   try{
-    await ensureSchema();
+    
     const latest=await pool.query("SELECT id FROM system_wallet_profiles WHERE active=TRUE ORDER BY id DESC LIMIT 1");
     if(!latest.rowCount)return res.status(404).json({success:false,message:'Generate a System ID first.'});
     const address=String(req.body?.walletAddress||'').trim();
@@ -617,7 +616,7 @@ router.put('/system-wallet/address', requireDepartment('system_wallet'), async(r
 // ADMIN PIN PURCHASE HISTORY — separate from PH request history.
 router.get('/pin-purchases', requireDepartment('pin_management'), async (req, res, next) => {
   try {
-    await ensureSchema();
+    
     const [orders,transfers,usage] = await Promise.all([
       pool.query(`SELECT po.id,po.member_id,po.quantity,po.total_amount,po.status,po.transaction_hash,po.practice_reference,po.created_at,
         COALESCE(NULLIF(m.full_name,''),'Member') AS member_name,
@@ -648,7 +647,7 @@ router.get('/pin-purchases', requireDepartment('pin_management'), async (req, re
 // Verify a member identity before the admin enables PIN assignment in the UI.
 router.post('/system-pins/verify-user', requireDepartment('pin_management'), async (req, res, next) => {
   try {
-    await ensureSchema();
+    
     const userId = String(req.body?.userId || '').trim();
     if (!userId) return res.status(400).json({ success:false, message:'Enter a User ID to verify.' });
     const result = await pool.query(
@@ -666,7 +665,7 @@ router.post('/system-pins/verify-user', requireDepartment('pin_management'), asy
 // ADMIN PIN INVENTORY — generated pins are assignable to a member by their public User ID.
 router.get('/system-pins', requireDepartment('pin_management'), async (req, res, next) => {
   try {
-    await ensureSchema();
+    
     const [counts, pins] = await Promise.all([
       pool.query("SELECT COUNT(*) FILTER(WHERE status='AVAILABLE')::int AS available, COUNT(*) FILTER(WHERE status='ASSIGNED')::int AS assigned, COUNT(*) FILTER(WHERE status='REDEEMED')::int AS redeemed, COUNT(*)::int AS total FROM system_pins"),
       pool.query("SELECT p.id,p.pin_code,p.status,p.generated_at,p.assigned_at,COALESCE(m.user_code,m.referral_code) AS assigned_user_id,m.full_name AS assigned_user_name FROM system_pins p LEFT JOIN members m ON m.id=p.assigned_member_id ORDER BY p.generated_at DESC LIMIT 300")
@@ -677,7 +676,7 @@ router.get('/system-pins', requireDepartment('pin_management'), async (req, res,
 router.post('/system-pins/generate', requireDepartment('pin_management'), async (req, res, next) => {
   const quantity = Number(req.body?.quantity);
   if (!Number.isInteger(quantity) || quantity < 1 || quantity > 10000) return res.status(400).json({ success:false, message:"Quantity must be a whole number from 1 to 10,000." });
-  await ensureSchema();
+  
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -698,7 +697,7 @@ router.post('/system-pins/assign', requireDepartment('pin_management'), async (r
   const userId = String(req.body?.userId || '').trim();
   const quantity = Number(req.body?.quantity);
   if (!userId || !Number.isInteger(quantity) || quantity < 1 || quantity > 10000) return res.status(400).json({ success:false, message:"Enter a User ID and a whole-number quantity from 1 to 10,000." });
-  await ensureSchema();
+  
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -718,13 +717,12 @@ router.post('/system-pins/assign', requireDepartment('pin_management'), async (r
 
 router.get('/link-swap/audit', requireDepartment('link_swap'), async (_req, res, next) => {
   try {
-    await ensureSchema();
     const result = await pool.query('SELECT id,actor_email,action,link_id,details,created_at FROM link_swap_logs ORDER BY created_at DESC LIMIT 300');
     res.json({ success: true, events: result.rows });
   } catch (error) { next(error); }
 });
 router.post('/link-swap/:linkId/mark-payment-sent', requireDepartment('link_swap'), async (req,res,next) => {
-  await ensureSchema();
+  
   const client=await pool.connect();
   try { await client.query('BEGIN');
     const lr=await client.query(`SELECT l.id,l.ph_id,l.status,p.member_id,p.amount,p.payment_sent_at,p.metadata,p.ph_payment_deadline_at FROM help_links l JOIN ph_requests p ON p.id=l.ph_id WHERE l.id=$1 FOR UPDATE OF l,p`,[req.params.linkId]);
@@ -783,7 +781,6 @@ router.post('/link-swap/:linkId/mark-payment-sent', requireDepartment('link_swap
 
 router.get('/link-swap/system-gh-options', requireDepartment('link_swap'), async (_req,res,next) => {
   try {
-    await ensureSchema();
     const result = await pool.query(`
       SELECT sw.id,sw.system_id,COALESCE(sw.public_uid,sw.system_id) AS public_uid,
              sw.full_name,sw.wallet_address,sw.active,sw.created_at,
@@ -815,7 +812,7 @@ router.get('/link-swap/system-gh-options', requireDepartment('link_swap'), async
 });
 
 router.post('/link-swap/system-gh', requireDepartment('link_swap'), async (req,res,next) => {
-  await ensureSchema();
+  
   const client=await pool.connect();
   try {
     const amount=String(req.body?.amount??'100').trim();

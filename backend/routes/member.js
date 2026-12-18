@@ -1,6 +1,6 @@
 const express = require('express');
 const crypto = require('crypto');
-const { pool, ensureSchema } = require('../db');
+const { pool } = require('../db');
 const { requireAuth } = require('../auth');
 const { generateId } = require('../idGenerator');
 const router = express.Router();
@@ -23,7 +23,7 @@ const getPlatformSettings = async (db=pool) => { const r=await db.query("SELECT 
  // values that affect their own PIN/PH limits but cannot modify platform rules.
 router.get('/platform-settings', async (req,res,next) => {
   try {
-    await ensureSchema();
+    
     const settings = await getPlatformSettings();
     const usage = await pool.query(`SELECT COUNT(*)::int AS today
       FROM ph_requests
@@ -47,7 +47,7 @@ router.get('/platform-settings', async (req,res,next) => {
 
 router.get('/team-overview', async (req,res,next)=>{
   try {
-    await ensureSchema();
+    
     const memberId=req.auth.sub;
     const settingsResult=await pool.query("SELECT value FROM app_settings WHERE key='compensation'");
     const settings=settingsResult.rows[0]?.value || {};
@@ -118,7 +118,6 @@ router.get('/team-overview', async (req,res,next)=>{
 
 router.get('/income-history', async(req,res,next)=>{
   try{
-    await ensureSchema();
     const result=await pool.query(`SELECT id,source_type,source_reference,amount,status,earned_at,claimed_at,metadata
       FROM member_income_ledger WHERE member_id=$1 AND status<>'reversed' ORDER BY earned_at DESC,id DESC LIMIT 1000`,[req.auth.sub]);
     const rows=result.rows.map(row=>({...row,amount:Number(row.amount),incomeType:(String(row.source_type||'').toUpperCase().replace(/[^A-Z_]/g,''))}));
@@ -130,7 +129,7 @@ router.get('/income-history', async(req,res,next)=>{
 
 router.get('/activity', async (req, res, next) => {
   try {
-    await ensureSchema();
+    
     const memberId = req.auth.sub;
     const platformSettings=await getPlatformSettings();
     const historyPage=Math.max(1,Math.min(10000,Number.parseInt(req.query.historyPage,10)||1));
@@ -309,7 +308,7 @@ router.get('/activity', async (req, res, next) => {
 router.post('/pins', async (req, res, next) => {
   const quantity = Number(req.body?.quantity);
   if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > 5000) return res.status(400).json({ success:false, message:'Enter a quantity between 1 and 5,000 PINs per order. There is no daily purchase limit.' });
-  await ensureSchema();
+  
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -340,7 +339,7 @@ router.post('/pins', async (req, res, next) => {
 });
 
 router.post('/wallet', async (req,res,next)=>{
-  try{await ensureSchema();const address=String(req.body?.address||'').trim();if(!/^0x[a-fA-F0-9]{40}$/.test(address))return res.status(400).json({success:false,message:'Enter a valid EVM wallet address.'});const r=await pool.query("UPDATE members SET wallet_address=$1,updated_at=NOW() WHERE id=$2 AND status='active' RETURNING wallet_address",[address,req.auth.sub]);if(!r.rowCount)return res.status(404).json({success:false,message:'Active member account not found.'});res.json({success:true,walletAddress:r.rows[0].wallet_address});}catch(error){next(error);}
+  try{const address=String(req.body?.address||'').trim();if(!/^0x[a-fA-F0-9]{40}$/.test(address))return res.status(400).json({success:false,message:'Enter a valid EVM wallet address.'});const r=await pool.query("UPDATE members SET wallet_address=$1,updated_at=NOW() WHERE id=$2 AND status='active' RETURNING wallet_address",[address,req.auth.sub]);if(!r.rowCount)return res.status(404).json({success:false,message:'Active member account not found.'});res.json({success:true,walletAddress:r.rows[0].wallet_address});}catch(error){next(error);}
 });
 
 
@@ -349,7 +348,7 @@ router.post('/wallet', async (req,res,next)=>{
 router.post('/ph-requests/request-batch', async (req,res,next)=>{
   const quantity=Number(req.body?.quantity);
   if(!Number.isSafeInteger(quantity)||quantity<1||quantity>1000) return res.status(400).json({success:false,message:'Choose a valid PH request quantity.'});
-  await ensureSchema();
+  
   const client=await pool.connect();
   try{ await client.query('BEGIN');
     const platformSettings=await getPlatformSettings(client);
@@ -388,7 +387,7 @@ router.post('/ph-requests/request-batch', async (req,res,next)=>{
 
 // Backward-compatible one-PIN request endpoint; it uses the same daily quota.
 router.post('/ph-requests/:id/request', async (req,res,next)=>{
-  await ensureSchema();
+  
   const client=await pool.connect();
   try{ await client.query('BEGIN');
     const platformSettings=await getPlatformSettings(client);
@@ -415,7 +414,7 @@ router.post('/ph-requests/:id/request', async (req,res,next)=>{
 // Practice payment action: records a simulated user-side PH payment only after
 // complete link assignment and before the server-side 24-hour deadline.
 router.post('/ph-requests/:id/payment-sent', async (req,res,next)=>{
-  await ensureSchema();
+  
   const client=await pool.connect();
   try{ await client.query('BEGIN');
     const locked=await client.query(`SELECT id,member_id,amount,status,metadata,ph_payment_deadline_at,payment_sent_at,(ph_payment_deadline_at > NOW()) AS deadline_active FROM ph_requests WHERE id=$1 AND member_id=$2 FOR UPDATE`,[req.params.id,req.auth.sub]);
@@ -475,7 +474,6 @@ router.post('/ph-requests/:id/payment-sent', async (req,res,next)=>{
 // A sent PH slip is not treated as received GH until the receiver confirms it.
 router.post('/gh-requests/:id/received', async(req,res,next)=>{
   try{
-    await ensureSchema();
     const result=await pool.query(`UPDATE gh_requests g SET status='COMPLETED',metadata=g.metadata || jsonb_build_object('practiceMode',true,'receiverConfirmedAt',NOW(),'receiverConfirmedBy',g.member_id::text)
       WHERE g.id=$1 AND g.member_id=$2 AND g.gh_type='PH_USER' AND g.status='MATCHED' AND g.unmatched_balance<=0 AND g.eligible_at<=NOW()
         AND EXISTS (SELECT 1 FROM help_links l WHERE l.gh_id=g.id AND l.status IN ('SLIP_UPLOADED','CONFIRMED'))
@@ -490,7 +488,7 @@ router.post('/gh-requests/:id/received', async(req,res,next)=>{
 // Resolve a recipient UID to a minimal identity preview before PIN transfer.
 router.get('/pins/recipient/:userId', async(req,res,next)=>{
   try{
-    await ensureSchema();
+    
     const code=String(req.params.userId||'').trim();
     if(!code) return res.status(400).json({success:false,message:'Enter a recipient User ID.'});
     const result=await pool.query(`SELECT id,user_code,referral_code,full_name
@@ -509,7 +507,7 @@ router.post('/pins/transfer', async(req,res,next)=>{
   if(!recipientCode) return res.status(400).json({success:false,message:'Recipient User ID is required.'});
   if(!Number.isInteger(quantity)||quantity<1||quantity>5000) return res.status(400).json({success:false,message:'Enter a PIN quantity between 1 and 5,000.'});
   if(!idempotencyKey||idempotencyKey.length>120) return res.status(400).json({success:false,message:'A valid transfer request key is required. Refresh and retry.'});
-  await ensureSchema();
+  
   const client=await pool.connect();
   try{ await client.query('BEGIN');
     const prior=await client.query(`SELECT b.transfer_id,b.quantity,b.receiver_member_id,m.user_code,m.full_name
@@ -553,7 +551,7 @@ router.post('/pins/transfer', async(req,res,next)=>{
 });
 
 router.post('/gh-requests', async (req,res,next) => {
-  await ensureSchema();
+  
   const client=await pool.connect();
   try { await client.query('BEGIN');
     const quantity=Number(req.body?.quantity ?? 1);

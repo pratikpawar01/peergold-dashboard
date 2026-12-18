@@ -1,7 +1,7 @@
 const express = require("express");
 const crypto = require("crypto");
 const { getAddress, verifyMessage } = require("ethers");
-const { pool, ensureSchema } = require("../db");
+const { pool } = require("../db");
 const { requireAuth, createWalletSessionToken } = require("../auth");
 
 const router = express.Router();
@@ -28,7 +28,6 @@ router.use(requireAuth);
 // Check whether the authenticated member already has a verified account wallet.
 router.get("/status", async (req, res, next) => {
   try {
-    await ensureSchema();
     const result = await pool.query(
       "SELECT verified_wallet_address FROM members WHERE id=$1 AND status='active'",
       [req.auth.sub]
@@ -50,7 +49,7 @@ router.get("/status", async (req, res, next) => {
 // Check an address against the permanent whitelist without creating a challenge.
 router.get("/check", async (req, res, next) => {
   try {
-    await ensureSchema();
+    
     const address = normalizeAddress(req.query?.address);
     const owner = await pool.query(
       "SELECT id FROM members WHERE LOWER(verified_wallet_address)=LOWER($1) LIMIT 1",
@@ -74,7 +73,7 @@ router.get("/check", async (req, res, next) => {
 // Create a short-lived, single-use message challenge. No transaction or gas is involved.
 router.post("/nonce", async (req, res, next) => {
   try {
-    await ensureSchema();
+    
     const address = normalizeAddress(req.body?.address);
     const chainId = Number(req.body?.chainId);
     if (chainId !== BSC_CHAIN_ID) {
@@ -140,7 +139,7 @@ router.post("/verify", async (req, res, next) => {
   const signature = String(req.body?.signature || "");
   let address;
   try {
-    await ensureSchema();
+    
     address = normalizeAddress(req.body?.address);
     if (!/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$/.test(challengeId)) {
       return res.status(400).json({ success: false, message: "Invalid or expired verification challenge. Request a new one." });

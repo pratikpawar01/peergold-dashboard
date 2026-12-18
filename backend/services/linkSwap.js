@@ -1,4 +1,4 @@
-const { pool, ensureSchema } = require('../db');
+const { pool } = require('../db');
 
 const ACTIVE_LINK_STATUSES = ['PENDING', 'SLIP_UPLOADED'];
 const SWAPPABLE_SENDER_STATUSES = ['PENDING', 'SLIP_UPLOADED', 'EXPIRED', 'DISPUTED'];
@@ -24,7 +24,7 @@ function amountString(value) {
   return s;
 }
 async function withTransaction(work) {
-  await ensureSchema();
+  
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -61,7 +61,7 @@ async function refreshGhStatus(client, id) {
 }
 
 async function getQueues({ phLimit = 50, ghLimit = 50 } = {}) {
-  await ensureSchema();
+  
   await pool.query(`WITH expired AS (
       UPDATE ph_requests SET status='EXPIRED',expired_at=NOW(),unmatched_balance=0,
         metadata=metadata || jsonb_build_object('expiryReason','PH_PAYMENT_WINDOW_EXPIRED','expiredAt',NOW())

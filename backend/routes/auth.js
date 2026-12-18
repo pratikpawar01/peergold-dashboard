@@ -4,7 +4,7 @@ const crypto = require("crypto");
 const bcrypt = require("bcryptjs");
 const nodemailer = require("nodemailer");
 
-const { pool, ensureSchema } = require("../db");
+const { pool } = require("../db");
 const { createToken, requireAuth } = require("../auth");
 const { generateId } = require("../idGenerator");
 
@@ -254,7 +254,7 @@ router.post("/register", registrationOtpLimiter, async (req, res, next) => {
       });
     }
 
-    await ensureSchema();
+    
 
     const fullName = String(req.body.fullName || "").trim();
     const email = String(req.body.email || "").trim().toLowerCase();
@@ -416,7 +416,7 @@ router.post(
   "/verify-registration",
   verifyOtpLimiter,
   async (req, res, next) => {
-    await ensureSchema();
+    
 
     const client = await pool.connect();
 
@@ -544,7 +544,7 @@ router.post(
 
 router.post("/login", async (req, res, next) => {
   try {
-    await ensureSchema();
+    
 
     const email = String(req.body.email || "").trim().toLowerCase();
     const password = String(req.body.password || "");
@@ -597,7 +597,7 @@ router.post("/login", async (req, res, next) => {
 
 router.get("/me", requireAuth, async (req, res, next) => {
   try {
-    await ensureSchema();
+    
 
     const result = await pool.query(
       `SELECT id,full_name,email,referral_code,sponsor_code,user_code,status,role,created_at
