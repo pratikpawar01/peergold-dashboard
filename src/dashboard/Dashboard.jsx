@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useAppKit } from "@reown/appkit/react";
 import { useAccount } from "wagmi";
 import "./Dashboard.css";
+import "./Dashboard.mobile.css";
 import { apiRequest } from "../lib/api";
 import WalletConnectControl from "../auth/WalletConnectControl";
 
