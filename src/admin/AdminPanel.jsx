@@ -210,7 +210,7 @@ export default function AdminPanel() {
         {page === "Treasury" && <TreasuryWorkspace/>}
         {page === "GH Management" && <GHManagementWorkspace/>}
         {page === "Admin Roles Workspace" && <AdminRolesWorkspace/>}
-        {page === "System Settings" && <CompensationSettingsWorkspace/>}
+        {page === "System Settings" && <><CompensationSettingsWorkspace/><PlatformSettingsWorkspace/></>}
         <footer className="pg-admin-footer">PEERGOLD Admin Console <span>Development simulator · Not for real financial operations</span></footer>
       </main>
     </div>
@@ -309,6 +309,53 @@ function CompensationSettingsWorkspace() {
       <button className="pg-admin-primary" type="submit" disabled={busy}>{busy ? "Saving…" : "Save Compensation Settings"}</button></form>
     <div className="pg-admin-note"><ShieldCheck size={17}/> Income on Income is calculated on eligible non-Income-on-Income credits only. Its own commission entries are excluded to prevent recursive payouts. All commission events must use unique event keys to prevent duplicate credits.</div>
     <form className="pg-admin-compensation-test pg-bl-sub" onSubmit={async e => { e.preventDefault(); setBusy(true); setError(""); setNotice(""); try { const eventKey = testEventKey.trim() || `TEST-${Date.now()}`; const r = await fetch(`${API}/admin/compensation/test-event`, { method: "POST", headers: { "Content-Type": "application/json", ...adminHeaders() }, body: JSON.stringify({ userId: testUser, amount: Number(testAmount), purchaseAmount: Number(testPurchase), eventKey, sourceType: "WORKING_INCOME" }) }); const d = await r.json(); if (!r.ok || !d.success) throw new Error(d.message || "Test event failed."); setTestEventKey(eventKey); setNotice(`${d.message} Event key: ${eventKey}`); } catch (e) { setError(e.message); } finally { setBusy(false); } }}><p className="pg-admin-kicker">DEVELOPMENT ONLY</p><h3>Test a qualifying income event</h3><p>Available only when the backend APP_MODE is development. Use a real test member UID. The event creates idempotent ledger rows and does not transfer funds.</p><label>Member UID<input value={testUser} onChange={e => setTestUser(e.target.value)} placeholder="PCH-123456" required/></label><label>Member income credited (USDT)<input type="number" min="0.000001" step="0.000001" value={testAmount} onChange={e => setTestAmount(e.target.value)} required/></label><label>Qualifying purchase amount (USDT)<input type="number" min="0" step="0.000001" value={testPurchase} onChange={e => setTestPurchase(e.target.value)} required/></label><label>Unique event key<input value={testEventKey} onChange={e => setTestEventKey(e.target.value)} placeholder="Auto-generated if blank"/></label><button className="pg-admin-primary" type="submit" disabled={busy || !settings.enabled}>{busy ? "Posting test event…" : "Run test income event"}</button><small>Enable compensation posting and configure rates before running the test. Reusing an event key will not create duplicate credits.</small></form></section>;
+}
+
+
+function PlatformSettingsWorkspace() {
+  const [settings, setSettings] = useState({ pinPrice: 5, dailyPhLimit: 10, ghInstallmentDays: [8, 16], ghDueHours: 24 });
+  const [busy, setBusy] = useState(false), [error, setError] = useState(""), [notice, setNotice] = useState("");
+  async function load() {
+    setBusy(true); setError("");
+    try {
+      const r = await fetch(`${API}/admin/platform-settings`, { headers: adminHeaders() });
+      const d = await r.json();
+      if (!r.ok || !d.success) throw new Error(d.message || "Unable to load platform settings.");
+      setSettings({ pinPrice: Number(d.settings?.pinPrice ?? 5), dailyPhLimit: Number(d.settings?.dailyPhLimit ?? 10), ghInstallmentDays: Array.isArray(d.settings?.ghInstallmentDays) ? d.settings.ghInstallmentDays : [8, 16], ghDueHours: Number(d.settings?.ghDueHours ?? 24) });
+    } catch (e) { setError(e.message || "Unable to load platform settings."); }
+    finally { setBusy(false); }
+  }
+  useEffect(() => { load(); }, []);
+  async function save(e) {
+    e.preventDefault(); setBusy(true); setError(""); setNotice("");
+    try {
+      const r = await fetch(`${API}/admin/platform-settings`, { method: "PUT", headers: { "Content-Type": "application/json", ...adminHeaders() }, body: JSON.stringify(settings) });
+      const d = await r.json();
+      if (!r.ok || !d.success) throw new Error(d.message || "Could not save platform settings.");
+      setSettings({ pinPrice: Number(d.settings.pinPrice), dailyPhLimit: Number(d.settings.dailyPhLimit), ghInstallmentDays: d.settings.ghInstallmentDays || [8,16], ghDueHours: Number(d.settings.ghDueHours || 24) });
+      setNotice("Platform settings saved successfully.");
+    } catch (e) { setError(e.message || "Could not save platform settings."); }
+    finally { setBusy(false); }
+  }
+  const updateDay = (index, value) => setSettings(old => ({ ...old, ghInstallmentDays: old.ghInstallmentDays.map((day, i) => i === index ? Number(value) : day) }));
+  return <section className="pg-admin-panel pg-admin-full-panel pg-bl-section pg-system-settings-workspace">
+    <div className="pg-admin-panel-head"><div><p className="pg-admin-kicker">PLATFORM CONFIGURATION</p><h2>PIN & PH / GH Schedule Settings</h2><p>Additional platform controls. Your existing compensation rates, level unlocks and test-event tools remain above unchanged.</p></div><span className="pg-admin-count">Admin controlled</span></div>
+    {error && <div className="pg-admin-alert">{error}</div>}{notice && <div className="pg-admin-success">{notice}</div>}
+    <form onSubmit={save} className="pg-admin-compensation-form pg-system-settings-form">
+      <div className="pg-system-settings-section"><p className="pg-admin-kicker">PIN SHOP & PH LIMIT</p><h3>Purchase Value & Daily Limit</h3><div className="pg-admin-compensation-grid">
+        <label>PIN purchase value (USDT)<input type="number" min="0.01" max="100000" step="0.01" value={settings.pinPrice} onChange={e => setSettings(old => ({ ...old, pinPrice: Number(e.target.value) }))}/><small>New purchases only; existing purchase records retain their recorded value.</small></label>
+        <label>Daily PH request limit<input type="number" min="1" max="1000" step="1" value={settings.dailyPhLimit} onChange={e => setSettings(old => ({ ...old, dailyPhLimit: Number(e.target.value) }))}/><small>Maximum member PH requests per day.</small></label>
+      </div></div>
+      <div className="pg-system-settings-section"><p className="pg-admin-kicker">PH USER GH SCHEDULE</p><h3>GH Entitlement Timing</h3><p>These days are counted from the recorded PH payment timestamp.</p><div className="pg-admin-compensation-grid">
+        <label>First GH installment — Day<input type="number" min="1" max="365" step="1" value={settings.ghInstallmentDays[0]} onChange={e => updateDay(0,e.target.value)}/><small>Default: Day 8</small></label>
+        <label>Second GH installment — Day<input type="number" min="1" max="365" step="1" value={settings.ghInstallmentDays[1]} onChange={e => updateDay(1,e.target.value)}/><small>Default: Day 16; must be later than the first day.</small></label>
+        <label>GH due window (hours)<input type="number" min="1" max="168" step="1" value={settings.ghDueHours} onChange={e => setSettings(old => ({ ...old, ghDueHours: Number(e.target.value) }))}/><small>Default: 24 hours after eligibility.</small></label>
+      </div></div>
+      <button className="pg-admin-primary" type="submit" disabled={busy}>{busy ? "Saving…" : "Save Platform Settings"}</button>
+      <button className="pg-admin-secondary" type="button" onClick={load} disabled={busy}>Reload saved settings</button>
+    </form>
+    <div className="pg-admin-note">New PH-user GH entitlements use this schedule. Existing completed or matched GH records are not rewritten automatically.</div>
+  </section>;
 }
 
 function PHHistoryWorkspace() {

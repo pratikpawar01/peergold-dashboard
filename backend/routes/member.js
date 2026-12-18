@@ -15,7 +15,7 @@ router.use((req, res, next) => {
 });
 const id = (prefix) => generateId(prefix === 'PGPIN' ? 'PIN' : prefix.startsWith('GH') ? 'GH' : prefix);
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
-const getPlatformSettings = async (db=pool) => { const r=await db.query("SELECT value FROM app_settings WHERE key='platform_settings'"); const v=r.rows[0]?.value||{}; return {pinPrice:Number(v.pinPrice??5),dailyPhLimit:Math.max(1,Math.min(1000,Math.floor(Number(v.dailyPhLimit??10))))}; };
+const getPlatformSettings = async (db=pool) => { const r=await db.query("SELECT value FROM app_settings WHERE key='platform_settings'"); const v=r.rows[0]?.value||{}; const days=Array.isArray(v.ghInstallmentDays)&&v.ghInstallmentDays.length===2?v.ghInstallmentDays.map(Number):[8,16]; return {pinPrice:Number(v.pinPrice??5),dailyPhLimit:Math.max(1,Math.min(1000,Math.floor(Number(v.dailyPhLimit??10)))),ghInstallmentDays:days,ghDueHours:Math.max(1,Math.min(168,Math.floor(Number(v.ghDueHours??24))))}; };
 
 
 // Member-facing settings endpoint used by the dashboard refresh loop.
@@ -36,8 +36,8 @@ router.get('/platform-settings', async (req,res,next) => {
       ...settings,
       phRequestsToday,
       phRequestsRemaining: Math.max(0, settings.dailyPhLimit - phRequestsToday),
-      ghInstallmentDays: [8, 16],
-      ghDueHours: 24
+      ghInstallmentDays: settings.ghInstallmentDays,
+      ghDueHours: settings.ghDueHours
     });
   } catch (error) {
     next(error);
@@ -164,7 +164,8 @@ router.get('/activity', async (req, res, next) => {
         AND COALESCE(metadata->>'practiceMode','false')='true'`,[memberId]);
     for (const paidPh of previouslySentPh.rows) {
       for (const installment of [1,2]) {
-        const days = installment === 1 ? 8 : 16;
+        const schedule = await getPlatformSettings();
+        const days = Number(schedule.ghInstallmentDays[installment - 1]);
         await pool.query(`INSERT INTO gh_requests(id,member_id,member_name,requested_amount,unmatched_balance,status,metadata,gh_type,eligible_at,source_ph_id,source_installment)
           VALUES($1,$2,$3,$4,$4,'SCHEDULED',jsonb_build_object('source','PH_USER','practiceMode',true,'simulatedPayment',true,'simulatedAmount',$4::numeric),'PH_USER',$5::timestamptz + make_interval(days => $6::int),$7,$8)
           ON CONFLICT (source_ph_id,source_installment) WHERE source_ph_id IS NOT NULL DO NOTHING`,
@@ -190,7 +191,7 @@ router.get('/activity', async (req, res, next) => {
             WHEN g.status='COMPLETED' THEN 'COMPLETED'
             WHEN NOW() < g.eligible_at THEN 'UPCOMING'
             WHEN linked.has_match THEN 'MATCHED'
-            WHEN NOW() > g.eligible_at + INTERVAL '24 hours' THEN 'OVERDUE'
+            WHEN NOW() > g.eligible_at + make_interval(hours => $2::int) THEN 'OVERDUE'
             ELSE 'DUE'
           END AS activity_status
         FROM gh_requests g
@@ -207,7 +208,7 @@ router.get('/activity', async (req, res, next) => {
           WHERE l.gh_id=g.id AND l.status IN ('PENDING','SLIP_UPLOADED','CONFIRMED')
         ) linked ON TRUE
         WHERE g.member_id=$1
-        ORDER BY g.eligible_at ASC,g.created_at ASC LIMIT 200`, [memberId]),
+        ORDER BY g.eligible_at ASC,g.created_at ASC LIMIT 200`, [memberId, platformSettings.ghDueHours]),
       pool.query(`SELECT COUNT(*)::int AS today FROM ph_requests
         WHERE member_id=$1 AND metadata->>'memberSubmitted'='true'
           AND (created_at AT TIME ZONE 'Asia/Kolkata')::date=(NOW() AT TIME ZONE 'Asia/Kolkata')::date`, [memberId]),
@@ -241,7 +242,7 @@ router.get('/activity', async (req, res, next) => {
     const ghActivity = timeBasedGhRows.filter(row => row.status !== 'COMPLETED' && row.status !== 'CANCELLED').map(row => ({
       id: row.id, phId: row.source_ph_id || '—', sequence: Number(row.source_installment || 0),
       amount: Number(row.requested_amount || 0), ghUserId: new Date(row.eligible_at).getTime() <= Date.now() ? (row.gh_user_id || '') : '', ghUsername: new Date(row.eligible_at).getTime() <= Date.now() ? (row.gh_username || '') : '', ghWallet: new Date(row.eligible_at).getTime() <= Date.now() ? (row.gh_wallet_address || '') : '',
-      dueAt: row.eligible_at, deadlineAt: new Date(new Date(row.eligible_at).getTime() + 24*60*60*1000).toISOString(),
+      dueAt: row.eligible_at, deadlineAt: new Date(new Date(row.eligible_at).getTime() + platformSettings.ghDueHours*60*60*1000).toISOString(),
       status: row.activity_status
     }));
     const ghHistory = timeBasedGhRows.filter(row => row.status === 'COMPLETED').map(row => ({
@@ -441,8 +442,9 @@ router.post('/ph-requests/:id/payment-sent', async (req,res,next)=>{
       await client.query(`UPDATE pin_purchases SET status='CONSUMED' WHERE id=$1 AND member_id=$2`,[ph.metadata.pinId,req.auth.sub]);
       await client.query(`INSERT INTO pin_wallet_ledger(pin_id,member_id,event_type,reference_id) VALUES($1,$2,'USED',$3)`,[ph.metadata.pinId,req.auth.sub,ph.id]);
     }
+    const schedule = await getPlatformSettings(client);
     for(const installment of [1,2]){
-      const days=installment===1?8:16;
+      const days=Number(schedule.ghInstallmentDays[installment-1]);
       await client.query(`INSERT INTO gh_requests(
           id,member_id,member_name,requested_amount,unmatched_balance,status,metadata,
           gh_type,eligible_at,source_ph_id,source_installment
@@ -465,7 +467,7 @@ router.post('/ph-requests/:id/payment-sent', async (req,res,next)=>{
         [generateId('GH'),ph.id,installment,days]);
     }
     await client.query('COMMIT');
-    res.json({success:true,practiceMode:true,message:'Simulated PH payment recorded. Two GH entitlements were scheduled for Day 8 and Day 16. No blockchain transfer occurred.'});
+    res.json({success:true,practiceMode:true,message:`Simulated PH payment recorded. Two GH entitlements were scheduled for Day ${schedule.ghInstallmentDays[0]} and Day ${schedule.ghInstallmentDays[1]}. No blockchain transfer occurred.`});
   }catch(error){try{await client.query('ROLLBACK')}catch(_){} next(error);}finally{client.release();}
 });
 

@@ -162,3 +162,46 @@
 @media (prefers-reduced-motion: reduce) {
   .pg-shell *, .pg-shell *::before, .pg-shell *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; }
 }
+
+
+/* PH request cards — compact mobile layout, preserving readable information hierarchy. */
+@media (max-width: 760px) {
+  .pg-ph-list { gap: 9px; }
+  .pg-ph-request-card { padding: 10px 11px !important; border-radius: 14px !important; margin: 0 !important; min-width: 0; }
+  .pg-ph-request-main { display: grid !important; grid-template-columns: 32px minmax(0, 1fr) auto; align-items: center !important; gap: 7px !important; }
+  .pg-ph-number { width: 30px !important; height: 30px !important; min-width: 30px !important; font-size: 11px !important; border-radius: 9px !important; }
+  .pg-ph-request-title { min-width: 0; gap: 2px !important; }
+  .pg-ph-request-title > span { font-size: 8px !important; line-height: 1.15 !important; }
+  .pg-ph-request-title strong { font-size: 12px !important; line-height: 1.2 !important; }
+  .pg-ph-request-title small { font-size: 9px !important; line-height: 1.25 !important; overflow-wrap: anywhere; }
+  .pg-ph-status { margin: 0 !important; padding: 5px 7px !important; font-size: 8px !important; line-height: 1.15 !important; white-space: normal !important; max-width: 112px; text-align: center; }
+  .pg-ph-timestamps { display: grid !important; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 6px !important; margin: 8px 0 0 39px !important; padding: 7px 0 0 !important; }
+  .pg-ph-timestamps span { font-size: 9px !important; line-height: 1.25 !important; min-width: 0; }
+  .pg-ph-timestamps b { display: block; font-size: 8px !important; margin-bottom: 2px; }
+  .pg-ph-payment-details { display: grid !important; grid-template-columns: minmax(0,1fr) minmax(0,1.1fr); gap: 7px !important; margin-top: 9px !important; align-items: start; }
+  .pg-ph-detail-block,.pg-ph-simulation-note,.pg-ph-recipient-details,.pg-ph-payment-timer { padding: 8px !important; border-radius: 10px !important; min-width: 0; }
+  .pg-ph-detail-block > span,.pg-ph-payment-timer > span { font-size: 8px !important; line-height: 1.2 !important; }
+  .pg-ph-detail-block .pg-ph-amount { font-size: 16px !important; line-height: 1.2 !important; }
+  .pg-ph-simulation-note { gap: 6px !important; font-size: 10px !important; }
+  .pg-ph-simulation-note strong { font-size: 9px !important; line-height: 1.2 !important; }
+  .pg-ph-simulation-note small { font-size: 8px !important; line-height: 1.3 !important; }
+  .pg-ph-recipient-details { gap: 3px !important; font-size: 9px !important; overflow-wrap: anywhere; }
+  .pg-ph-recipient-details strong { font-size: 9px !important; }
+  .pg-ph-payment-action-stack { grid-column: 1 / -1; display: flex !important; align-items: center; gap: 8px; }
+  .pg-ph-payment-timer { flex: 1; }
+  .pg-ph-payment-timer strong { font-size: 15px !important; line-height: 1.2 !important; }
+  .pg-ph-payment-timer small { font-size: 8px !important; }
+  .pg-ph-send-button { min-height: 36px !important; padding: 8px 10px !important; font-size: 10px !important; }
+  .pg-ph-pending-note,.pg-ph-complete-note,.pg-ph-action-row { margin-top: 8px !important; padding: 8px !important; gap: 7px !important; }
+  .pg-ph-pending-note strong,.pg-ph-complete-note strong { font-size: 10px !important; }
+  .pg-ph-pending-note p,.pg-ph-complete-note small,.pg-ph-action-row p { font-size: 9px !important; line-height: 1.3 !important; margin: 2px 0 0 !important; }
+}
+@media (max-width: 420px) {
+  .pg-ph-request-card { padding: 9px !important; }
+  .pg-ph-request-main { grid-template-columns: 28px minmax(0,1fr); }
+  .pg-ph-number { width: 27px !important; height: 27px !important; min-width: 27px !important; }
+  .pg-ph-status { grid-column: 2; justify-self: start; max-width: 100%; }
+  .pg-ph-timestamps { margin-left: 35px !important; }
+  .pg-ph-payment-details { grid-template-columns: 1fr; }
+  .pg-ph-payment-action-stack { grid-column: auto; }
+}

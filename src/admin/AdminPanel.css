@@ -1785,3 +1785,14 @@
 .pg-pin-admin-verified small{color:#b8c6c1;overflow-wrap:anywhere}
 .pg-pin-admin-verified>span{margin-left:auto;font-size:9px;font-weight:800;letter-spacing:.12em}
 @media(max-width:700px){.pg-pin-wallet-slot-controls button{flex-basis:72px;width:72px;min-width:72px}.pg-pin-wallet-history-tools>*{flex:1 1 100%}.pg-admin-sidebar{overflow-y:auto}.pg-admin-sidebar nav{overflow:visible;flex:none}}
+
+
+/* Additional platform settings panel; existing compensation settings are retained. */
+.pg-system-settings-workspace .pg-system-settings-form { display: grid; gap: 18px; }
+.pg-system-settings-section { padding: 18px; border: 1px solid rgba(190,151,88,.24); border-radius: 16px; background: rgba(255,255,255,.018); }
+.pg-system-settings-section h3 { margin: 4px 0 8px; }
+.pg-system-settings-section > p:not(.pg-admin-kicker) { margin: 0 0 14px; color: var(--pg-muted, #aaa); }
+.pg-system-settings-form .pg-admin-compensation-grid { margin-top: 12px; }
+.pg-system-settings-form .pg-admin-primary { justify-self: start; min-width: 190px; }
+.pg-system-settings-form .pg-admin-secondary { justify-self: start; }
+@media (max-width: 700px) { .pg-system-settings-section { padding: 13px; } .pg-system-settings-form .pg-admin-primary,.pg-system-settings-form .pg-admin-secondary { width: 100%; } }
