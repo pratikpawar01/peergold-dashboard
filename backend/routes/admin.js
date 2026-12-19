@@ -276,8 +276,8 @@ router.get("/income", requireDepartment("reports"), async (req,res,next)=>{
     if(req.query.search){values.push(`%${String(req.query.search).slice(0,100)}%`);where.push(`(m.user_code ILIKE $${values.length} OR m.referral_code ILIKE $${values.length} OR m.full_name ILIKE $${values.length} OR m.sponsor_code ILIKE $${values.length})`);}
     if(req.query.from){values.push(req.query.from);where.push(`COALESCE(l.claimed_at,l.earned_at) >= $${values.length}::date`);}
     if(req.query.to){values.push(req.query.to);where.push(`COALESCE(l.claimed_at,l.earned_at) < ($${values.length}::date + INTERVAL '1 day')`);}
-    const q=await pool.query(`SELECT m.id,m.user_code,m.referral_code,m.full_name,m.sponsor_code,s.full_name AS sponsor_name,COALESCE(p.total_pins,0)::int AS total_pins,COALESCE(SUM(l.amount) FILTER(WHERE l.status='claimed'),0)::numeric AS claimed_income,COALESCE(SUM(l.amount) FILTER(WHERE l.status='unclaimed'),0)::numeric AS unclaimed_income,COALESCE(SUM(l.amount) FILTER(WHERE l.source_type='DIRECT_INCOME' AND l.status<>'reversed'),0)::numeric AS direct_income,COALESCE(SUM(l.amount) FILTER(WHERE l.source_type='LEVEL_INCOME' AND l.status<>'reversed'),0)::numeric AS level_income,COALESCE(SUM(l.amount) FILTER(WHERE l.source_type='INCOME_ON_INCOME' AND l.status<>'reversed'),0)::numeric AS income_on_income,MAX(l.claimed_at) AS last_claimed_at,CASE WHEN COUNT(l.id)=0 THEN 'No income' WHEN BOOL_AND(l.status='claimed') THEN 'Claimed' WHEN BOOL_AND(l.status='unclaimed') THEN 'Unclaimed' ELSE 'Partially claimed' END AS income_status FROM members m LEFT JOIN members s ON s.referral_code=m.sponsor_code LEFT JOIN (SELECT member_id,SUM(quantity) AS total_pins FROM pin_purchases WHERE status IN ('Paid','paid','Completed','completed','Success','success') GROUP BY member_id) p ON p.member_id=m.id LEFT JOIN member_income_ledger l ON l.member_id=m.id ${where.length?'WHERE '+where.join(' AND '):''} GROUP BY m.id,s.full_name,p.total_pins ORDER BY m.created_at DESC LIMIT 1000`,values);
-    res.json({success:true,incomes:q.rows.map(r=>({userId:r.user_code||r.referral_code,userName:r.full_name,sponsorId:r.sponsor_code,sponsorName:r.sponsor_name||'',totalPins:Number(r.total_pins),claimedIncome:Number(r.claimed_income),unclaimedIncome:Number(r.unclaimed_income),directIncome:Number(r.direct_income),levelIncome:Number(r.level_income),incomeOnIncome:Number(r.income_on_income),claimedAt:r.last_claimed_at,status:r.income_status}))});
+    const q=await pool.query(`SELECT m.id,m.user_code,m.referral_code,m.full_name,m.sponsor_code,s.full_name AS sponsor_name,COALESCE(p.total_pins,0)::int AS total_pins,COALESCE(SUM(l.amount) FILTER(WHERE l.status='claimed'),0)::numeric AS claimed_income,COALESCE(SUM(l.amount) FILTER(WHERE l.status='unclaimed'),0)::numeric AS unclaimed_income,COALESCE(SUM(l.amount),0)::numeric AS level_income,MAX(l.claimed_at) AS last_claimed_at,CASE WHEN COUNT(l.id)=0 THEN 'No income' WHEN BOOL_AND(l.status='claimed') THEN 'Claimed' WHEN BOOL_AND(l.status='unclaimed') THEN 'Unclaimed' ELSE 'Partially claimed' END AS income_status FROM members m LEFT JOIN members s ON s.referral_code=m.sponsor_code LEFT JOIN (SELECT member_id,SUM(quantity) AS total_pins FROM pin_purchases WHERE status IN ('Paid','paid','Completed','completed','Success','success') GROUP BY member_id) p ON p.member_id=m.id LEFT JOIN member_income_ledger l ON l.member_id=m.id AND l.source_type='LEVEL_INCOME' AND l.status<>'reversed' ${where.length?'WHERE '+where.join(' AND '):''} GROUP BY m.id,s.full_name,p.total_pins ORDER BY m.created_at DESC LIMIT 1000`,values);
+    res.json({success:true,incomes:q.rows.map(r=>({userId:r.user_code||r.referral_code,userName:r.full_name,sponsorId:r.sponsor_code,sponsorName:r.sponsor_name||'',totalPins:Number(r.total_pins),claimedIncome:Number(r.claimed_income),unclaimedIncome:Number(r.unclaimed_income),levelIncome:Number(r.level_income),claimedAt:r.last_claimed_at,status:r.income_status}))});
   }catch(e){next(e);}
 });
 router.get("/income/:userId/history", requireDepartment("reports"), async(req,res,next)=>{
@@ -285,7 +285,7 @@ router.get("/income/:userId/history", requireDepartment("reports"), async(req,re
     
     const member=await pool.query("SELECT id FROM members WHERE user_code=$1 OR referral_code=$1 LIMIT 1",[req.params.userId]);
     if(!member.rowCount)return res.status(404).json({success:false,message:"Member not found."});
-    const history=await pool.query("SELECT id,source_type,source_reference,amount,status,earned_at,claimed_at,metadata FROM member_income_ledger WHERE member_id=$1 ORDER BY earned_at DESC LIMIT 500",[member.rows[0].id]);
+    const history=await pool.query("SELECT id,source_type,source_reference,amount,status,earned_at,claimed_at,metadata FROM member_income_ledger WHERE member_id=$1 AND source_type='LEVEL_INCOME' ORDER BY earned_at DESC LIMIT 500",[member.rows[0].id]);
     res.json({success:true,history:history.rows.map(r=>({id:r.id,sourceType:r.source_type,sourceReference:r.source_reference,amount:Number(r.amount),status:r.status,earnedAt:r.earned_at,claimedAt:r.claimed_at,metadata:r.metadata}))});
   }catch(e){next(e);}
 });
@@ -297,7 +297,7 @@ router.get("/income/export.csv", requireDepartment("reports"), async(req,res,nex
     if(req.query.search){values.push(`%${String(req.query.search).slice(0,100)}%`);where.push(`(m.user_code ILIKE $${values.length} OR m.referral_code ILIKE $${values.length} OR m.full_name ILIKE $${values.length} OR m.sponsor_code ILIKE $${values.length})`);}
     if(req.query.from){values.push(req.query.from);where.push(`COALESCE(l.claimed_at,l.earned_at) >= $${values.length}::date`);}
     if(req.query.to){values.push(req.query.to);where.push(`COALESCE(l.claimed_at,l.earned_at) < ($${values.length}::date + INTERVAL '1 day')`);}
-    const q=await pool.query(`SELECT m.user_code,m.referral_code,m.full_name,m.sponsor_code,s.full_name AS sponsor_name,COALESCE(p.total_pins,0)::int AS total_pins,COALESCE(SUM(l.amount) FILTER(WHERE l.status='claimed'),0)::numeric AS claimed_income,COALESCE(SUM(l.amount) FILTER(WHERE l.status='unclaimed'),0)::numeric AS unclaimed_income,MAX(l.claimed_at) AS claimed_at FROM members m LEFT JOIN members s ON s.referral_code=m.sponsor_code LEFT JOIN (SELECT member_id,SUM(quantity) AS total_pins FROM pin_purchases WHERE status IN ('Paid','paid','Completed','completed','Success','success') GROUP BY member_id) p ON p.member_id=m.id LEFT JOIN member_income_ledger l ON l.member_id=m.id ${where.length?'WHERE '+where.join(' AND '):''} GROUP BY m.id,s.full_name,p.total_pins ORDER BY m.created_at DESC`,values);
+    const q=await pool.query(`SELECT m.user_code,m.referral_code,m.full_name,m.sponsor_code,s.full_name AS sponsor_name,COALESCE(p.total_pins,0)::int AS total_pins,COALESCE(SUM(l.amount) FILTER(WHERE l.status='claimed'),0)::numeric AS claimed_income,COALESCE(SUM(l.amount) FILTER(WHERE l.status='unclaimed'),0)::numeric AS unclaimed_income,MAX(l.claimed_at) AS claimed_at FROM members m LEFT JOIN members s ON s.referral_code=m.sponsor_code LEFT JOIN (SELECT member_id,SUM(quantity) AS total_pins FROM pin_purchases WHERE status IN ('Paid','paid','Completed','completed','Success','success') GROUP BY member_id) p ON p.member_id=m.id LEFT JOIN member_income_ledger l ON l.member_id=m.id AND l.source_type='LEVEL_INCOME' AND l.status<>'reversed' ${where.length?'WHERE '+where.join(' AND '):''} GROUP BY m.id,s.full_name,p.total_pins ORDER BY m.created_at DESC`,values);
     sendCsv(res,'peergold-income-report.csv',['User ID','User Name','Sponsor ID','Sponsor Name','Total Pins','Claimed Income','Unclaimed Income','Last Claimed At'],q.rows.map(r=>[r.user_code||r.referral_code,r.full_name,r.sponsor_code,r.sponsor_name,r.total_pins,r.claimed_income,r.unclaimed_income,r.claimed_at]));
   }catch(e){next(e);}
 });
@@ -349,7 +349,7 @@ router.get("/ph-requests", requireDepartment("ph_requests"), async (req, res, ne
         SELECT jsonb_agg(jsonb_build_object(
           'userId',COALESCE(NULLIF(gm.user_code,''),NULLIF(gm.referral_code,''),NULLIF(sw.public_uid,''),g.system_id,'—'),
           'fullName',CASE WHEN sw.id IS NOT NULL THEN COALESCE(NULLIF(sw.full_name,''),'PEERGOLD Receiver') ELSE COALESCE(NULLIF(gm.full_name,''),NULLIF(g.member_name,''),'Member') END,
-          'walletAddress',COALESCE(NULLIF(gm.wallet_address,''),NULLIF(g.wallet_address,''),sw.wallet_address,'')
+          'walletAddress',COALESCE(NULLIF(gm.wallet_address,''),gm.verified_wallet_address,NULLIF(g.wallet_address,''),sw.wallet_address,'')
         ) ORDER BY l.created_at) AS gh_recipients
         FROM help_links l
         LEFT JOIN gh_requests g ON g.id=l.gh_id
@@ -439,12 +439,6 @@ router.post('/link-swap/expiry-sweep', requireDepartment('link_swap'), async (re
     res.json(result);
   } catch (error) { next(error); }
 });
-// Commission testing is performed through real completed PH test records so
-// the same PH event key, unlock checks and IOI path are exercised.
-router.post('/compensation/test-event', requireMaster, async(_req,res)=>{
-  return res.status(410).json({success:false,message:'The generic income simulator is retired. Test commissions using a dedicated test PH and the normal PH completion workflow.'});
-});
-
 router.get('/platform-settings', requireDepartment('system_settings'), async(_req,res,next)=>{
   try {
     const r=await pool.query("SELECT value FROM app_settings WHERE key='platform_settings'");
@@ -471,16 +465,20 @@ router.put('/platform-settings', requireDepartment('system_settings'), async(req
 });
 
 router.get('/compensation-settings', requireDepartment('system_settings'), async(_req,res,next)=>{
-  try{const r=await pool.query("SELECT value FROM app_settings WHERE key='compensation'");res.json({success:true,settings:r.rows[0]?.value||{directRate:5,levelRates:Array(10).fill(0),incomeOnIncomeRates:[30,20,10],levelUnlockDirects:[1,2,3,4,5,6,7,8,9,10],enabled:false}});}catch(e){next(e);}
+  try{
+    const r=await pool.query("SELECT value FROM app_settings WHERE key='compensation'");
+    const saved=r.rows[0]?.value||{};
+    res.json({success:true,settings:{levelRates:Array.isArray(saved.levelRates)&&saved.levelRates.length===10?saved.levelRates.map(Number):Array(10).fill(0),levelUnlockDirects:[1,2,3,4,5,6,7,8,9,10],enabled:saved.enabled===true}});
+  }catch(e){next(e);}
 });
 router.put('/compensation-settings', requireDepartment('system_settings'), async(req,res,next)=>{
   try{
     const s=req.body||{};
     const validRate=v=>Number.isFinite(Number(v))&&Number(v)>=0&&Number(v)<=100;
-    if(!validRate(s.directRate)||!Array.isArray(s.levelRates)||s.levelRates.length!==10||!s.levelRates.every(validRate)||!Array.isArray(s.incomeOnIncomeRates)||s.incomeOnIncomeRates.length!==3||!s.incomeOnIncomeRates.every(validRate))return res.status(400).json({success:false,message:'Rates must be between 0 and 100. Provide exactly 10 level rates and 3 generation rates.'});
-    const settings={directRate:Number(s.directRate),levelRates:s.levelRates.map(Number),incomeOnIncomeRates:s.incomeOnIncomeRates.map(Number),levelUnlockDirects:[1,2,3,4,5,6,7,8,9,10],enabled:s.enabled===true};
+    if(!Array.isArray(s.levelRates)||s.levelRates.length!==10||!s.levelRates.every(validRate))return res.status(400).json({success:false,message:'Provide exactly 10 Level Income rates between 0 and 100.'});
+    const settings={levelRates:s.levelRates.map(Number),levelUnlockDirects:[1,2,3,4,5,6,7,8,9,10],enabled:s.enabled===true};
     await pool.query("INSERT INTO app_settings(key,value) VALUES('compensation',$1::jsonb) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value",[JSON.stringify(settings)]);
-    await audit(req.auth.email,'compensation_settings_updated',null,{settings});res.json({success:true,settings});
+    await audit(req.auth.email,'level_income_settings_updated',null,{settings});res.json({success:true,settings});
   }catch(e){next(e);}
 });
 
@@ -716,68 +714,8 @@ router.get('/link-swap/audit', requireDepartment('link_swap'), async (_req, res,
     res.json({ success: true, events: result.rows });
   } catch (error) { next(error); }
 });
-router.post('/link-swap/:linkId/mark-payment-sent', requireDepartment('link_swap'), async (req,res,next) => {
-  
-  const client=await pool.connect();
-  try { await client.query('BEGIN');
-    const lr=await client.query(`SELECT l.id,l.ph_id,l.status,p.member_id,p.amount,p.payment_sent_at,p.metadata,p.ph_payment_deadline_at FROM help_links l JOIN ph_requests p ON p.id=l.ph_id WHERE l.id=$1 FOR UPDATE OF l,p`,[req.params.linkId]);
-    const link=lr.rows[0];
-    if(!link){await client.query('ROLLBACK');return res.status(404).json({success:false,message:'Link not found.'});}
-    if(!link.payment_sent_at && link.ph_payment_deadline_at && new Date(link.ph_payment_deadline_at).getTime() <= Date.now()){
-      await client.query(`UPDATE ph_requests SET status='EXPIRED',expired_at=NOW(),unmatched_balance=0 WHERE id=$1`,[link.ph_id]);
-      const pinId=link.metadata?.pinId;
-      if(pinId){await client.query(`UPDATE pin_purchases SET status='BURNED' WHERE id=$1 AND member_id=$2 AND status='REQUESTED'`,[pinId,link.member_id]);await client.query(`INSERT INTO pin_wallet_ledger(pin_id,member_id,event_type,reference_id) SELECT $1,$2,'BURNED',$3 WHERE NOT EXISTS(SELECT 1 FROM pin_wallet_ledger WHERE pin_id=$1 AND event_type='BURNED')`,[pinId,link.member_id,link.ph_id]);}
-      // Leave active links for the expiry sweep to release their GH reservations exactly once.
-      await client.query('COMMIT');return res.status(409).json({success:false,message:'PH payment deadline expired. The PIN has been burned.'});
-    }
-    if(!['PENDING','SLIP_UPLOADED'].includes(link.status)){await client.query('ROLLBACK');return res.status(409).json({success:false,message:'Only active links can record a simulated PH payment.'});}
-    await client.query(`UPDATE help_links SET status='SLIP_UPLOADED',updated_at=NOW() WHERE id=$1`,[link.id]);
-    const sentTotals=await client.query(`SELECT p.amount,p.payment_sent_at,
-      (SELECT COALESCE(SUM(l.amount),0) FROM help_links l WHERE l.ph_id=p.id AND l.status IN ('SLIP_UPLOADED','CONFIRMED'))::numeric AS sent_amount
-      FROM ph_requests p WHERE p.id=$1`,[link.ph_id]);
-    const phTotal=sentTotals.rows[0];
-    let paymentRecorded = Boolean(phTotal.payment_sent_at);
-    if(!phTotal.payment_sent_at && Number(phTotal.sent_amount)>=Number(phTotal.amount)){
-      const sent=await client.query(`UPDATE ph_requests
-        SET payment_sent_at=NOW(),status='Completed',
-            metadata=metadata || jsonb_build_object(
-              'practiceMode',true,'simulatedPayment',true,'simulatedAmount',amount,
-              'simulatedPaymentSentAt',NOW(),'paymentSentRecordedBy',$2::text
-            )
-        WHERE id=$1 AND payment_sent_at IS NULL
-        RETURNING payment_sent_at,amount`,[link.ph_id,req.auth.email]);
-      paymentRecorded = sent.rowCount > 0;
-      if(paymentRecorded){
-        await recordCompletedPhIncome(client, {
-          phId: link.ph_id,
-          memberId: link.member_id,
-          phAmount: sent.rows[0].amount,
-          memberName: (await client.query('SELECT full_name FROM members WHERE id=$1', [link.member_id])).rows[0]?.full_name || ''
-        });
-        const pinId = lr.rows[0] && (await client.query(`SELECT metadata->>'pinId' AS pin_id FROM ph_requests WHERE id=$1`,[link.ph_id])).rows[0]?.pin_id;
-        if(pinId){await client.query(`UPDATE pin_purchases SET status='CONSUMED' WHERE id=$1 AND member_id=$2`,[pinId,link.member_id]);await client.query(`INSERT INTO pin_wallet_ledger(pin_id,member_id,event_type,reference_id) SELECT $1,$2,'USED',$3 WHERE NOT EXISTS(SELECT 1 FROM pin_wallet_ledger WHERE pin_id=$1 AND event_type='USED')`,[pinId,link.member_id,link.ph_id]);}
-        for(const installment of [1,2]){
-          const days=installment===1?8:16;
-          await client.query(`INSERT INTO gh_requests(id,member_id,member_name,requested_amount,unmatched_balance,status,metadata,gh_type,eligible_at,source_ph_id,source_installment)
-            SELECT $4,m.id,m.full_name,p.amount,p.amount,'SCHEDULED',
-              jsonb_build_object('source','PH_USER','practiceMode',true,'simulatedPayment',true,'simulatedAmount',p.amount),
-              'PH_USER',p.payment_sent_at+($3::int*INTERVAL '1 day'),p.id,$2
-            FROM ph_requests p JOIN members m ON m.id=p.member_id WHERE p.id=$1
-            ON CONFLICT (source_ph_id,source_installment) WHERE source_ph_id IS NOT NULL DO NOTHING`,
-            [link.ph_id,installment,days,generateId('GH')]);
-        }
-      }
-    }
-    // Incoming GH remains MATCHED until its recipient confirms receipt.
-    await client.query(`INSERT INTO link_swap_logs(actor_email,action,link_id,details)
-      VALUES($1,'SIMULATED_PH_PAYMENT_SENT',$2,jsonb_build_object('phId',$3::text,'simulatedAmount',$4::numeric,'paymentRecorded',$5::boolean,'scheduleDays',ARRAY[8,16]))`,
-      [req.auth.email,link.id,link.ph_id,phTotal.amount,paymentRecorded]);
-    await client.query('COMMIT');
-    res.json({success:true,practiceMode:true,paymentRecorded,simulatedAmount:Number(phTotal.amount),message:paymentRecorded
-      ? 'Simulated PH payment recorded in the database. Two GH entitlements are scheduled for day 8 and day 16. No blockchain transfer occurred.'
-      : 'This link is recorded as simulated payment. The PH amount is not fully covered yet; GH entitlements will be created when all linked amounts reach the full PH amount.'});
-  }catch(error){try{await client.query('ROLLBACK');}catch(_){}next(error);}
-  finally{client.release();}
+router.post('/link-swap/:linkId/mark-payment-sent', requireDepartment('link_swap'), async (_req,res) => {
+  return res.status(410).json({success:false,code:'BLOCKCHAIN_PAYMENT_REQUIRED',message:'Manual/simulated PH completion is disabled. The member Send 20 USDT transaction must be verified on BNB Testnet.'});
 });
 
 router.get('/link-swap/system-gh-options', requireDepartment('link_swap'), async (_req,res,next) => {
@@ -816,10 +754,8 @@ router.post('/link-swap/system-gh', requireDepartment('link_swap'), async (req,r
   
   const client=await pool.connect();
   try {
-    const amount=String(req.body?.amount??'100').trim();
+    const amount='10.000000';
     const profileId=String(req.body?.systemWalletProfileId??'').trim();
-    if(!/^\d+(?:\.\d{1,6})?$/.test(amount)||!Number.isFinite(Number(amount))||Number(amount)<=0)
-      return res.status(400).json({success:false,message:'Enter a valid positive System ID GH amount.'});
     if(!/^\d+$/.test(profileId))
       return res.status(400).json({success:false,message:'Select a System ID receiver before creating GH.'});
     await client.query('BEGIN');

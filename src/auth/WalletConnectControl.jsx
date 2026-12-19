@@ -4,7 +4,7 @@ import { useAccount, useChainId, useSignMessage, useSwitchChain } from "wagmi";
 import { apiRequest } from "../lib/api";
 import "./WalletConnectControl.css";
 
-const BSC_CHAIN_ID = 56;
+const BSC_CHAIN_ID = 97;
 const CONNECTED_WALLET_KEY = "peergold-connected-wallet";
 const WALLET_SESSION_KEY = "peergold-wallet-session";
 const short = (value) => value ? `${value.slice(0, 6)}…${value.slice(-4)}` : "";
@@ -52,7 +52,7 @@ export default function WalletConnectControl({ onLinked }) {
         .then(() => { if (active) setMessage("This wallet address is not linked with your PEERGOLD ID."); })
         .catch((error) => { if (active) setMessage(error.message || "This wallet address is not linked with your PEERGOLD ID."); });
     } else if (isConnected && !linked && chainId !== BSC_CHAIN_ID) {
-      setMessage("Switch to BNB Smart Chain to verify your wallet.");
+      setMessage("Switch to BNB Testnet to verify your wallet.");
     } else setMessage("");
     return () => { active = false; };
   }, [wrongWallet, address, isConnected, linked, chainId]);

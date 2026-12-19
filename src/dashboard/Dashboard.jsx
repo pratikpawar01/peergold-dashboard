@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useAppKit } from "@reown/appkit/react";
-import { useAccount } from "wagmi";
+import { useAccount, useChainId, usePublicClient, useSwitchChain, useWalletClient } from "wagmi";
+import { parseAbi } from "viem";
 import "./Dashboard.css";
 import "./Dashboard.mobile.css";
 import { apiRequest } from "../lib/api";
@@ -35,6 +36,22 @@ const Icon = ({ name, size = 20 }) => {
 };
 
 const PAGE_SIZE = 10;
+const PEERGOLD_CHAIN_ID = Number(import.meta.env.VITE_PEERGOLD_CHAIN_ID || 97);
+const PEERGOLD_FACTORY_ADDRESS = import.meta.env.VITE_PEERGOLD_FACTORY_ADDRESS || "0x525A18f593d307Bb30FfFf202C0E8A4e69301768";
+const PEERGOLD_TOKEN_ADDRESS = import.meta.env.VITE_PEERGOLD_TOKEN_ADDRESS || "0xA8d94C31960ec5384048B4f43B4151bE25162338";
+const FACTORY_ABI = parseAbi([
+  "function createAccount() returns (address)",
+  "function accountOf(address user) view returns (address)",
+  "event AccountCreated(address indexed user,address indexed account)"
+]);
+const TOKEN_ABI = parseAbi([
+  "function allowance(address owner,address spender) view returns (uint256)",
+  "function balanceOf(address owner) view returns (uint256)",
+  "function approve(address spender,uint256 value) returns (bool)"
+]);
+const USER_ACCOUNT_ABI = parseAbi([
+  "function executePH(bytes32 phRequestId,address recipientA,address recipientB,uint256 deadline,bytes adminSignature)"
+]);
 const Pagination = ({ page, total, onChange }) => {
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   if (pages <= 1) return null;
@@ -56,6 +73,10 @@ const formatPHDate = (value) => value ? new Date(value).toLocaleString("en-IN", 
 export default function Dashboard({ user, onLogout }) {
   const { open: openWalletModal } = useAppKit();
   const { address: connectedWalletAddress, isConnected: isWalletConnected } = useAccount();
+  const chainId = useChainId();
+  const publicClient = usePublicClient();
+  const { data: walletClient } = useWalletClient();
+  const { switchChainAsync } = useSwitchChain();
   const memberPageStorageKey = `pg-member-active-page:${user?.userId || user?.id || user?.email || "session"}`;
   const memberPages = ["Home", "My Team", "PIN Shop", "Profile", "Pin Wallet"];
   const [page, setPage] = useState(() => {
@@ -76,6 +97,11 @@ export default function Dashboard({ user, onLogout }) {
   const [pinPurchaseSuccess, setPinPurchaseSuccess] = useState(null);
   const [phRequestSuccess, setPhRequestSuccess] = useState(null);
   const [phPaymentSuccess, setPhPaymentSuccess] = useState(null);
+  const [smartAccountAddress, setSmartAccountAddress] = useState("");
+  const [mockUsdtBalance, setMockUsdtBalance] = useState("0.000000");
+  const [smartAccountBusy, setSmartAccountBusy] = useState(false);
+  const [smartAccountMessage, setSmartAccountMessage] = useState("");
+  const [pendingPhConfirmation, setPendingPhConfirmation] = useState(null);
   const [pinRecords, setPinRecords] = useState([]);
   const [phRequests, setPhRequests] = useState([]);
   const [ghRequests, setGhRequests] = useState([]);
@@ -127,11 +153,72 @@ export default function Dashboard({ user, onLogout }) {
   const [copied, setCopied] = useState(false);
   const [walletAddress, setWalletAddress] = useState(user?.verifiedWalletAddress || "");
   const handleWalletLinked = useCallback((address) => setWalletAddress(address), []);
+  useEffect(() => {
+    let active = true;
+    if (!isWalletConnected || !connectedWalletAddress || !publicClient) {
+      setMockUsdtBalance("0.000000");
+      return () => { active = false; };
+    }
+    publicClient.readContract({ address: PEERGOLD_TOKEN_ADDRESS, abi: TOKEN_ABI, functionName: "balanceOf", args: [connectedWalletAddress] })
+      .then((balance) => { if (active) setMockUsdtBalance((Number(balance) / 1_000_000).toFixed(6)); })
+      .catch(() => { if (active) setMockUsdtBalance("0.000000"); });
+    return () => { active = false; };
+  }, [isWalletConnected, connectedWalletAddress, publicClient]);
+
+  useEffect(() => {
+    let active = true;
+
+    if (
+      !walletAddress ||
+      !isWalletConnected ||
+      !connectedWalletAddress ||
+      walletAddress.toLowerCase() !== connectedWalletAddress.toLowerCase()
+    ) {
+      setSmartAccountAddress("");
+      return () => {
+        active = false;
+      };
+    }
+
+    const loadSmartAccount = async () => {
+      try {
+        const result = await apiRequest("/wallet/contract-account");
+
+        if (!active) return;
+
+        setSmartAccountAddress(result.accountAddress || "");
+
+        if (result.accountAddress && publicClient) {
+          const balance = await publicClient.readContract({
+            address: PEERGOLD_TOKEN_ADDRESS,
+            abi: TOKEN_ABI,
+            functionName: "balanceOf",
+            args: [connectedWalletAddress],
+          });
+
+          if (active) {
+            setMockUsdtBalance((Number(balance) / 1_000_000).toFixed(6));
+          }
+        }
+      } catch (error) {
+        if (active) {
+          setSmartAccountMessage(
+            error.message || "Unable to check your smart account."
+          );
+        }
+      }
+    };
+
+    loadSmartAccount();
+
+    return () => {
+      active = false;
+    };
+  }, [walletAddress, isWalletConnected, connectedWalletAddress, publicClient]);
   const [walletMessage, setWalletMessage] = useState("");
   const [incomeHistory,setIncomeHistory]=useState([]);
-  const [incomeSummary,setIncomeSummary]=useState({DIRECT_INCOME:0,LEVEL_INCOME:0,INCOME_ON_INCOME:0});
-  const [incomeTab,setIncomeTab]=useState("DIRECT_INCOME");
-  const [teamOverview,setTeamOverview]=useState({team:{members:[],levels:[],totalMembers:0,directMembers:0,activeMembers:0,unlockedLevels:0},income:{total_income:0,today_income:0,direct_income:0,level_income:0,income_on_income:0}});
+  const [incomeSummary,setIncomeSummary]=useState({LEVEL_INCOME:0});
+  const [teamOverview,setTeamOverview]=useState({team:{members:[],levels:[],totalMembers:0,directMembers:0,activeMembers:0,unlockedLevels:0},income:{total_income:0,today_income:0,level_income:0}});
   const [teamReportLevel,setTeamReportLevel]=useState(null);
   const [teamReportSearch,setTeamReportSearch]=useState("");
   const [teamReportPage,setTeamReportPage]=useState(1);
@@ -259,7 +346,7 @@ export default function Dashboard({ user, onLogout }) {
     const timer = window.setInterval(refreshPlatformSettings, 60000);
     return () => { active = false; window.clearInterval(timer); };
   }, [page]);
-  useEffect(()=>{apiRequest("/member/income-history").then(data=>{setIncomeHistory(data.history||[]);setIncomeSummary(data.summary||{DIRECT_INCOME:0,LEVEL_INCOME:0,INCOME_ON_INCOME:0});}).catch(error=>setPinMessage(error.message));},[]);
+  useEffect(()=>{apiRequest("/member/income-history").then(data=>{setIncomeHistory(data.history||[]);setIncomeSummary(data.summary||{LEVEL_INCOME:0});}).catch(error=>setPinMessage(error.message));},[]);
   const loadTeamOverview=async()=>{
     // Keep the existing chart mounted during background refreshes. Only the first
     // request uses the blocking loading state; overlapping polls share one request.
@@ -371,7 +458,7 @@ export default function Dashboard({ user, onLogout }) {
   const pagedPinUseHistory = pinUseHistory.slice((pinUsePage-1)*PAGE_SIZE, pinUsePage*PAGE_SIZE);
   const receivedPinTransfers = pinTransfers.filter(row=>row.direction==='RECEIVED');
   const pagedReceivedPinTransfers = receivedPinTransfers.slice((pinReceivedPage-1)*PAGE_SIZE, pinReceivedPage*PAGE_SIZE);
-  const filteredIncomeHistory = incomeHistory.filter(row=>row.incomeType===incomeTab);
+  const filteredIncomeHistory = incomeHistory;
   const pagedIncomeHistory = filteredIncomeHistory.slice((incomeHistoryPage-1)*PAGE_SIZE, incomeHistoryPage*PAGE_SIZE);
   const selectedTeamReportLevel = teamReportLevel == null ? null : teamOverview.team.levels.find(level=>Number(level.level)===Number(teamReportLevel));
   const teamReportRows = (selectedTeamReportLevel?.members || []).filter(member => {
@@ -381,16 +468,81 @@ export default function Dashboard({ user, onLogout }) {
   const teamReportPages = Math.max(1,Math.ceil(teamReportRows.length/PAGE_SIZE));
   const pagedTeamReportRows = teamReportRows.slice((teamReportPage-1)*PAGE_SIZE,teamReportPage*PAGE_SIZE);
 
-  const confirmDemoPHSend = async () => {
-    if (!phSendRequest?.id) return;
-    if (!(await ensureWalletReadyForAction())) { setPhSendRequest(null); return; }
+
+  const verifyPendingPhPayment = async (pending = pendingPhConfirmation) => {
+    if (!pending?.id || !pending?.txHash) return;
     try {
-      const result = await apiRequest(`/member/ph-requests/${encodeURIComponent(phSendRequest.id)}/payment-sent`, { method: "POST", body: JSON.stringify({}) });
+      const result = await apiRequest(`/member/ph-requests/${encodeURIComponent(pending.id)}/confirm-payment`, { method: "POST", body: JSON.stringify({ txHash: pending.txHash }) });
+      setPendingPhConfirmation(null);
       setPhSendRequest(null);
       setPhMessage("");
-      setPhPaymentSuccess({message:result.message||"Simulated PH payment recorded. Two GH entitlements were scheduled for Day 8 and Day 16. No blockchain transfer occurred.",amount:phSendRequest.amount||100,requestId:phSendRequest.id});
+      setPhPaymentSuccess({ message: result.message || "PH payment verified on BNB Testnet.", amount: 20, requestId: pending.id, txHash: pending.txHash });
       await loadMemberActivity();
-    } catch (error) { setPhMessage(error.message); }
+    } catch (error) {
+      setPhMessage(`Transaction ${pending.txHash} was submitted, but backend verification is still pending: ${error.message}. Do not send again; retry verification.`);
+    }
+  };
+
+  const confirmBlockchainPHSend = async () => {
+    if (!phSendRequest?.id) return;
+    if (pendingPhConfirmation?.id === phSendRequest.id) return verifyPendingPhPayment(pendingPhConfirmation);
+    if (!(await ensureWalletReadyForAction())) return;
+    if (chainId !== PEERGOLD_CHAIN_ID) {
+      try { await switchChainAsync({ chainId: PEERGOLD_CHAIN_ID }); setPhMessage("Switched to BNB Testnet. Click Send 20 USDT again to continue."); }
+      catch (error) { setPhMessage(error.shortMessage || error.message || "Unable to switch to BNB Testnet."); }
+      return;
+    }
+    if (!walletClient || !publicClient) { setPhMessage("Wallet provider is still loading. Please try again."); return; }
+    setSmartAccountBusy(true);
+    let activeAccountAddress = smartAccountAddress;
+    try {
+      if (!activeAccountAddress) {
+        setPhMessage("Checking your individual PEERGOLD account…");
+        const onChainAccount = await publicClient.readContract({ address: PEERGOLD_FACTORY_ADDRESS, abi: FACTORY_ABI, functionName: "accountOf", args: [connectedWalletAddress] });
+        if (onChainAccount && onChainAccount !== "0x0000000000000000000000000000000000000000") {
+          const synced = await apiRequest("/wallet/contract-account");
+          activeAccountAddress = synced.accountAddress || onChainAccount;
+        } else {
+          setPhMessage("First PH: confirm individual account deployment in MetaMask…");
+          const deploymentHash = await walletClient.writeContract({ account: connectedWalletAddress, address: PEERGOLD_FACTORY_ADDRESS, abi: FACTORY_ABI, functionName: "createAccount" });
+          const deploymentReceipt = await publicClient.waitForTransactionReceipt({ hash: deploymentHash });
+          if (deploymentReceipt.status !== "success") throw new Error("Individual account deployment reverted. No PH payment was sent.");
+          const verifiedAccount = await apiRequest("/wallet/contract-account/confirm", { method: "POST", body: JSON.stringify({ txHash: deploymentHash }) });
+          activeAccountAddress = verifiedAccount.accountAddress;
+        }
+        if (!activeAccountAddress) throw new Error("Backend could not verify your individual account. PH payment was not started.");
+        setSmartAccountAddress(activeAccountAddress);
+      }
+      setPhMessage("Preparing the admin-authorized PH transaction…");
+      const balance = await publicClient.readContract({ address: PEERGOLD_TOKEN_ADDRESS, abi: TOKEN_ABI, functionName: "balanceOf", args: [connectedWalletAddress] });
+      if (balance < 20_000_000n) throw new Error("Your wallet needs at least 20 mUSDT. Ask the testnet administrator to mint MockUSDT to this test wallet.");
+      const allowance = await publicClient.readContract({ address: PEERGOLD_TOKEN_ADDRESS, abi: TOKEN_ABI, functionName: "allowance", args: [connectedWalletAddress, activeAccountAddress] });
+      if (allowance < 20_000_000n) {
+        setPhMessage("Please approve 20 mUSDT for your individual PEERGOLD account in MetaMask…");
+        const approvalHash = await walletClient.writeContract({ account: connectedWalletAddress, address: PEERGOLD_TOKEN_ADDRESS, abi: TOKEN_ABI, functionName: "approve", args: [activeAccountAddress, 20_000_000n] });
+        const approvalReceipt = await publicClient.waitForTransactionReceipt({ hash: approvalHash });
+        if (approvalReceipt.status !== "success") throw new Error("MockUSDT approval transaction reverted.");
+      }
+      const prepared = await apiRequest(`/member/ph-requests/${encodeURIComponent(phSendRequest.id)}/prepare-payment`, { method: "POST", body: JSON.stringify({}) });
+      setPhMessage("Please confirm the two 10 mUSDT transfers in MetaMask…");
+      const txHash = await walletClient.writeContract({
+        account: connectedWalletAddress,
+        address: activeAccountAddress,
+        abi: USER_ACCOUNT_ABI,
+        functionName: "executePH",
+        args: [prepared.phRequestBytes32, prepared.recipientA, prepared.recipientB, BigInt(prepared.deadline), prepared.signature]
+      });
+      setPendingPhConfirmation({ id: phSendRequest.id, txHash });
+      setPhMessage("PH transaction submitted. Waiting for blockchain confirmation…");
+      const phReceipt = await publicClient.waitForTransactionReceipt({ hash: txHash });
+      if (phReceipt.status !== "success") {
+        setPendingPhConfirmation(null);
+        throw new Error("The PH transaction reverted on BNB Testnet. No PH payment was recorded.");
+      }
+      await verifyPendingPhPayment({ id: phSendRequest.id, txHash });
+    } catch (error) {
+      setPhMessage(error.shortMessage || error.message || "PH transaction failed. Check MetaMask and try again.");
+    } finally { setSmartAccountBusy(false); }
   };
 
   const lookupPinRecipient = async () => {
@@ -569,7 +721,7 @@ export default function Dashboard({ user, onLogout }) {
           </section>
           <section className="pg-stats-grid">
             <Stat label="Total Profit" value="—" note="Profit formula requires confirmation" icon="chart" gold/>
-            <Stat label="Total Income" value={money(Number(teamOverview.income?.total_income ?? (Number(incomeSummary.DIRECT_INCOME||0)+Number(incomeSummary.LEVEL_INCOME||0)+Number(incomeSummary.INCOME_ON_INCOME||0)) ))} note="Live income ledger total" icon="wallet"/>
+            <Stat label="Total Level Income" value={money(Number(teamOverview.income?.total_income ?? Number(incomeSummary.LEVEL_INCOME||0)))} note="Level Income ledger total" icon="wallet"/>
             <Stat label="Active Members" value={String(Number(teamOverview.team?.activeMembers||0))} note="Live active downline count" icon="users"/>
             <Stat label="PIN Balance" value={String(Number(availablePinCount||0))} note="Live available PIN inventory" icon="shield"/>
           </section>
@@ -651,17 +803,17 @@ export default function Dashboard({ user, onLogout }) {
                     const totalSeconds = remaining === null ? null : Math.floor(remaining/1000);
                     const countdown = totalSeconds === null ? "—" : `${String(Math.floor(totalSeconds/3600)).padStart(2,"0")}:${String(Math.floor(totalSeconds%3600/60)).padStart(2,"0")}:${String(totalSeconds%60).padStart(2,"0")}`;
                     return <div className="pg-ph-payment-details">
-                      <div className="pg-ph-detail-block"><span>PH PAYMENT AMOUNT</span><strong className="pg-ph-amount">{money(request.amount || 100)}</strong></div>
-                      {first && request.paymentDeadline ? <div className="pg-ph-recipient-details"><strong>Assigned GH recipient</strong><span>GH User ID: {first.receiver_user_id || "—"}</span><span>GH Username: {first.receiver_name || "—"}</span><span>Wallet: {first.receiver_wallet || "Wallet address unavailable"}</span></div> : <div className="pg-ph-simulation-note"><Icon name="clock" size={17}/><div><strong>Waiting for link assignment</strong><small>Recipient details and the payment deadline appear after the PH amount is assigned.</small></div></div>}
+                      <div className="pg-ph-detail-block"><span>PH PAYMENT AMOUNT</span><strong className="pg-ph-amount">{money(request.amount || 20)}</strong></div>
+                      {first && request.paymentDeadline ? <div className="pg-ph-recipient-details"><strong>Assigned GH recipient(s)</strong>{links.map((link,index)=><span key={link.id || `${link.receiver_wallet}-${index}`}>Transfer {index+1}: {money(link.amount)} · {link.receiver_user_id || "GH wallet"} · {link.receiver_name || "Recipient"}<br/>Wallet: {link.receiver_wallet || "Wallet address unavailable"}</span>)}</div> : <div className="pg-ph-simulation-note"><Icon name="clock" size={17}/><div><strong>Waiting for link assignment</strong><small>Recipient details and the payment deadline appear after the full 20 USDT is assigned.</small></div></div>}
                       <div className="pg-ph-payment-action-stack">
                         {request.paymentDeadline && <div className="pg-ph-payment-timer"><span>PAYMENT WINDOW</span><strong>{remaining > 0 ? countdown : "EXPIRED"}</strong><small>Complete payment before this deadline.</small></div>}
-                        {first && request.paymentDeadline && remaining > 0 && <button type="button" className="pg-gold-button pg-ph-send-button" onClick={async () => { if (await ensureWalletReadyForAction()) setPhSendRequest({id:request.id,address:first.receiver_wallet,amount:request.amount}); }}>Send {Number(request.amount||100).toFixed(0)} USDT</button>}
+                        {first && request.paymentDeadline && remaining > 0 && <button type="button" className="pg-gold-button pg-ph-send-button" disabled={smartAccountBusy || !walletAddress || !isWalletConnected} onClick={async () => { if (await ensureWalletReadyForAction()) setPhSendRequest({id:request.id,amount:20,links:links.map(link=>({amount:Number(link.amount),address:link.receiver_wallet}))}); }}>Send 20 USDT</button>}
                       </div>
                     </div>;
                   })()}
                   {request.status === "EXPIRED" && <div className="pg-ph-simulation-note"><Icon name="clock" size={17}/><div><strong>PH request expired — PIN burned</strong><small>The 24-hour payment deadline passed. This PIN cannot be reused or transferred.</small></div></div>}
                   {["Completed", "COMPLETED", "Payment Sent"].includes(request.status) && (
-                    <div className="pg-ph-complete-note"><Icon name="check" size={18}/><div><strong>PH payment recorded</strong><small>Database amount: {money(request.amount || 100)}</small><small>Recorded: {formatPHDate(request.sentAt)}</small></div></div>
+                    <div className="pg-ph-complete-note"><Icon name="check" size={18}/><div><strong>PH payment recorded</strong><small>Verified on-chain amount: {money(request.amount || 20)}</small><small>Recorded: {formatPHDate(request.sentAt)}</small></div></div>
                   )}
                 </article>
               )) : (
@@ -683,7 +835,7 @@ export default function Dashboard({ user, onLogout }) {
                     <td><div className="pg-ph-history-stack">{recipients.length?recipients.map((r,i)=><span key={`${r.ghFullName}-${i}`}>{r.ghFullName||"—"}</span>):"—"}</div></td>
                     <td>{formatPHDate(row.payment_sent_at)}</td>
                     <td><div className="pg-ph-history-stack">{recipients.length?recipients.map((r,i)=>r.walletAddress?<button type="button" className="pg-ph-copy-link" key={`${r.walletAddress}-${i}`} onClick={()=>copyGhWallet(r.walletAddress)} title="Click to copy full wallet address">{shortWalletValue(r.walletAddress)} <Icon name="copy" size={13}/>{copiedWalletAddress===r.walletAddress?<small>Copied</small>:null}</button>:<span key={i}>—</span>):"—"}</div></td>
-                    <td>{isBscScanHash(txHash)?<a className="pg-ph-explorer-link" href={`https://bscscan.com/tx/${txHash}`} target="_blank" rel="noopener noreferrer" title="Open transaction on BscScan">{shortWalletValue(txHash)} <Icon name="arrow" size={13}/></a>:<span className="pg-ph-no-hash">{row.metadata?.practiceMode?"Practice · no on-chain hash":"Not available"}</span>}</td>
+                    <td>{isBscScanHash(txHash)?<a className="pg-ph-explorer-link" href={`https://testnet.bscscan.com/tx/${txHash}`} target="_blank" rel="noopener noreferrer" title="Open transaction on BscScan">{shortWalletValue(txHash)} <Icon name="arrow" size={13}/></a>:<span className="pg-ph-no-hash">{row.metadata?.practiceMode?"Practice · no on-chain hash":"Not available"}</span>}</td>
                     <td><span className="pg-ph-status status-complete"><i/>Completed</span></td>
                   </tr>;
                 })}</tbody>
@@ -691,7 +843,7 @@ export default function Dashboard({ user, onLogout }) {
               <Pagination page={phHistoryPage} total={phHistoryRows.length} onChange={setPhHistoryPage}/>
             </div>}
             {phMessage && <p className="pg-wallet-message" role="status">{phMessage}</p>}
-            <p className="pg-notice"><Icon name="shield" size={17}/> Practice simulation: admin approval releases the PH request to Link Swap Management. When the linked simulated amount is marked sent, the database records it and creates GH entitlements on the admin-configured due days. No real USDT or blockchain transaction is involved.</p>
+            <p className="pg-notice"><Icon name="shield" size={17}/> BNB Testnet: after GH assignment, your first Send PH action deploys your individual account automatically, then completes any required token approval and the two 10 mUSDT transfers. PEERGOLD marks PH complete only after backend receipt/event verification.</p>
           </section>
           {phSendRequest && <div className="pg-modal-backdrop" onClick={() => setPhSendRequest(null)}>
             <div className="pg-pin-modal pg-ph-wallet-modal pg-halo-surface" data-halo="imperial-dual" role="dialog" aria-modal="true" aria-labelledby="pg-ph-send-title" onClick={(e) => e.stopPropagation()}>
@@ -699,12 +851,14 @@ export default function Dashboard({ user, onLogout }) {
               <div className="pg-ph-modal-token">₮</div>
               <p className="pg-eyebrow">WALLET CONFIRMATION</p>
               <h2 id="pg-ph-send-title">Review USDT transfer</h2>
-              <p className="pg-ph-modal-intro">This is a practice-mode confirmation. It records a simulated PH payment and does not transfer real USDT.</p>
-              <div className="pg-ph-modal-amount"><span>You are sending</span><strong>{money(phSendRequest.amount || 100)}</strong></div>
-              <div className="pg-modal-line"><span>To address</span><strong>{shortAddress(phSendRequest.address)}</strong></div>
-              <div className="pg-modal-line"><span>Network</span><strong>BEP20 · BNB Smart Chain</strong></div>
-              <p className="pg-pin-modal-note">Preview only: this button records a simulated completion. It does not open MetaMask or transfer real USDT. A verified USDT token contract and backend transaction validation are required before production use.</p>
-              <div className="pg-modal-actions"><button className="pg-secondary-button" onClick={() => setPhSendRequest(null)}>Cancel</button><button className="pg-gold-button" onClick={confirmDemoPHSend}>Confirm simulated PH payment</button></div>
+              <p className="pg-ph-modal-intro">If this is your first PH, your individual account is deployed automatically first. Then any required token approval and the two 10 mUSDT PH transfers are confirmed in MetaMask.</p>
+              <div className="pg-ph-modal-amount"><span>You are sending</span><strong>{money(phSendRequest.amount || 20)}</strong></div>
+              <div className="pg-modal-line"><span>Transfer 1 · 10 USDT</span><strong>{shortAddress(phSendRequest.links?.[0]?.address)}</strong></div>
+              <div className="pg-modal-line"><span>Transfer 2 · 10 USDT</span><strong>{shortAddress(phSendRequest.links?.[1]?.address || phSendRequest.links?.[0]?.address)}</strong></div>
+              <div className="pg-modal-line"><span>Network</span><strong>BNB Testnet · Chain ID 97</strong></div>
+              <p className="pg-pin-modal-note">On first use, MetaMask asks you to deploy your account. If token allowance is missing, a separate approval is also required; then confirm the PH transaction. Subsequent PH payments skip deployment.</p>
+              {pendingPhConfirmation && pendingPhConfirmation.id === phSendRequest.id && <button className="pg-secondary-button" type="button" onClick={() => verifyPendingPhPayment(pendingPhConfirmation)}>Retry transaction verification</button>}
+              <div className="pg-modal-actions"><button className="pg-secondary-button" onClick={() => setPhSendRequest(null)}>Cancel</button><button className="pg-gold-button" onClick={confirmBlockchainPHSend} disabled={smartAccountBusy}>{pendingPhConfirmation?.id === phSendRequest.id ? "Verify Payment" : smartAccountBusy ? "Processing…" : "Send 20 USDT"}</button></div>
             </div>
           </div>}
           <section className="pg-gh-activity-page pg-halo-surface" data-halo="imperial-dual" aria-labelledby="pg-gh-activity-title">
@@ -754,7 +908,7 @@ export default function Dashboard({ user, onLogout }) {
                 }) : <div className="pg-gh-empty-state"><span><Icon name="calendar-check" size={24}/></span><strong>No active GH schedules</strong><p>Your two GH records will appear here after an eligible PH payment is recorded as sent.</p></div>}
                 <Pagination page={ghActivePage} total={ghActivity.length} onChange={setGhActivePage}/>
               </div> : <div className="pg-gh-history-list">
-                {ghHistory.length ? pagedGhHistory.map((row,index)=><article className="pg-gh-history-card" key={row.id || index}><span className="pg-gh-history-icon"><Icon name="check" size={18}/></span><div className="pg-gh-history-info"><strong>{row.phId || "PH record"} <span>· GH {row.sequence || "—"}</span></strong><small>PH: {row.ghUserId || "—"} · {row.ghUsername || "Member"}</small>{row.ghWallet && <small>PH Wallet: {row.ghWallet}</small>}<small>Received {formatPHDate(row.completedAt)}</small></div><span className="pg-gh-status-pill status-completed">COMPLETED</span></article>) : <div className="pg-gh-empty-state"><span><Icon name="history" size={24}/></span><strong>No completed GH yet</strong><p>Completed simulated GH records will be listed here with their matching member details.</p></div>}
+                {ghHistory.length ? pagedGhHistory.map((row,index)=><article className="pg-gh-history-card" key={row.id || index}><span className="pg-gh-history-icon"><Icon name="check" size={18}/></span><div className="pg-gh-history-info"><strong>{row.phId || "PH record"} <span>· GH {row.sequence || "—"}</span></strong><small>PH: {row.ghUserId || "—"} · {row.ghUsername || "Member"}</small>{row.ghWallet && <small>PH Wallet: {row.ghWallet}</small>}<small>Received {formatPHDate(row.completedAt)}</small></div><span className="pg-gh-status-pill status-completed">COMPLETED</span></article>) : <div className="pg-gh-empty-state"><span><Icon name="history" size={24}/></span><strong>No completed GH yet</strong><p>Completed GH records will be listed here with their matching member details.</p></div>}
                 <Pagination page={ghHistoryPage} total={ghHistory.length} onChange={setGhHistoryPage}/>
               </div>}
             </div>
@@ -764,15 +918,15 @@ export default function Dashboard({ user, onLogout }) {
         </>}
 
                 {page === "My Team" && <div className="pg-team-page">
-          <section className="pg-page-panel pg-team-overview-heading pg-halo-surface" data-halo="indigo-saffron"><div className="pg-section-heading"><div><p className="pg-eyebrow">NETWORK OVERVIEW</p><h2>My team</h2><p className="pg-subheading">Track your downline, level unlock progress and all three income categories.</p></div><button className="pg-admin-outline" onClick={loadTeamOverview}>Refresh</button></div></section>
+          <section className="pg-page-panel pg-team-overview-heading pg-halo-surface" data-halo="indigo-saffron"><div className="pg-section-heading"><div><p className="pg-eyebrow">NETWORK OVERVIEW</p><h2>My team</h2><p className="pg-subheading">Track your downline, level unlock progress and Level Income.</p></div><button className="pg-admin-outline" onClick={loadTeamOverview}>Refresh</button></div></section>
           {teamError&&<p className="pg-wallet-message" role="alert">{teamError}</p>}
           <section className="pg-page-panel pg-team-metrics-panel"><div className="pg-team-metrics">
             <article><span>DIRECT MEMBERS</span><strong>{teamOverview.team.directMembers}</strong><small>Personally referred members</small></article>
             <article><span>TOTAL DOWNLINE</span><strong>{teamOverview.team.totalMembers}</strong><small>Members across 10 levels</small></article>
             <article><span>ACTIVE MEMBERS</span><strong>{teamOverview.team.activeMembers}</strong><small>Currently active team</small></article>
             <article><span>LEVELS UNLOCKED</span><strong>{teamOverview.team.unlockedLevels}/10</strong><small>Based on active direct members</small></article>
-            <article><span>TODAY'S INCOME</span><strong>{money(teamOverview.income.today_income||0)}</strong><small>All three income types</small></article>
-            <article><span>TOTAL INCOME EARNED</span><strong>{money(teamOverview.income.total_income||0)}</strong><small>All-time ledger credits</small></article>
+            <article><span>TODAY'S LEVEL INCOME</span><strong>{money(teamOverview.income.today_income||0)}</strong><small>Level Income credits today</small></article>
+            <article><span>TOTAL LEVEL INCOME</span><strong>{money(teamOverview.income.total_income||0)}</strong><small>All-time Level Income credits</small></article>
           </div></section>
           <section className="pg-page-panel pg-working-income-panel pg-halo-surface" data-halo="saffron-dominant">
             <div className="pg-section-heading"><div><p className="pg-eyebrow">WORKING INCOME</p><h3>Working Income Withdrawal</h3><p className="pg-subheading">Every 100 USDT of eligible Working Income unlocks one GH request of 100 USDT. PH-linked Day 8 / Day 16 GH entitlements are tracked separately in GH Activity.</p></div><span className="pg-demo-tag">100 USDT / REQUEST</span></div>
@@ -791,12 +945,11 @@ export default function Dashboard({ user, onLogout }) {
             <div className="pg-pin-record-list">{ghRequests.map(row=><div className="pg-pin-record" key={row.id}><span className="pg-pin-record-icon"><Icon name="users"/></span><div><strong>{row.id}</strong><small>{new Date(row.createdAt).toLocaleString()} · {row.unmatched.toFixed(2)} USDT unmatched</small></div><span className="pg-pin-pending">{row.status}</span></div>)}</div>
           </section>
           <section className="pg-page-panel pg-team-income">
-            <div className="pg-section-heading"><div><p className="pg-eyebrow">INCOME DISTRIBUTION</p><h3>My income breakdown</h3><p className="pg-subheading">Separate totals and histories for each income category.</p></div></div>
+            <div className="pg-section-heading"><div><p className="pg-eyebrow">LEVEL INCOME</p><h3>My Level Income</h3><p className="pg-subheading">Your eligible income across the 10-level team structure.</p></div></div>
             <div className="pg-income-summary-grid">
-              {[['DIRECT_INCOME','Direct Income','5% referral commission',teamOverview.income.direct_income],['LEVEL_INCOME','Level Income','Up to 10 levels',teamOverview.income.level_income],['INCOME_ON_INCOME','Income on Income','30% / 20% / 10% generations',teamOverview.income.income_on_income]].map(([key,label,note,value])=><button type="button" className={`pg-income-summary-card ${incomeTab===key?'selected':''}`} key={key} onClick={()=>setIncomeTab(key)}><span>{label}</span><strong>{money(value||0)}</strong><small>{note}</small></button>)}
+              <article className="pg-income-summary-card selected"><span>Total Level Income</span><strong>{money(teamOverview.income.level_income||0)}</strong><small>Up to 10 levels, subject to unlock requirements</small></article>
             </div>
-            <div className="pg-income-history-tabs" role="tablist" aria-label="Income history type">{[['DIRECT_INCOME','Direct Income'],['LEVEL_INCOME','Level Income'],['INCOME_ON_INCOME','Income on Income']].map(([key,label])=><button key={key} role="tab" aria-selected={incomeTab===key} className={incomeTab===key?'active':''} onClick={()=>{setIncomeTab(key);setIncomeHistoryPage(1);}}>{label}</button>)}</div>
-            <div className="pg-income-history-list">{filteredIncomeHistory.length?pagedIncomeHistory.map(row=><article className="pg-income-history-row" key={row.id}><div><strong>{incomeTab==='DIRECT_INCOME'?'Direct commission':incomeTab==='LEVEL_INCOME'?`Level ${row.metadata?.level||'—'} commission`:`Generation ${row.metadata?.generation||'—'} commission`}</strong><small>{row.metadata?.sourceMemberName||row.metadata?.sourceMemberId||row.source_reference||'Income activity'} · {formatPHDate(row.earned_at)}</small><small>{row.status.toUpperCase()} {row.metadata?.rate!=null?` · ${row.metadata.rate}%`:''}</small></div><b>{money(row.amount)}</b></article>):<div className="pg-empty-state"><span><Icon name="clock" size={25}/></span><b>No {incomeTab==='DIRECT_INCOME'?'Direct Income':incomeTab==='LEVEL_INCOME'?'Level Income':'Income on Income'} records yet</b><p>When an eligible commission is credited, its details will appear here.</p></div>}<Pagination page={incomeHistoryPage} total={filteredIncomeHistory.length} onChange={setIncomeHistoryPage}/></div>
+            <div className="pg-income-history-list">{filteredIncomeHistory.length?pagedIncomeHistory.map(row=><article className="pg-income-history-row" key={row.id}><div><strong>{`Level ${row.metadata?.level||'—'} commission`}</strong><small>{row.metadata?.sourceMemberName||row.metadata?.sourceMemberId||row.source_reference||'Income activity'} · {formatPHDate(row.earned_at)}</small><small>{row.status.toUpperCase()} {row.metadata?.rate!=null?` · ${row.metadata.rate}%`:''}</small></div><b>{money(row.amount)}</b></article>):<div className="pg-empty-state"><span><Icon name="clock" size={25}/></span><b>No Level Income records yet</b><p>When eligible Level Income is credited, its details will appear here.</p></div>}<Pagination page={incomeHistoryPage} total={filteredIncomeHistory.length} onChange={setIncomeHistoryPage}/></div>
           </section>
           <section className="pg-page-panel pg-team-levels">
             <div className="pg-section-heading"><div><p className="pg-eyebrow">10-LEVEL NETWORK</p><h3>Team Chart</h3></div></div>
@@ -924,8 +1077,8 @@ export default function Dashboard({ user, onLogout }) {
 
       {drawerOpen && <div className="pg-drawer-backdrop" onClick={()=>setDrawerOpen(false)}><aside className="pg-drawer" onClick={e=>e.stopPropagation()}><div className="pg-drawer-head"><div><p className="pg-eyebrow">QUICK MENU</p><h2>More options</h2></div><button className="pg-icon-button" onClick={()=>setDrawerOpen(false)} aria-label="Close menu"><Icon name="close"/></button></div>{[["settings","Settings"],["help","Help & Support"],["shield","Privacy Policy"],["help","Terms & Conditions"]].map(([icon,label])=><button className="pg-drawer-link" key={label} onClick={()=>setDrawerOpen(false)}><Icon name={icon}/><span>{label}</span><Icon name="arrow" size={16}/></button>)}<button className="pg-drawer-link pg-logout-link" onClick={()=>{setDrawerOpen(false); if (onLogout) onLogout(); else window.location.reload();}}><Icon name="logout"/><span>Logout</span><Icon name="arrow" size={16}/></button><div className="pg-drawer-foot">PEERGOLD <span>•</span> UI CONCEPT 01</div></aside></div>}
       <footer className="pg-footer-note">PEERGOLD UI CONCEPT · PRACTICE ENVIRONMENT</footer>
-      {phRequestSuccess && <div className="pg-modal-backdrop pg-success-backdrop" onClick={()=>setPhRequestSuccess(null)}><div className="pg-success-modal" role="dialog" aria-modal="true" aria-labelledby="pg-ph-success-title" onClick={e=>e.stopPropagation()}><div className="pg-success-mark"><Icon name="check" size={36}/></div><p className="pg-eyebrow">PROVIDE HELP · REQUEST CONFIRMATION</p><h2 id="pg-ph-success-title">PH Successfully Requested!</h2><p>{phRequestSuccess.message}</p><div className="pg-success-details"><span>Requests submitted <b>{phRequestSuccess.quantity}</b></span>{phRequestSuccess.requestId&&<span>First request ID <b>{phRequestSuccess.requestId}</b></span>}<span>Next step <b>Link Swap Assignment</b></span></div><span className="pg-success-practice-tag">PRACTICE SIMULATION</span><button className="pg-gold-button" onClick={()=>setPhRequestSuccess(null)}>Continue</button></div></div>}
-      {phPaymentSuccess && <div className="pg-modal-backdrop pg-success-backdrop" onClick={()=>setPhPaymentSuccess(null)}><div className="pg-success-modal pg-ph-payment-success-modal" role="dialog" aria-modal="true" aria-labelledby="pg-ph-payment-success-title" onClick={e=>e.stopPropagation()}><div className="pg-success-mark"><Icon name="check" size={36}/></div><p className="pg-eyebrow">PH PAYMENT · PRACTICE SIMULATION</p><h2 id="pg-ph-payment-success-title">PH Payment Successfully Recorded!</h2><p>{phPaymentSuccess.message}</p><div className="pg-success-details"><span>PH amount <b>{money(phPaymentSuccess.amount)}</b></span><span>First GH entitlement <b>Day 8</b></span><span>Second GH entitlement <b>Day 16</b></span></div><span className="pg-success-practice-tag">SIMULATOR MODE · NO BLOCKCHAIN TRANSFER</span><button className="pg-gold-button" onClick={()=>setPhPaymentSuccess(null)}>Continue</button></div></div>}
+      {phRequestSuccess && <div className="pg-modal-backdrop pg-success-backdrop" onClick={()=>setPhRequestSuccess(null)}><div className="pg-success-modal" role="dialog" aria-modal="true" aria-labelledby="pg-ph-success-title" onClick={e=>e.stopPropagation()}><div className="pg-success-mark"><Icon name="check" size={36}/></div><p className="pg-eyebrow">PROVIDE HELP · REQUEST CONFIRMATION</p><h2 id="pg-ph-success-title">PH Successfully Requested!</h2><p>{phRequestSuccess.message}</p><div className="pg-success-details"><span>Requests submitted <b>{phRequestSuccess.quantity}</b></span>{phRequestSuccess.requestId&&<span>First request ID <b>{phRequestSuccess.requestId}</b></span>}<span>Next step <b>Link Swap Assignment</b></span></div><span className="pg-success-practice-tag">BNB TESTNET · 20 USDT PH</span><button className="pg-gold-button" onClick={()=>setPhRequestSuccess(null)}>Continue</button></div></div>}
+      {phPaymentSuccess && <div className="pg-modal-backdrop pg-success-backdrop" onClick={()=>setPhPaymentSuccess(null)}><div className="pg-success-modal pg-ph-payment-success-modal" role="dialog" aria-modal="true" aria-labelledby="pg-ph-payment-success-title" onClick={e=>e.stopPropagation()}><div className="pg-success-mark"><Icon name="check" size={36}/></div><p className="pg-eyebrow">PH PAYMENT · BNB TESTNET</p><h2 id="pg-ph-payment-success-title">PH Payment Successfully Recorded!</h2><p>{phPaymentSuccess.message}</p><div className="pg-success-details"><span>PH amount <b>{money(phPaymentSuccess.amount)}</b></span><span>First GH entitlement <b>Day 8</b></span><span>Second GH entitlement <b>Day 16</b></span></div><span className="pg-success-practice-tag">BNB TESTNET · BLOCKCHAIN VERIFIED</span><button className="pg-gold-button" onClick={()=>setPhPaymentSuccess(null)}>Continue</button></div></div>}
     </div>
   );
 }

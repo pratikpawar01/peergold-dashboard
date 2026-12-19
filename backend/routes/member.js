@@ -5,6 +5,7 @@ const { requireAuth } = require('../auth');
 const { generateId } = require('../idGenerator');
 const { recordCompletedPhIncome } = require('../services/commissionEngine');
 const { sweepExpiredLinks } = require('../services/linkSwap');
+const blockchain = require('../services/peergoldBlockchain');
 const router = express.Router();
 
 router.use(requireAuth);
@@ -56,31 +57,36 @@ router.get('/team-overview', async (req,res,next)=>{
     const [team, income] = await Promise.all([
       pool.query(`
         WITH RECURSIVE downline AS (
-          SELECT m.id,m.full_name,m.email,m.user_code,m.referral_code,m.sponsor_code,m.status,m.created_at,
+          SELECT m.id,m.full_name,m.email,m.wallet_address,m.user_code,m.referral_code,m.sponsor_code,m.status,m.created_at,
                  1 AS level, ARRAY[m.id] AS path
           FROM members m
           JOIN members root ON root.id=$1 AND m.sponsor_code=root.referral_code
           UNION ALL
-          SELECT child.id,child.full_name,child.email,child.user_code,child.referral_code,child.sponsor_code,
+          SELECT child.id,child.full_name,child.email,child.wallet_address,child.user_code,child.referral_code,child.sponsor_code,
                  child.status,child.created_at,parent.level+1,parent.path || child.id
           FROM members child
           JOIN downline parent ON child.sponsor_code=parent.referral_code
           WHERE parent.level < 10 AND child.id <> ALL(parent.path)
         )
-        SELECT d.id,d.full_name,d.email,COALESCE(NULLIF(d.user_code,''),d.referral_code) AS user_id,
+        SELECT d.id,d.full_name,d.email,COALESCE(d.wallet_address,'') AS wallet_address,
+               COALESCE(NULLIF(d.user_code,''),d.referral_code) AS user_id,
                d.status,d.created_at,d.level,
                COALESCE(inv.total_investment,0)::numeric AS total_investment,
                COALESCE(ph.total_ph,0)::numeric AS total_ph,
+               COALESCE(ph.ph_qty,0)::integer AS ph_qty,
                COALESCE(ph.latest_ph_status,'No PH') AS ph_status,
-               COALESCE(li.level_income,0)::numeric AS level_income
+               COALESCE(li.level_income,0)::numeric AS level_income,
+               COALESCE(pins.pin_holding,0)::integer AS pin_holding
         FROM downline d
         LEFT JOIN LATERAL (
           SELECT SUM(amount) AS total_investment FROM ph_requests
           WHERE member_id=d.id AND status NOT IN ('Not Requested','REJECTED','Rejected','CANCELLED','Cancelled','EXPIRED')
         ) inv ON TRUE
         LEFT JOIN LATERAL (
-          SELECT SUM(amount) FILTER (WHERE payment_sent_at IS NOT NULL OR status IN ('Completed','COMPLETED','Payment Sent','SUCCESSFUL')) AS total_ph,
-                 (ARRAY_AGG(status ORDER BY created_at DESC))[1] AS latest_ph_status
+          SELECT
+            SUM(amount) FILTER (WHERE payment_sent_at IS NOT NULL OR status IN ('Completed','COMPLETED','Payment Sent','SUCCESSFUL')) AS total_ph,
+            COUNT(*) FILTER (WHERE payment_sent_at IS NOT NULL OR status IN ('Completed','COMPLETED','Payment Sent','SUCCESSFUL')) AS ph_qty,
+            (ARRAY_AGG(status ORDER BY created_at DESC))[1] AS latest_ph_status
           FROM ph_requests WHERE member_id=d.id
         ) ph ON TRUE
         LEFT JOIN LATERAL (
@@ -88,25 +94,34 @@ router.get('/team-overview', async (req,res,next)=>{
           WHERE member_id=d.id AND source_type='LEVEL_INCOME'
             AND metadata->>'sourceMemberId'=d.id::text AND status<>'reversed'
         ) li ON TRUE
+        LEFT JOIN LATERAL (
+          SELECT COUNT(*)::integer AS pin_holding
+          FROM (
+            SELECT DISTINCT ON (pin_id) pin_id,event_type
+            FROM pin_wallet_ledger
+            WHERE member_id=d.id
+            ORDER BY pin_id,created_at DESC,id DESC
+          ) current_pins
+          WHERE event_type IN ('PURCHASED','TRANSFER_IN')
+        ) pins ON TRUE
         ORDER BY d.level,d.created_at DESC
       `,[memberId]),
       pool.query(`
         SELECT
           COALESCE(SUM(amount),0)::numeric AS total_income,
           COALESCE(SUM(amount) FILTER (WHERE (earned_at AT TIME ZONE 'Asia/Kolkata')::date=(NOW() AT TIME ZONE 'Asia/Kolkata')::date),0)::numeric AS today_income,
-          COALESCE(SUM(amount) FILTER (WHERE source_type='DIRECT_INCOME'),0)::numeric AS direct_income,
-          COALESCE(SUM(amount) FILTER (WHERE source_type='LEVEL_INCOME'),0)::numeric AS level_income,
-          COALESCE(SUM(amount) FILTER (WHERE source_type='INCOME_ON_INCOME'),0)::numeric AS income_on_income
-        FROM member_income_ledger WHERE member_id=$1 AND status<>'reversed'
+          COALESCE(SUM(amount),0)::numeric AS level_income
+        FROM member_income_ledger
+        WHERE member_id=$1 AND source_type='LEVEL_INCOME' AND status<>'reversed'
       `,[memberId])
     ]);
-    const members=team.rows.map(r=>({...r,level:Number(r.level),total_investment:Number(r.total_investment),total_ph:Number(r.total_ph),level_income:Number(r.level_income)}));
+    const members=team.rows.map(r=>({...r,level:Number(r.level),total_investment:Number(r.total_investment),total_ph:Number(r.total_ph),ph_qty:Number(r.ph_qty),level_income:Number(r.level_income),pin_holding:Number(r.pin_holding)}));
     const levels=Array.from({length:10},(_,i)=>{
       const level=i+1, rows=members.filter(m=>m.level===level);
       const required=Number(settings.levelUnlockDirects?.[i] ?? level);
       const directCount=members.filter(m=>m.level===1 && m.status==='active' && Number(m.total_ph)>0).length;
       const unlocked=directCount>=required;
-      return {level,requiredActiveDirects:required,unlocked,memberCount:rows.length,activeMembers:rows.filter(m=>m.status==='active').length,totalInvestment:rows.reduce((s,m)=>s+m.total_investment,0),levelIncome:rows.reduce((s,m)=>s+m.level_income,0),members:rows};
+      return {level,requiredActiveDirects:required,unlocked,memberCount:rows.length,activeMembers:rows.filter(m=>m.status==='active').length,totalInvestment:rows.reduce((s,m)=>s+m.total_investment,0),totalPHQty:rows.reduce((s,m)=>s+m.ph_qty,0),totalPH:rows.reduce((s,m)=>s+m.total_ph,0),levelIncome:rows.reduce((s,m)=>s+m.level_income,0),members:rows};
     });
     const totals=income.rows[0]||{};
     const working=await pool.query(`SELECT
@@ -114,6 +129,11 @@ router.get('/team-overview', async (req,res,next)=>{
       COALESCE((SELECT SUM(requested_amount) FROM gh_requests WHERE member_id=$1 AND gh_type='WORKING_INCOME' AND status<>'CANCELLED'),0)::numeric AS requested`,[memberId]);
     const workingIncome={earned:Number(working.rows[0].earned),used:Number(working.rows[0].requested),available:Math.max(0,Number(working.rows[0].earned)-Number(working.rows[0].requested))};
     workingIncome.eligibleRequests=Math.floor((workingIncome.available+0.000001)/100);
+    const workingHistory = await pool.query(`SELECT id,requested_amount,status,created_at,
+      NULLIF(metadata->>'receiverConfirmedAt','') AS received_at,
+      COALESCE(NULLIF(metadata->>'transactionHash',''),NULLIF(metadata->>'txHash',''),NULLIF(metadata->>'tx_hash','')) AS tx_hash
+      FROM gh_requests WHERE member_id=$1 AND gh_type='WORKING_INCOME' ORDER BY created_at DESC,id DESC LIMIT 500`,[memberId]);
+    workingIncome.history = workingHistory.rows.map(row=>({...row,requested_amount:Number(row.requested_amount)}));
     res.json({success:true,workingIncome,team:{members,levels,totalMembers:members.length,directMembers:members.filter(m=>m.level===1).length,activeDirectMembers:members.filter(m=>m.level===1 && m.status==='active').length,activeMembers:members.filter(m=>m.status==='active').length,unlockedLevels:levels.filter(l=>l.unlocked).length},income:Object.fromEntries(Object.entries(totals).map(([k,v])=>[k,Number(v||0)])),levelUnlockDirects:settings.levelUnlockDirects||[1,2,3,4,5,6,7,8,9,10]});
   } catch(error){next(error);}
 });
@@ -121,10 +141,11 @@ router.get('/team-overview', async (req,res,next)=>{
 router.get('/income-history', async(req,res,next)=>{
   try{
     const result=await pool.query(`SELECT id,source_type,source_reference,amount,status,earned_at,claimed_at,metadata
-      FROM member_income_ledger WHERE member_id=$1 AND status<>'reversed' ORDER BY earned_at DESC,id DESC LIMIT 1000`,[req.auth.sub]);
-    const rows=result.rows.map(row=>({...row,amount:Number(row.amount),incomeType:(String(row.source_type||'').toUpperCase().replace(/[^A-Z_]/g,''))}));
-    const types=['DIRECT_INCOME','LEVEL_INCOME','INCOME_ON_INCOME'];
-    const summary=Object.fromEntries(types.map(type=>[type,rows.filter(row=>row.incomeType===type).reduce((acc,row)=>acc+row.amount,0)]));
+      FROM member_income_ledger
+      WHERE member_id=$1 AND source_type='LEVEL_INCOME' AND status<>'reversed'
+      ORDER BY earned_at DESC,id DESC LIMIT 1000`,[req.auth.sub]);
+    const rows=result.rows.map(row=>({...row,amount:Number(row.amount),incomeType:'LEVEL_INCOME'}));
+    const summary={LEVEL_INCOME:rows.reduce((acc,row)=>acc+row.amount,0)};
     res.json({success:true,history:rows,summary});
   }catch(error){next(error);}
 });
@@ -202,7 +223,7 @@ router.get('/activity', async (req, res, next) => {
                          g.gh_type,g.member_name AS gh_member_name,
                          CASE WHEN sw.id IS NOT NULL THEN CASE WHEN COALESCE(sw.full_name,'') ~* '^System ID:' THEN 'PEERGOLD Receiver' ELSE COALESCE(NULLIF(sw.full_name,''),'PEERGOLD Receiver') END ELSE COALESCE(NULLIF(m.full_name,''),NULLIF(g.member_name,''),'Member') END AS receiver_name,
                          COALESCE(NULLIF(m.user_code,''),NULLIF(m.referral_code,''),NULLIF(sw.public_uid,''),g.system_id,'—') AS receiver_user_id,
-                         COALESCE(NULLIF(m.wallet_address,''),NULLIF(g.wallet_address,''),sw.wallet_address,'') AS receiver_wallet
+                         COALESCE(NULLIF(m.wallet_address,''),m.verified_wallet_address,NULLIF(g.wallet_address,''),sw.wallet_address,'') AS receiver_wallet
                   FROM help_links l
                   LEFT JOIN gh_requests g ON g.id=l.gh_id
                   LEFT JOIN members m ON m.id=l.receiver_id
@@ -249,7 +270,7 @@ router.get('/activity', async (req, res, next) => {
           COALESCE(jsonb_agg(jsonb_build_object(
             'ghUserId',COALESCE(NULLIF(gm.user_code,''),NULLIF(gm.referral_code,''),NULLIF(sw.public_uid,''),g.system_id,'—'),
             'ghFullName',CASE WHEN sw.id IS NOT NULL THEN CASE WHEN COALESCE(sw.full_name,'') ~* '^System ID:' THEN 'PEERGOLD Receiver' ELSE COALESCE(NULLIF(sw.full_name,''),'PEERGOLD Receiver') END ELSE COALESCE(NULLIF(gm.full_name,''),NULLIF(g.member_name,''),'Member') END,
-            'walletAddress',COALESCE(NULLIF(gm.wallet_address,''),NULLIF(g.wallet_address,''),sw.wallet_address,'')
+            'walletAddress',COALESCE(NULLIF(gm.wallet_address,''),gm.verified_wallet_address,NULLIF(g.wallet_address,''),sw.wallet_address,'')
           )) FILTER (WHERE l.id IS NOT NULL),'[]'::jsonb) AS gh_recipients
         FROM ph_requests p
         LEFT JOIN help_links l ON l.ph_id=p.id AND l.status IN ('PENDING','SLIP_UPLOADED','CONFIRMED')
@@ -314,7 +335,7 @@ router.post('/pins', async (req, res, next) => {
       await client.query(`INSERT INTO pin_purchases(id,member_id,quantity,amount,status,purchase_order_id,metadata)
         VALUES($1,$2,1,$3,'AVAILABLE',$4,$5::jsonb)`,[pinId,req.auth.sub,unitPrice,purchaseOrderId,JSON.stringify({practiceMode:true,unitPrice,purchaseOrderId})]);
       await client.query(`INSERT INTO ph_requests(id,member_id,member_name,amount,status,metadata)
-        SELECT $1,id,full_name,100,'Not Requested',$3::jsonb FROM members WHERE id=$2`,[phId,req.auth.sub,JSON.stringify({practiceMode:true,pinId,purchaseOrderId})]);
+        SELECT $1,id,full_name,20,'Not Requested',$3::jsonb FROM members WHERE id=$2`,[phId,req.auth.sub,JSON.stringify({practiceMode:true,pinId,purchaseOrderId})]);
       await client.query(`INSERT INTO pin_wallet_ledger(pin_id,member_id,event_type,reference_id,metadata) VALUES($1,$2,'PURCHASED',$3,$4::jsonb)`,[pinId,req.auth.sub,purchaseOrderId,JSON.stringify({practiceMode:true})]);
       created.push({id:pinId,phId,status:'AVAILABLE'});
     }
@@ -360,7 +381,7 @@ router.post('/ph-requests/request-batch', async (req,res,next)=>{
       await client.query(`INSERT INTO pin_wallet_ledger(pin_id,member_id,event_type,reference_id) VALUES($1,$2,'PH_ALLOCATED',$3)`,[item.pin_id,req.auth.sub,item.ph_id]);
       const request=await client.query(`UPDATE ph_requests
         SET status='Approved',approved_at=NOW(),unmatched_balance=amount,created_at=NOW(),
-            metadata=metadata || jsonb_build_object('memberSubmitted',true,'practiceMode',true,'submittedAt',NOW(),'autoConfirmed',true,'queueReleasedAt',NOW())
+            metadata=metadata || jsonb_build_object('memberSubmitted',true,'practiceMode',false,'blockchainMode',true,'submittedAt',NOW(),'autoConfirmed',true,'queueReleasedAt',NOW())
         WHERE id=$1 AND member_id=$2 AND status='Not Requested'
         RETURNING id,status,amount,created_at,metadata`,[item.ph_id,req.auth.sub]);
       if(!request.rowCount) throw fail('A selected PH record is no longer available. Refresh and try again.',409);
@@ -390,77 +411,130 @@ router.post('/ph-requests/:id/request', async (req,res,next)=>{
     if(!pin.rowCount) throw fail('This PIN is not available for a PH request.',409);
     await client.query(`INSERT INTO pin_wallet_ledger(pin_id,member_id,event_type,reference_id) VALUES($1,$2,'PH_ALLOCATED',$3)`,[pinId,req.auth.sub,req.params.id]);
     const result=await client.query(`UPDATE ph_requests SET status='Approved',approved_at=NOW(),unmatched_balance=amount,created_at=NOW(),
-      metadata=metadata || jsonb_build_object('memberSubmitted',true,'practiceMode',true,'submittedAt',NOW(),'autoConfirmed',true,'queueReleasedAt',NOW())
+      metadata=metadata || jsonb_build_object('memberSubmitted',true,'practiceMode',false,'blockchainMode',true,'submittedAt',NOW(),'autoConfirmed',true,'queueReleasedAt',NOW())
       WHERE id=$1 RETURNING id,status,amount,created_at`,[req.params.id]);
     await client.query('COMMIT');
     res.json({success:true,request:result.rows[0],message:'PH request confirmed automatically and released to Link Swap assignment.'});
   }catch(error){try{await client.query('ROLLBACK')}catch(_){} next(error);}finally{client.release();}
 });
 
-// Practice payment action: records a simulated user-side PH payment only after
-// complete link assignment and before the server-side 24-hour deadline.
-router.post('/ph-requests/:id/payment-sent', async (req,res,next)=>{
-  
-  const client=await pool.connect();
-  try{ await client.query('BEGIN');
-    const locked=await client.query(`SELECT id,member_id,amount,status,metadata,ph_payment_deadline_at,payment_sent_at,(ph_payment_deadline_at > NOW()) AS deadline_active FROM ph_requests WHERE id=$1 AND member_id=$2 FOR UPDATE`,[req.params.id,req.auth.sub]);
-    const ph=locked.rows[0];
-    if(!ph) throw fail('PH request not found.',404);
-    if(ph.payment_sent_at){await client.query('COMMIT');return res.json({success:true,message:'PH payment was already recorded.'});}
-    if(!ph.ph_payment_deadline_at) throw fail('Recipient details are not fully assigned yet.');
-    if(!ph.deadline_active){
-      await client.query(`UPDATE ph_requests SET status='EXPIRED',expired_at=NOW(),unmatched_balance=0 WHERE id=$1`,[ph.id]);
-      if(ph.metadata?.pinId){await client.query(`UPDATE pin_purchases SET status='BURNED' WHERE id=$1 AND member_id=$2`,[ph.metadata.pinId,req.auth.sub]);await client.query(`INSERT INTO pin_wallet_ledger(pin_id,member_id,event_type,reference_id) SELECT $1,$2,'BURNED',$3 WHERE NOT EXISTS(SELECT 1 FROM pin_wallet_ledger WHERE pin_id=$1 AND event_type='BURNED')`,[ph.metadata.pinId,req.auth.sub,ph.id]);}
-      // Keep active link rows for the expiry sweep so each reserved GH amount is released and re-queued.
-      await client.query('COMMIT'); return res.status(409).json({success:false,message:'PH payment window expired. The PIN has been burned.'});
+// Legacy simulator endpoint is intentionally disabled. PH completion now requires
+// a real BNB Testnet receipt verified by the blockchain service below.
+router.post('/ph-requests/:id/payment-sent', async (_req,res)=>{
+  return res.status(410).json({success:false,code:'BLOCKCHAIN_PAYMENT_REQUIRED',message:'Simulated PH completion is disabled. Use the on-chain Send 20 USDT flow.'});
+});
+
+// Prepare a short-lived EIP-712 authorization for the exact two 10 mUSDT recipients.
+router.post('/ph-requests/:id/prepare-payment', async (req,res,next)=>{
+  try {
+    const phResult = await pool.query(`SELECT id,member_id,amount,status,ph_payment_deadline_at,payment_sent_at
+      FROM ph_requests WHERE id=$1 AND member_id=$2`, [req.params.id, req.auth.sub]);
+    const ph = phResult.rows[0];
+    if (!ph) throw fail('PH request not found.',404);
+    if (ph.payment_sent_at) throw fail('This PH request has already been paid.',409);
+    if (Math.abs(Number(ph.amount)-20) > 0.000001) throw fail('This PH request is not a 20 USDT PH record. Refresh and contact support.',409);
+    if (!ph.ph_payment_deadline_at || new Date(ph.ph_payment_deadline_at).getTime() <= Date.now()) throw fail('PH payment window is missing or expired.',409);
+
+    const member = await pool.query(`SELECT verified_wallet_address,peergold_account_address
+      FROM members WHERE id=$1 AND status='active'`, [req.auth.sub]);
+    const ownerAddress = String(member.rows[0]?.verified_wallet_address || '').trim();
+    const accountAddress = String(member.rows[0]?.peergold_account_address || '').trim();
+    if (!ownerAddress || ownerAddress.toLowerCase() !== String(req.verifiedWalletAddress).toLowerCase()) throw fail('Verified wallet does not match the PH account owner.',403);
+    if (!accountAddress) throw fail('Your individual PEERGOLD smart account has not been created yet.',409);
+
+    const links = await pool.query(`SELECT l.id,l.amount,l.status,
+        COALESCE(NULLIF(m.wallet_address,''),m.verified_wallet_address,NULLIF(g.wallet_address,''),sw.wallet_address,'') AS recipient_wallet
+      FROM help_links l
+      LEFT JOIN gh_requests g ON g.id=l.gh_id
+      LEFT JOIN members m ON m.id=l.receiver_id
+      LEFT JOIN system_wallet_profiles sw ON sw.id=l.system_wallet_profile_id
+      WHERE l.ph_id=$1 AND l.status IN ('PENDING','SLIP_UPLOADED','CONFIRMED')
+      ORDER BY l.created_at ASC,l.id ASC`, [ph.id]);
+    const activeLinks = links.rows.filter(row => Number(row.amount) > 0);
+    const assignedTotal = activeLinks.reduce((sum,row)=>sum+Number(row.amount),0);
+    if (Math.abs(assignedTotal-20)>0.000001) throw fail('The complete 20 USDT PH amount has not been assigned yet.',409);
+    if (activeLinks.some(row => !/^0x[a-fA-F0-9]{40}$/.test(String(row.recipient_wallet||'')))) throw fail('One or more assigned GH wallet addresses are missing or invalid.',409);
+
+    let recipientA, recipientB;
+    if (activeLinks.length === 1 && Math.abs(Number(activeLinks[0].amount)-20)<0.000001) {
+      recipientA = activeLinks[0].recipient_wallet;
+      recipientB = activeLinks[0].recipient_wallet;
+    } else if (activeLinks.length === 2 && activeLinks.every(row => Math.abs(Number(row.amount)-10)<0.000001)) {
+      recipientA = activeLinks[0].recipient_wallet;
+      recipientB = activeLinks[1].recipient_wallet;
+    } else {
+      throw fail('PH assignment must be either one 20 USDT GH wallet or two 10 USDT GH wallets.',409);
     }
-    const links=await client.query(`SELECT id,amount FROM help_links WHERE ph_id=$1 AND status='PENDING' FOR UPDATE`,[ph.id]);
-    const assigned=await client.query(`SELECT COALESCE(SUM(amount),0)::numeric AS total FROM help_links WHERE ph_id=$1 AND status IN ('PENDING','SLIP_UPLOADED','CONFIRMED')`,[ph.id]);
-    if(Number(assigned.rows[0].total)<Number(ph.amount)) throw fail('The full PH amount has not been assigned yet.');
-    if(links.rowCount===0) throw fail('No active recipient link is available.');
-    await client.query(`UPDATE help_links SET status='SLIP_UPLOADED',updated_at=NOW() WHERE ph_id=$1 AND status='PENDING'`,[ph.id]);
-    const sent=await client.query(`UPDATE ph_requests SET payment_sent_at=NOW(),status='Completed',payment_tx_hash=NULL,
-      metadata=metadata || jsonb_build_object('practiceMode',true,'simulatedPayment',true,'simulatedAmount',amount,'simulatedPaymentSentAt',NOW(),'paymentSubmittedByMember',true)
-      WHERE id=$1 AND payment_sent_at IS NULL RETURNING payment_sent_at,amount`,[ph.id]);
-    if(!sent.rowCount) throw fail('PH payment could not be recorded. Refresh and check its status.',409);
-    const memberResult = await client.query('SELECT full_name FROM members WHERE id=$1', [ph.member_id]);
-    await recordCompletedPhIncome(client, {
-      phId: ph.id,
-      memberId: ph.member_id,
-      phAmount: sent.rows[0].amount,
-      memberName: memberResult.rows[0]?.full_name || ''
-    });
+
+    const deadline = Math.min(Math.floor(new Date(ph.ph_payment_deadline_at).getTime()/1000), Math.floor(Date.now()/1000)+300);
+    const signed = await blockchain.signPHAuthorization({accountAddress,ownerAddress,phRequestId:ph.id,recipientA,recipientB,deadline});
+    res.json({success:true,phRequestId:ph.id,phRequestBytes32:signed.phRequestBytes32,accountAddress,tokenAddress:blockchain.config().tokenAddress,ownerAddress,recipientA,recipientB,amount:20,amountPerRecipient:10,deadline,signature:signed.signature,expiresAt:new Date(deadline*1000).toISOString()});
+  } catch(error) { next(error); }
+});
+
+// Verify the actual transaction on-chain before updating PEERGOLD's PH ledger.
+router.post('/ph-requests/:id/confirm-payment', async (req,res,next)=>{
+  const client = await pool.connect();
+  try {
+    const txHash = String(req.body?.txHash || '').trim();
+    if (!/^0x[0-9a-fA-F]{64}$/.test(txHash)) throw fail('A valid BNB Testnet transaction hash is required.');
+    await client.query('BEGIN');
+    const locked = await client.query(`SELECT id,member_id,member_name,amount,status,metadata,ph_payment_deadline_at,payment_sent_at
+      FROM ph_requests WHERE id=$1::varchar(80) AND member_id=$2::uuid FOR UPDATE`, [req.params.id,req.auth.sub]);
+    const ph = locked.rows[0];
+    if (!ph) throw fail('PH request not found.',404);
+    if (ph.payment_sent_at) {
+      if (String((await client.query('SELECT payment_tx_hash FROM ph_requests WHERE id=$1::varchar(80)',[ph.id])).rows[0]?.payment_tx_hash||'').toLowerCase()===txHash.toLowerCase()) {
+        await client.query('COMMIT');
+        return res.json({success:true,alreadyConfirmed:true,txHash,message:'This PH transaction was already verified.'});
+      }
+      throw fail('This PH request has already been completed with another transaction.',409);
+    }
+    if (Math.abs(Number(ph.amount)-20)>0.000001) throw fail('Only 20 USDT PH requests can be confirmed through this flow.',409);
+    // Do not reject delayed backend reconciliation solely because the off-chain payment window has elapsed.
+    // verifyPHTransaction below independently verifies the successful on-chain execution and signed PH reference.
+    const member = await client.query('SELECT verified_wallet_address,peergold_account_address FROM members WHERE id=$1::uuid AND status=\'active\'', [req.auth.sub]);
+    const ownerAddress = member.rows[0]?.verified_wallet_address;
+    const accountAddress = member.rows[0]?.peergold_account_address;
+    if (!ownerAddress || ownerAddress.toLowerCase()!==String(req.verifiedWalletAddress).toLowerCase() || !accountAddress) throw fail('Verified wallet or individual smart account is missing.',403);
+    const links = await client.query(`SELECT l.amount,COALESCE(NULLIF(m.wallet_address,''),m.verified_wallet_address,NULLIF(g.wallet_address,''),sw.wallet_address,'') AS recipient_wallet
+      FROM help_links l LEFT JOIN gh_requests g ON g.id=l.gh_id LEFT JOIN members m ON m.id=l.receiver_id
+      LEFT JOIN system_wallet_profiles sw ON sw.id=l.system_wallet_profile_id
+      WHERE l.ph_id=$1::varchar(80) AND l.status IN ('PENDING','SLIP_UPLOADED','CONFIRMED') ORDER BY l.created_at ASC,l.id ASC`,[ph.id]);
+    const activeLinks=links.rows.filter(row=>Number(row.amount)>0);
+    let recipientA,recipientB;
+    if(activeLinks.length===1 && Math.abs(Number(activeLinks[0].amount)-20)<0.000001) recipientA=recipientB=activeLinks[0].recipient_wallet;
+    else if(activeLinks.length===2 && activeLinks.every(row=>Math.abs(Number(row.amount)-10)<0.000001)){recipientA=activeLinks[0].recipient_wallet;recipientB=activeLinks[1].recipient_wallet;}
+    else throw fail('Current GH assignment is not a valid two-part 20 USDT PH allocation.',409);
+    const phRequestBytes32 = require('ethers').keccak256(require('ethers').toUtf8Bytes(String(ph.id)));
+    const verified = await blockchain.verifyPHTransaction({txHash,accountAddress,ownerAddress,phRequestBytes32,recipientA,recipientB});
+    const sent = await client.query(`UPDATE ph_requests SET payment_sent_at=NOW(),status='Completed',payment_tx_hash=$2,
+      metadata=metadata || jsonb_build_object('blockchainMode',true,'practiceMode',false,'paymentSubmittedByMember',true,'verifiedChainId',97,'verifiedBlockNumber',$3::bigint)
+      WHERE id=$1::varchar(80) AND payment_sent_at IS NULL RETURNING payment_sent_at,amount`,[ph.id,verified.transactionHash,verified.blockNumber]);
+    if(!sent.rowCount) throw fail('PH payment status changed during verification. Refresh and check history.',409);
+    await client.query(`UPDATE help_links SET status='CONFIRMED',updated_at=NOW() WHERE ph_id=$1::varchar(80) AND status IN ('PENDING','SLIP_UPLOADED')`,[ph.id]);
+    await client.query(`INSERT INTO link_swap_logs(actor_email,action,link_id,details)
+      SELECT $1::varchar(254),'ONCHAIN_PH_PAYMENT_VERIFIED',l.id,jsonb_build_object('phId',$2::varchar(80),'txHash',$3::text,'chainId',97,'amount',20)
+      FROM help_links l WHERE l.ph_id=$2::varchar(80) AND l.status='CONFIRMED'`,[req.auth.email||'member',ph.id,verified.transactionHash]);
+    await require('../services/commissionEngine').recordCompletedPhIncome(client,{phId:ph.id,memberId:ph.member_id,phAmount:sent.rows[0].amount,memberName:ph.member_name||''});
     if(ph.metadata?.pinId){
-      await client.query(`UPDATE pin_purchases SET status='CONSUMED' WHERE id=$1 AND member_id=$2`,[ph.metadata.pinId,req.auth.sub]);
-      await client.query(`INSERT INTO pin_wallet_ledger(pin_id,member_id,event_type,reference_id) VALUES($1,$2,'USED',$3)`,[ph.metadata.pinId,req.auth.sub,ph.id]);
+      await client.query(`UPDATE pin_purchases SET status='CONSUMED' WHERE id=$1::varchar(80) AND member_id=$2::uuid`,[ph.metadata.pinId,req.auth.sub]);
+      await client.query(`INSERT INTO pin_wallet_ledger(pin_id,member_id,event_type,reference_id) SELECT $1::varchar(80),$2::uuid,'USED',$3::varchar(80) WHERE NOT EXISTS(SELECT 1 FROM pin_wallet_ledger WHERE pin_id=$1::varchar(80) AND event_type='USED' AND reference_id=$3::varchar(80))`,[ph.metadata.pinId,req.auth.sub,ph.id]);
     }
-    const schedule = await getPlatformSettings(client);
+    const schedule=await getPlatformSettings(client);
     for(const installment of [1,2]){
       const days=Number(schedule.ghInstallmentDays[installment-1]);
-      await client.query(`INSERT INTO gh_requests(
-          id,member_id,member_name,requested_amount,unmatched_balance,status,metadata,
-          gh_type,eligible_at,source_ph_id,source_installment
-        )
-        SELECT
-          $1,m.id,m.full_name,p.amount,p.amount,'SCHEDULED',
-          jsonb_build_object(
-            'source','PH_USER','practiceMode',true,'simulatedPayment',true,
-            'sourcePhId',p.id,'installment',$3::int
-          ),
-          'PH_USER',
-          p.payment_sent_at + make_interval(days => $4::int),
-          p.id,$3::int
-        FROM ph_requests p
-        JOIN members m ON m.id=p.member_id
-        WHERE p.id=$2
-        ON CONFLICT (source_ph_id,source_installment)
-          WHERE source_ph_id IS NOT NULL
-        DO NOTHING`,
+      await client.query(`INSERT INTO gh_requests(id,member_id,member_name,requested_amount,unmatched_balance,status,metadata,gh_type,eligible_at,source_ph_id,source_installment)
+        SELECT $1::varchar(80),m.id,m.full_name,p.amount,p.amount,'SCHEDULED',jsonb_build_object('source','PH_USER','blockchainMode',true,'sourcePhId',p.id,'installment',$3::smallint),
+          'PH_USER',p.payment_sent_at+make_interval(days=>$4::int),p.id,$3::smallint
+        FROM ph_requests p JOIN members m ON m.id=p.member_id WHERE p.id=$2::varchar(80)
+        ON CONFLICT (source_ph_id,source_installment) WHERE source_ph_id IS NOT NULL DO NOTHING`,
         [generateId('GH'),ph.id,installment,days]);
     }
     await client.query('COMMIT');
-    res.json({success:true,practiceMode:true,message:`Simulated PH payment recorded. Two GH entitlements were scheduled for Day ${schedule.ghInstallmentDays[0]} and Day ${schedule.ghInstallmentDays[1]}. No blockchain transfer occurred.`});
-  }catch(error){try{await client.query('ROLLBACK')}catch(_){} next(error);}finally{client.release();}
+    res.json({success:true,blockchainVerified:true,txHash:verified.transactionHash,blockNumber:verified.blockNumber,amount:20,message:'Two 10 mUSDT transfers were verified on BNB Testnet. PH is completed.'});
+  } catch(error) { try{await client.query('ROLLBACK');}catch(_){} next(error); }
+  finally { client.release(); }
 });
 
 // Member confirms receipt of an eligible, fully matched incoming GH in practice mode.

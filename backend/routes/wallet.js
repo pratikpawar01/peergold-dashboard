@@ -3,9 +3,11 @@ const crypto = require("crypto");
 const { getAddress, verifyMessage } = require("ethers");
 const { pool } = require("../db");
 const { requireAuth, createWalletSessionToken } = require("../auth");
+const { requireVerifiedWallet } = require("../middleware/requireVerifiedWallet");
+const blockchain = require("../services/peergoldBlockchain");
 
 const router = express.Router();
-const BSC_CHAIN_ID = 56;
+const BSC_CHAIN_ID = 97;
 const CHALLENGE_TTL_MINUTES = 5;
 
 function normalizeAddress(value) {
@@ -70,6 +72,37 @@ router.get("/check", async (req, res, next) => {
   } catch (error) { next(error); }
 });
 
+
+// Read the member's individual account mapping from the deployed Factory.
+// The Factory is authoritative; the database copy is a convenience for the UI.
+router.get("/contract-account", async (req, res, next) => {
+  try {
+    const member = await pool.query("SELECT verified_wallet_address,peergold_account_address FROM members WHERE id=$1 AND status='active'", [req.auth.sub]);
+    if (!member.rowCount) return res.status(404).json({ success: false, message: "Member account not found." });
+    const walletAddress = member.rows[0].verified_wallet_address;
+    if (!walletAddress) return res.status(409).json({ success: false, message: "Verify your wallet before creating a smart account." });
+    const accountAddress = await blockchain.getAccountForWallet(walletAddress);
+    if (accountAddress && String(member.rows[0].peergold_account_address || "").toLowerCase() !== accountAddress.toLowerCase()) {
+      await pool.query("UPDATE members SET peergold_account_address=$1,updated_at=NOW() WHERE id=$2", [accountAddress, req.auth.sub]);
+    }
+    return res.json({ success: true, exists: Boolean(accountAddress), walletAddress, accountAddress: accountAddress || null, factoryAddress: blockchain.config().factoryAddress, tokenAddress: blockchain.config().tokenAddress, chainId: 97 });
+  } catch (error) { next(error); }
+});
+
+// Store an account only after independently verifying the Factory transaction and event.
+router.post("/contract-account/confirm", requireVerifiedWallet, async (req, res, next) => {
+  try {
+    const txHash = String(req.body?.txHash || "").trim();
+    if (!/^0x[0-9a-fA-F]{64}$/.test(txHash)) return res.status(400).json({ success: false, message: "A valid Factory transaction hash is required." });
+    const verified = await blockchain.verifyAccountCreation({ walletAddress: req.verifiedWalletAddress, txHash });
+    const saved = await pool.query(`UPDATE members SET peergold_account_address=$1,updated_at=NOW()
+      WHERE id=$2 AND status='active' AND LOWER(verified_wallet_address)=LOWER($3)
+      RETURNING peergold_account_address`, [verified.accountAddress, req.auth.sub, req.verifiedWalletAddress]);
+    if (!saved.rowCount) return res.status(409).json({ success: false, message: "The Factory account does not belong to this verified PEERGOLD member." });
+    return res.json({ success: true, accountAddress: saved.rows[0].peergold_account_address, txHash, blockNumber: verified.blockNumber, message: "Individual PEERGOLD smart account verified and linked." });
+  } catch (error) { next(error); }
+});
+
 // Create a short-lived, single-use message challenge. No transaction or gas is involved.
 router.post("/nonce", async (req, res, next) => {
   try {
@@ -77,7 +110,7 @@ router.post("/nonce", async (req, res, next) => {
     const address = normalizeAddress(req.body?.address);
     const chainId = Number(req.body?.chainId);
     if (chainId !== BSC_CHAIN_ID) {
-      return res.status(400).json({ success: false, message: "Only BNB Smart Chain Mainnet (Chain ID 56) is supported." });
+      return res.status(400).json({ success: false, message: "Only BNB Testnet (Chain ID 97) is enabled for PEERGOLD testing." });
     }
 
     const member = await pool.query(
@@ -181,7 +214,9 @@ router.post("/verify", async (req, res, next) => {
 
       const updated = await client.query(
         `UPDATE members
-         SET verified_wallet_address=$1, updated_at=NOW()
+         SET verified_wallet_address=$1,
+             wallet_address=CASE WHEN COALESCE(wallet_address,'')='' THEN $1 ELSE wallet_address END,
+             updated_at=NOW()
          WHERE id=$2
            AND status='active'
            AND (verified_wallet_address IS NULL OR LOWER(verified_wallet_address)=LOWER($1))

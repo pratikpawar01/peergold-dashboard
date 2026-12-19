@@ -4,7 +4,8 @@ import { useAccount, useChainId, useSignMessage, useSwitchChain } from "wagmi";
 import { apiRequest } from "../lib/api";
 import "./WalletLinkGate.css";
 
-const BSC_CHAIN_ID = 56;
+const BSC_CHAIN_ID = 97;
+const WALLET_SESSION_KEY = "peergold-wallet-session";
 
 export default function WalletLinkGate({ session, onVerified, onLogout }) {
   const { open } = useAppKit();
@@ -32,7 +33,7 @@ export default function WalletLinkGate({ session, onVerified, onLogout }) {
   useEffect(() => { refreshStatus(); }, [refreshStatus]);
 
   useEffect(() => {
-    if (isConnected && chainId !== BSC_CHAIN_ID) setMessage("Switch to BNB Smart Chain to continue.");
+    if (isConnected && chainId !== BSC_CHAIN_ID) setMessage("Switch to BNB Testnet to continue.");
     else if (isConnected) setMessage("");
   }, [isConnected, chainId]);
 
@@ -49,6 +50,7 @@ export default function WalletLinkGate({ session, onVerified, onLogout }) {
         method: "POST", body: JSON.stringify({ challengeId: challenge.challengeId, address, signature })
       });
       setVerifiedAddress(result.walletAddress);
+      if (result.walletSessionToken) sessionStorage.setItem(WALLET_SESSION_KEY, result.walletSessionToken);
       onVerified({ ...session, user: { ...session.user, verifiedWalletAddress: result.walletAddress } });
     } catch (error) {
       setMessage(error?.shortMessage || error?.message || "Wallet verification failed. Please try again.");
@@ -63,8 +65,8 @@ export default function WalletLinkGate({ session, onVerified, onLogout }) {
       <div className="pg-wallet-gate-mark">PG</div>
       <p className="pg-wallet-gate-eyebrow">ACCOUNT SECURITY</p>
       <h1>Link your wallet</h1>
-      <p className="pg-wallet-gate-copy">Connect and verify ownership of one wallet on BNB Smart Chain. Wallet linking is required before you can access your PEERGOLD dashboard.</p>
-      <div className="pg-wallet-network"><span className="pg-wallet-network-dot"/> BNB Smart Chain Mainnet <b>Chain ID 56</b></div>
+      <p className="pg-wallet-gate-copy">Connect and verify ownership of one wallet on BNB Testnet. Wallet linking is required before you can access your PEERGOLD dashboard.</p>
+      <div className="pg-wallet-network"><span className="pg-wallet-network-dot"/> BNB Testnet <b>Chain ID 97</b></div>
       {isConnected && <div className="pg-wallet-connected-address">Connected: <strong>{address.slice(0, 8)}…{address.slice(-6)}</strong></div>}
       <button className="pg-wallet-primary" type="button" onClick={() => open({ view: "Connect", namespace: "eip155" })} disabled={busy || switching || signing}>
         {isConnected ? "Change / select wallet" : "Connect wallet"}

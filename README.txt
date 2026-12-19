@@ -1,18 +1,25 @@
-PEERGOLD - PH / GH eligible_at timestamp fix
+PEERGOLD ADMIN ROUTE 404 FIX
 
-Replace:
-  backend/routes/member.js
+Root cause found in the supplied project:
+- src/App.jsx already renders AdminPanel when window.location.pathname starts with /admin.
+- vercel.json only rewrote /api/* requests and had no frontend SPA fallback.
+- A direct request to /admin could therefore receive Vercel's 404 before React loaded.
 
-This patch explicitly constructs a timestamptz for scheduled GH eligibility timestamps
-in the member activity backfill and simulated PH payment transaction. It uses
-PostgreSQL make_interval(days => ...) added to a timestamp, rather than assigning
-an interval value directly to eligible_at.
+PATCH:
+Replace the project's root vercel.json with the included vercel.json.
+The existing centralized /api rewrite is preserved and kept before the frontend fallback.
+The fallback sends other frontend paths to /index.html so React can handle /admin.
 
-After replacement:
-1. Stop the backend terminal with Ctrl+C.
-2. Restart the backend using your normal command (for example: node server.js).
-3. Refresh localhost and open the member activity screen.
-4. Check the backend terminal for any remaining SQL error before retrying payment.
+No backend routes, API entry points, database schema, or business logic are changed.
 
-No database reset or deletion is required. This is a practice-mode code fix; test
-against your local database before considering the workflow complete.
+DEPLOY:
+1. Extract this patch ZIP.
+2. Copy its vercel.json into the PEERGOLD project root, replacing the existing file.
+3. From the project root run:
+   git add vercel.json
+   git commit -m "Fix Vercel admin SPA route"
+   git push origin main
+4. Wait for the Vercel deployment to finish, then test:
+   https://peergold-dashboard.vercel.app/admin
+
+If your Git branch is not main, push your actual deployment branch instead.

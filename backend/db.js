@@ -35,6 +35,8 @@ const SCHEMA_SQL = `
 
       -- Keep the account-login wallet separate from the existing PH/GH payment wallet.
       ALTER TABLE members ADD COLUMN IF NOT EXISTS verified_wallet_address VARCHAR(42);
+      ALTER TABLE members ADD COLUMN IF NOT EXISTS peergold_account_address VARCHAR(42);
+      CREATE UNIQUE INDEX IF NOT EXISTS members_peergold_account_address_uidx ON members (LOWER(peergold_account_address)) WHERE peergold_account_address IS NOT NULL AND peergold_account_address <> '';
       CREATE UNIQUE INDEX IF NOT EXISTS members_verified_wallet_address_uidx
         ON members (LOWER(verified_wallet_address))
         WHERE verified_wallet_address IS NOT NULL AND verified_wallet_address <> '';
@@ -43,12 +45,14 @@ const SCHEMA_SQL = `
         id UUID PRIMARY KEY,
         member_id UUID NOT NULL REFERENCES members(id) ON DELETE CASCADE,
         wallet_address VARCHAR(42) NOT NULL,
-        chain_id INTEGER NOT NULL CHECK (chain_id = 56),
+        chain_id INTEGER NOT NULL CHECK (chain_id IN (56,97)),
         message TEXT NOT NULL,
         expires_at TIMESTAMPTZ NOT NULL,
         consumed_at TIMESTAMPTZ,
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
+      ALTER TABLE wallet_link_challenges DROP CONSTRAINT IF EXISTS wallet_link_challenges_chain_id_check;
+      ALTER TABLE wallet_link_challenges ADD CONSTRAINT wallet_link_challenges_chain_id_check CHECK (chain_id IN (56,97));
       CREATE INDEX IF NOT EXISTS wallet_link_challenges_member_created_idx
         ON wallet_link_challenges(member_id, created_at DESC);
 
@@ -190,11 +194,19 @@ const SCHEMA_SQL = `
         value JSONB NOT NULL
       );
       INSERT INTO app_settings (key, value) VALUES
-        ('compensation', '{"directRate":5,"levelRates":[0,0,0,0,0,0,0,0,0,0],"incomeOnIncomeRates":[30,20,10],"levelUnlockDirects":[1,2,3,4,5,6,7,8,9,10],"enabled":false}'::jsonb),
+        ('compensation', '{"levelRates":[0,0,0,0,0,0,0,0,0,0],"levelUnlockDirects":[1,2,3,4,5,6,7,8,9,10],"enabled":false}'::jsonb),
         ('pinPrice', '5'::jsonb),
-        ('phAmount', '100'::jsonb),
+        ('phAmount', '20'::jsonb),
         ('collectiveRewardWithdrawalMinimum', '20'::jsonb)
       ON CONFLICT (key) DO NOTHING;
+      UPDATE app_settings SET value='20'::jsonb WHERE key='phAmount' AND value='100'::jsonb;
+
+      -- Retire Direct Income and Income on Income settings without touching
+      -- historical member_income_ledger records or any Level Income settings.
+      UPDATE app_settings
+      SET value = value - 'directRate' - 'incomeOnIncomeRates'
+      WHERE key='compensation' AND jsonb_typeof(value)='object'
+        AND (value ? 'directRate' OR value ? 'incomeOnIncomeRates');
 
       CREATE TABLE IF NOT EXISTS otp_challenges (
         id UUID PRIMARY KEY,
@@ -263,6 +275,7 @@ const SCHEMA_SQL = `
       ALTER TABLE pin_transfer_logs ADD COLUMN IF NOT EXISTS transfer_batch_id VARCHAR(80);
       CREATE INDEX IF NOT EXISTS pin_transfer_batch_idx ON pin_transfer_logs(transfer_batch_id,transferred_at DESC);
       CREATE INDEX IF NOT EXISTS ph_requests_payment_deadline_idx ON ph_requests(status,ph_payment_deadline_at);
+      CREATE UNIQUE INDEX IF NOT EXISTS ph_requests_payment_tx_hash_uidx ON ph_requests(LOWER(payment_tx_hash)) WHERE payment_tx_hash IS NOT NULL AND payment_tx_hash <> ''; 
       -- Pin Wallet purchase and transfer audit ledgers. These are additive and preserve existing PIN rows.
       CREATE TABLE IF NOT EXISTS pin_purchase_orders (
         id VARCHAR(80) PRIMARY KEY,

@@ -12,7 +12,7 @@ function ensureStore() {
       phRequests: [],
       pinPurchases: [],
       transactions: [],
-      settings: { pinPrice: 5, phAmount: 100, collectiveRewardWithdrawalMinimum: 20 }
+      settings: { pinPrice: 5, phAmount: 20, collectiveRewardWithdrawalMinimum: 20 }
     }, null, 2));
   }
 }

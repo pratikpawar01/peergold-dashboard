@@ -70,7 +70,7 @@ async function getQueues({ phLimit = 50, ghLimit = 50 } = {}) {
   const [ph, gh, links] = await Promise.all([
     pool.query(
       `SELECT p.id,p.member_id,p.member_name,p.amount,p.unmatched_balance,p.status,p.address,p.created_at,
-              m.user_code,m.referral_code,m.wallet_address
+              m.user_code,m.referral_code,COALESCE(NULLIF(m.wallet_address,''),m.verified_wallet_address,'') AS wallet_address
        FROM ph_requests p LEFT JOIN members m ON m.id=p.member_id
        WHERE p.status IN ('Approved','Confirmed','PARTIALLY_MATCHED') AND p.unmatched_balance > 0
        ORDER BY p.created_at DESC LIMIT $1`, [Math.min(Math.max(Number(phLimit) || 50, 1), 200)]
@@ -79,7 +79,7 @@ async function getQueues({ phLimit = 50, ghLimit = 50 } = {}) {
       `SELECT g.id,g.member_id,g.member_name,g.requested_amount,g.unmatched_balance,g.priority,g.status,g.created_at,
               g.gh_type,g.eligible_at,g.system_wallet_profile_id,g.metadata,
               COALESCE(g.system_id,m.user_code,m.referral_code) AS system_id,
-              COALESCE(NULLIF(g.wallet_address,''),NULLIF(m.wallet_address,''),sw.wallet_address,'') AS wallet_address,
+              COALESCE(NULLIF(g.wallet_address,''),NULLIF(m.wallet_address,''),m.verified_wallet_address,sw.wallet_address,'') AS wallet_address,
               m.user_code,m.referral_code
        FROM gh_requests g
        LEFT JOIN members m ON m.id=g.member_id
@@ -91,7 +91,7 @@ async function getQueues({ phLimit = 50, ghLimit = 50 } = {}) {
       `SELECT l.id,l.ph_id,l.gh_id,l.sender_id,l.receiver_id,l.system_wallet_profile_id,l.amount,l.status,l.expires_at,l.created_at,
               l.slip_url,p.payment_sent_at AS ph_completed_at,p.created_at AS ph_requested_at,p.status AS ph_status,
               sp.member_name AS sender_name,COALESCE(gp.member_name, 'System ID: '||sw.system_id) AS receiver_name,
-              gp.gh_type,COALESCE(gp.system_id,gm.user_code,gm.referral_code) AS system_id,COALESCE(NULLIF(gp.wallet_address,''),NULLIF(gm.wallet_address,''),sw.wallet_address,'') AS wallet_address
+              gp.gh_type,COALESCE(gp.system_id,gm.user_code,gm.referral_code) AS system_id,COALESCE(NULLIF(gp.wallet_address,''),NULLIF(gm.wallet_address,''),gm.verified_wallet_address,sw.wallet_address,'') AS wallet_address
        FROM help_links l
        LEFT JOIN ph_requests p ON p.id=l.ph_id
        LEFT JOIN ph_requests sp ON sp.id=l.ph_id
@@ -120,7 +120,7 @@ async function interceptLink({ phId, ghId, amount, adminEmail, extendHours: hour
     if (gh.member_id && ph.member_id === gh.member_id) throw Object.assign(new Error('Sender cannot be matched to themselves.'), { status: 409 });
     if (!gh.member_id && !gh.system_wallet_profile_id) throw Object.assign(new Error('GH receiver must be a member or an active System ID wallet.'), { status: 409 });
     const memberIds = gh.member_id ? [ph.member_id, gh.member_id] : [ph.member_id];
-    const members = await client.query('SELECT id,status,wallet_address FROM members WHERE id = ANY($1::uuid[]) FOR UPDATE', [memberIds]);
+    const members = await client.query(`SELECT id,status,COALESCE(NULLIF(wallet_address,''),verified_wallet_address,'') AS wallet_address FROM members WHERE id = ANY($1::uuid[]) FOR UPDATE`, [memberIds]);
     if (members.rowCount !== memberIds.length || members.rows.some(m => m.status !== 'active')) throw Object.assign(new Error('PH sender and member receiver must be active.'), { status: 409 });
     if (gh.member_id && !String(members.rows.find(m => m.id === gh.member_id)?.wallet_address || '').trim()) throw Object.assign(new Error('The assigned GH member must register a wallet address before receiving PH.'), { status: 409 });
     if (!gh.member_id) { const sw = await client.query('SELECT id FROM system_wallet_profiles WHERE id=$1 AND active=TRUE FOR UPDATE',[gh.system_wallet_profile_id]); if(!sw.rowCount) throw Object.assign(new Error('System ID wallet is no longer active.'),{status:409}); }
@@ -418,11 +418,13 @@ async function sweepExpiredLinks({ limit = 100, adminEmail = 'system' } = {}) {
 }
 
 async function assignBatch({ phIds, ghIds, adminEmail }) {
-  if (!Array.isArray(phIds) || !Array.isArray(ghIds) || phIds.length < 1 || phIds.length !== ghIds.length || phIds.length > 100) {
-    throw Object.assign(new Error('Select the same number of PH and GH requests (1–100 each).'), { status: 400 });
+  const splitSinglePh = Array.isArray(phIds) && phIds.length === 1 && Array.isArray(ghIds) && ghIds.length === 2;
+  const legacyBatch = Array.isArray(phIds) && Array.isArray(ghIds) && phIds.length >= 1 && phIds.length === ghIds.length;
+  if ((!splitSinglePh && !legacyBatch) || phIds.length > 100 || ghIds.length > 100) {
+    throw Object.assign(new Error('Select equal PH/GH counts for normal batch assignment, or select exactly 1 PH and 2 GH requests to split a 20 USDT PH into two 10 USDT links.'), { status: 400 });
   }
-  const uniquePh = [...new Set(phIds.map(v => requiredId(v, 'PH request')))];
-  const uniqueGh = [...new Set(ghIds.map(v => requiredId(v, 'GH request')))];
+  const uniquePh = [...new Set(phIds.map(v => requiredId(v, 'PH request')) )];
+  const uniqueGh = [...new Set(ghIds.map(v => requiredId(v, 'GH request')) )];
   if (uniquePh.length !== phIds.length || uniqueGh.length !== ghIds.length) throw Object.assign(new Error('Duplicate selections are not allowed.'), { status: 400 });
   return withTransaction(async client => {
     const phRows = await client.query('SELECT * FROM ph_requests WHERE id=ANY($1::text[]) ORDER BY id FOR UPDATE', [uniquePh]);
@@ -430,19 +432,22 @@ async function assignBatch({ phIds, ghIds, adminEmail }) {
     if (phRows.rowCount !== uniquePh.length || ghRows.rowCount !== uniqueGh.length) throw Object.assign(new Error('One or more selected requests could not be found.'), { status: 404 });
     const phMap = new Map(phRows.rows.map(r => [r.id,r]));
     const ghMap = new Map(ghRows.rows.map(r => [r.id,r]));
+    const pairs = splitSinglePh ? uniqueGh.map(ghId => ({phId:uniquePh[0],ghId,splitAmount:10})) : uniquePh.map((phId,i)=>({phId,ghId:uniqueGh[i],splitAmount:null}));
+    if (splitSinglePh && Number(phMap.get(uniquePh[0]).unmatched_balance) < 20) throw Object.assign(new Error('The selected PH must have at least 20 USDT unmatched to use the two-GH split.'), { status: 409 });
     const created = [];
-    for (let i=0;i<uniquePh.length;i++) {
-      const ph=phMap.get(uniquePh[i]), gh=ghMap.get(uniqueGh[i]);
+    for (const pair of pairs) {
+      const ph=phMap.get(pair.phId), gh=ghMap.get(pair.ghId);
       const phBalance = Number(ph.unmatched_balance);
       const ghBalance = Number(gh.unmatched_balance);
-      const matchAmount = Math.min(phBalance, ghBalance);
+      const matchAmount = pair.splitAmount === null ? Math.min(phBalance, ghBalance) : pair.splitAmount;
       if (!['Approved','Confirmed','PARTIALLY_MATCHED'].includes(ph.status) || !Number.isFinite(phBalance) || phBalance <= 0) throw Object.assign(new Error(`PH request ${ph.id} has no eligible unmatched balance.`), { status: 409 });
-      if (gh.status!=='OPEN' || new Date(gh.eligible_at||0).getTime()>Date.now() || !Number.isFinite(ghBalance) || ghBalance <= 0) throw Object.assign(new Error(`GH request ${gh.id} has no eligible unmatched balance.`), { status: 409 });
+      if (gh.status!=='OPEN' || new Date(gh.eligible_at||0).getTime()>Date.now() || !Number.isFinite(ghBalance) || ghBalance < matchAmount) throw Object.assign(new Error(`GH request ${gh.id} must have at least ${matchAmount.toFixed(6)} USDT eligible unmatched balance.`), { status: 409 });
+      if (phBalance < matchAmount) throw Object.assign(new Error(`PH request ${ph.id} does not have enough unmatched balance for this allocation.`), { status: 409 });
       if (!Number.isFinite(matchAmount) || matchAmount <= 0) throw Object.assign(new Error('The selected PH/GH pair has no matchable balance.'), { status: 409 });
       const matchAmountSql = matchAmount.toFixed(6);
       if (!ph.member_id || (gh.member_id && ph.member_id===gh.member_id)) throw Object.assign(new Error('Invalid PH/GH member pairing.'), { status: 409 });
       if (gh.member_id) {
-        const members=await client.query("SELECT id,status,wallet_address FROM members WHERE id=ANY($1::uuid[]) FOR UPDATE",[ [ph.member_id,gh.member_id] ]);
+        const members=await client.query("SELECT id,status,COALESCE(NULLIF(wallet_address,''),verified_wallet_address,'') AS wallet_address FROM members WHERE id=ANY($1::uuid[]) FOR UPDATE",[ [ph.member_id,gh.member_id] ]);
         if(members.rowCount!==2 || members.rows.some(m=>m.status!=='active') || !String(members.rows.find(m=>m.id===gh.member_id)?.wallet_address||'').trim()) throw Object.assign(new Error('Both members must be active and the GH user must have a registered wallet.'),{status:409});
       } else {
         if(!gh.system_wallet_profile_id) throw Object.assign(new Error('System GH wallet is missing.'),{status:409});
@@ -457,11 +462,13 @@ async function assignBatch({ phIds, ghIds, adminEmail }) {
         [ph.id,gh.id,ph.member_id,gh.member_id,gh.system_wallet_profile_id||null,matchAmountSql]);
       const assigned=await client.query(`SELECT COALESCE(SUM(amount),0)::numeric AS total FROM help_links WHERE ph_id=$1 AND status IN ('PENDING','SLIP_UPLOADED','CONFIRMED')`,[ph.id]);
       if(Number(assigned.rows[0].total)>=Number(ph.amount)) await client.query(`UPDATE ph_requests SET recipient_details_visible_at=COALESCE(recipient_details_visible_at,NOW()),ph_payment_deadline_at=COALESCE(ph_payment_deadline_at,NOW()+INTERVAL '24 hours'),status='Awaiting PH Payment' WHERE id=$1 AND payment_sent_at IS NULL AND expired_at IS NULL`,[ph.id]);
-      await audit(client,adminEmail,'LINK_BATCH_ASSIGN',link.rows[0].id,{phId:ph.id,ghId:gh.id,amount:matchAmountSql,ghType:gh.gh_type||'PH_USER'});
+      await audit(client,adminEmail,splitSinglePh?'LINK_SPLIT_ASSIGN':'LINK_BATCH_ASSIGN',link.rows[0].id,{phId:ph.id,ghId:gh.id,amount:matchAmountSql,ghType:gh.gh_type||'PH_USER',splitSinglePh});
       created.push(link.rows[0]);
+      ph.unmatched_balance = Math.max(0, phBalance-matchAmount);
+      gh.unmatched_balance = Math.max(0, ghBalance-matchAmount);
     }
     const totalAmount = created.reduce((sum, link) => sum + Number(link.amount || 0), 0);
-    return {success:true,links:created,assignedCount:created.length,totalAmount:Number(totalAmount.toFixed(6))};
+    return {success:true,links:created,assignedCount:created.length,totalAmount:Number(totalAmount.toFixed(6)),split:splitSinglePh};
   });
 }
 

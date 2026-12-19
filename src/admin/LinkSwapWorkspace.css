@@ -1227,3 +1227,5 @@
 .pg-ls-row-index{flex:0 0 26px;min-width:26px;color:var(--pg-muted,#aaa);font-size:11px;font-weight:800;text-align:right}
 .pg-ls-select-row>span:not(.pg-ls-row-index){min-width:0;flex:1}
 .pg-ls-requested-at{display:block;margin-top:3px;font-size:10px;line-height:1.35;opacity:.72;white-space:normal}
+
+.pg-ls-onchain-waiting{display:inline-flex;align-items:center;padding:7px 9px;border:1px solid rgba(201,166,74,.28);border-radius:8px;color:#d8c58b;font-size:11px;font-weight:700;white-space:nowrap;}

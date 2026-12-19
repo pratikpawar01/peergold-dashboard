@@ -1,9 +1,9 @@
 import { createAppKit } from "@reown/appkit/react";
 import { WagmiAdapter } from "@reown/appkit-adapter-wagmi";
-import { bsc } from "@reown/appkit/networks";
+import { bscTestnet } from "@reown/appkit/networks";
 
 export const projectId = "5e80e35f96a4069c72d30027b1c118f1";
-export const networks = [bsc];
+export const networks = [bscTestnet];
 
 const wagmiAdapter = new WagmiAdapter({ projectId, networks });
 export const wagmiConfig = wagmiAdapter.wagmiConfig;
@@ -12,10 +12,10 @@ createAppKit({
   adapters: [wagmiAdapter],
   projectId,
   networks,
-  defaultNetwork: bsc,
+  defaultNetwork: bscTestnet,
   metadata: {
     name: "PEERGOLD",
-    description: "PEERGOLD member wallet verification",
+    description: "PEERGOLD BNB Testnet wallet verification",
     url: typeof window !== "undefined" ? window.location.origin : "https://peergold.app",
     icons: []
   },

@@ -4,9 +4,7 @@ const normalizeAmount = value => Math.round((Number(value) + Number.EPSILON) * 1
 async function getSettings(client) {
   const result = await client.query("SELECT value FROM app_settings WHERE key='compensation'");
   return result.rows[0]?.value || {
-    directRate: 5,
     levelRates: Array(10).fill(0),
-    incomeOnIncomeRates: [30, 20, 10],
     levelUnlockDirects: [1,2,3,4,5,6,7,8,9,10],
     enabled: false
   };
@@ -56,40 +54,10 @@ async function insertLedger(client, { memberId, sourceType, sourceReference, amo
   return result.rows[0] || null;
 }
 
-async function distributeIncomeOnIncome(client, { earningMemberId, earningAmount, eventKey, sourceReference, sourceMemberName, sourceType, settings }) {
-  if (!['DIRECT_INCOME', 'LEVEL_INCOME'].includes(sourceType)) return [];
-  const uplines = await getUplines(client, earningMemberId, 3);
-  const posted = [];
-  for (const upline of uplines) {
-    const rate = Number(settings.incomeOnIncomeRates?.[upline.generation - 1] || 0);
-    if (rate <= 0) continue;
-    const amount = normalizeAmount(Number(earningAmount) * rate / 100);
-    if (amount <= MONEY_EPSILON) continue;
-    const row = await insertLedger(client, {
-      memberId: upline.id,
-      sourceType: 'INCOME_ON_INCOME',
-      sourceReference,
-      amount,
-      eventKey: `${eventKey}:IOI:${upline.generation}:${upline.id}`,
-      metadata: {
-        sourceMemberId: earningMemberId,
-        sourceMemberName: sourceMemberName || '',
-        sourceIncomeType: sourceType,
-        generation: upline.generation,
-        baseAmount: normalizeAmount(earningAmount),
-        rate,
-        calculation: 'actual direct or level income; IOI excluded'
-      }
-    });
-    if (row) posted.push(row);
-  }
-  return posted;
-}
-
 /**
- * Distribute income exactly once when a PH becomes Completed.
+ * Post Level Income exactly once when a PH becomes Completed.
  * Must be called inside the same PostgreSQL transaction that marks the PH completed.
- * Ledger contains reward entries only: no synthetic/base PH income rows.
+ * Direct Income and Income on Income generation have been retired.
  */
 async function recordCompletedPhIncome(client, { phId, memberId, phAmount, memberName = '' }) {
   if (!phId || !memberId || !Number.isFinite(Number(phAmount)) || Number(phAmount) <= 0) {
@@ -102,22 +70,27 @@ async function recordCompletedPhIncome(client, { phId, memberId, phAmount, membe
   }
 
   const uplines = await getUplines(client, memberId, 10);
-  const direct = uplines.find(row => row.generation === 1);
   const posted = [];
   const phBase = normalizeAmount(phAmount);
 
-  const postReward = async (recipient, sourceType, rate, metadata) => {
-    if (!recipient || !Number.isFinite(rate) || rate <= 0) return;
-    const reward = normalizeAmount(phBase * rate / 100);
-    if (reward <= MONEY_EPSILON) return;
+  for (const upline of uplines) {
+    const level = upline.generation;
+    const rate = Number(settings.levelRates?.[level - 1] || 0);
+    const required = Number(settings.levelUnlockDirects?.[level - 1] ?? level);
+    if (rate <= 0) continue;
 
-    const rewardEventKey = `${eventKey}:${sourceType}:${recipient.id}`;
+    const activeDirects = await activeDirectCount(client, upline.id);
+    if (activeDirects < required) continue;
+
+    const reward = normalizeAmount(phBase * rate / 100);
+    if (reward <= MONEY_EPSILON) continue;
+
     const row = await insertLedger(client, {
-      memberId: recipient.id,
-      sourceType,
+      memberId: upline.id,
+      sourceType: 'LEVEL_INCOME',
       sourceReference: String(phId),
       amount: reward,
-      eventKey: rewardEventKey,
+      eventKey: `${eventKey}:LEVEL_INCOME:${upline.id}`,
       metadata: {
         sourceMemberId: memberId,
         sourceMemberName: memberName,
@@ -125,47 +98,13 @@ async function recordCompletedPhIncome(client, { phId, memberId, phAmount, membe
         phAmount: phBase,
         baseAmount: phBase,
         rate,
-        ...metadata
-      }
-    });
-    if (!row) return;
-    posted.push(row);
-
-    // IOI is calculated only from the actual Direct/Level reward ledger entry.
-    const ioi = await distributeIncomeOnIncome(client, {
-      earningMemberId: recipient.id,
-      earningAmount: reward,
-      eventKey: rewardEventKey,
-      sourceReference: String(phId),
-      sourceMemberName: memberName,
-      sourceType,
-      settings
-    });
-    posted.push(...ioi);
-  };
-
-  if (direct) {
-    await postReward(direct, 'DIRECT_INCOME', Number(settings.directRate || 0), {
-      commissionKind: 'direct',
-      generation: 1
-    });
-  }
-
-  for (const upline of uplines) {
-    const level = upline.generation;
-    const rate = Number(settings.levelRates?.[level - 1] || 0);
-    const required = Number(settings.levelUnlockDirects?.[level - 1] ?? level);
-    if (rate <= 0) continue;
-    const activeDirects = await activeDirectCount(client, upline.id);
-    if (activeDirects >= required) {
-      await postReward(upline, 'LEVEL_INCOME', rate, {
         commissionKind: 'level',
         level,
         requiredActiveDirects: required,
         activeDirectsAtCompletion: activeDirects
-      });
-    }
-    // Locked-level income is intentionally not recorded or queued.
+      }
+    });
+    if (row) posted.push(row);
   }
 
   return { duplicate: false, posted, commissionsDisabled: false };

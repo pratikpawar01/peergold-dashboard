@@ -14,6 +14,10 @@ CREATE TABLE IF NOT EXISTS members (
 CREATE INDEX IF NOT EXISTS members_created_at_idx ON members (created_at DESC);
 CREATE INDEX IF NOT EXISTS members_sponsor_code_idx ON members (sponsor_code);
 ALTER TABLE members ADD COLUMN IF NOT EXISTS wallet_address TEXT NOT NULL DEFAULT '';
+ALTER TABLE members ADD COLUMN IF NOT EXISTS verified_wallet_address VARCHAR(42);
+ALTER TABLE members ADD COLUMN IF NOT EXISTS peergold_account_address VARCHAR(42);
+CREATE UNIQUE INDEX IF NOT EXISTS members_peergold_account_address_uidx ON members (LOWER(peergold_account_address)) WHERE peergold_account_address IS NOT NULL AND peergold_account_address <> '';
+CREATE UNIQUE INDEX IF NOT EXISTS members_verified_wallet_address_uidx ON members (LOWER(verified_wallet_address)) WHERE verified_wallet_address IS NOT NULL AND verified_wallet_address <> '';
 ALTER TABLE members ADD COLUMN IF NOT EXISTS user_code VARCHAR(32);
 UPDATE members SET user_code = 'PCH-' || LPAD(FLOOR(RANDOM()*1000000)::int::text,6,'0') WHERE user_code IS NULL OR user_code = '' OR user_code = referral_code;
 CREATE UNIQUE INDEX IF NOT EXISTS members_user_code_uidx ON members(user_code);
@@ -76,9 +80,10 @@ CREATE TABLE IF NOT EXISTS app_settings (
 );
 INSERT INTO app_settings (key, value) VALUES
   ('pinPrice', '5'::jsonb),
-  ('phAmount', '100'::jsonb),
+  ('phAmount', '20'::jsonb),
   ('collectiveRewardWithdrawalMinimum', '20'::jsonb)
 ON CONFLICT (key) DO NOTHING;
+UPDATE app_settings SET value='20'::jsonb WHERE key='phAmount' AND value='100'::jsonb;
 
 -- OTP challenges are single-purpose, expiring and single-use.
 CREATE TABLE IF NOT EXISTS otp_challenges (
@@ -207,6 +212,7 @@ ALTER TABLE ph_requests ADD COLUMN IF NOT EXISTS recipient_details_visible_at TI
 ALTER TABLE ph_requests ADD COLUMN IF NOT EXISTS ph_payment_deadline_at TIMESTAMPTZ;
 ALTER TABLE ph_requests ADD COLUMN IF NOT EXISTS expired_at TIMESTAMPTZ;
 ALTER TABLE ph_requests ADD COLUMN IF NOT EXISTS payment_tx_hash TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS ph_requests_payment_tx_hash_uidx ON ph_requests(LOWER(payment_tx_hash)) WHERE payment_tx_hash IS NOT NULL AND payment_tx_hash <> '';
 ALTER TABLE pin_purchases ADD COLUMN IF NOT EXISTS transferred_at TIMESTAMPTZ;
 CREATE TABLE IF NOT EXISTS pin_transfer_logs (
   id BIGSERIAL PRIMARY KEY,

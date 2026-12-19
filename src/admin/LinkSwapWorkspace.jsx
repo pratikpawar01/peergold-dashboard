@@ -58,7 +58,6 @@ export default function LinkSwapWorkspace() {
   const [systemGhOpen, setSystemGhOpen] = useState(false);
   const [systemGhProfiles, setSystemGhProfiles] = useState([]);
   const [systemGhProfileId, setSystemGhProfileId] = useState("");
-  const [systemGhAmount, setSystemGhAmount] = useState("100");
   const [systemGhLoading, setSystemGhLoading] = useState(false);
   const [selectedPh, setSelectedPh] = useState([]);
   const [selectedGh, setSelectedGh] = useState([]);
@@ -280,7 +279,6 @@ export default function LinkSwapWorkspace() {
       setSystemGhProfiles(profiles);
       // Require an explicit admin choice; never silently allocate to a default System UID.
       setSystemGhProfileId("");
-      setSystemGhAmount("100");
       setSystemGhOpen(true);
     } catch (e) {
       setError(e.message || "Unable to load System ID receivers.");
@@ -291,7 +289,7 @@ export default function LinkSwapWorkspace() {
 
   async function submitSystemGh(event) {
     event.preventDefault();
-    const amount = String(systemGhAmount).trim();
+    const amount = "10.000000";
     if (!systemGhProfileId) { setError("Select an active System ID with a configured wallet address."); return; }
     if (!/^\d+(?:\.\d{1,6})?$/.test(amount) || Number(amount) <= 0) { setError("Enter a valid positive GH amount in USDT."); return; }
     setBusy(true); setError(""); setNotice("");
@@ -371,8 +369,9 @@ export default function LinkSwapWorkspace() {
     { id: "white", label: "PH User GH", count: ghCategoryCounts.white }
   ];
 
-  const selectionBalanced = selectedPh.length > 0 && selectedPh.length === selectedGh.length;
-  const selectionMismatch = selectedPh.length !== selectedGh.length && (selectedPh.length > 0 || selectedGh.length > 0);
+  const splitSelection = selectedPh.length === 1 && selectedGh.length === 2;
+  const selectionBalanced = selectedPh.length > 0 && (selectedPh.length === selectedGh.length || splitSelection);
+  const selectionMismatch = selectedPh.length !== selectedGh.length && !splitSelection && (selectedPh.length > 0 || selectedGh.length > 0);
 
   const modalMarkup = modal ? (
     <div
@@ -531,7 +530,7 @@ export default function LinkSwapWorkspace() {
     <div className="pg-ls-overlay" data-theme="midnight-indigo" onMouseDown={e => { if (e.target === e.currentTarget) setSystemGhOpen(false); }}>
       <form className="pg-ls-modal pg-ls-system-gh-modal" role="dialog" aria-modal="true" aria-labelledby="pg-system-gh-title" onSubmit={submitSystemGh}>
         <div className="pg-ls-modal-head">
-          <div><p className="pg-admin-kicker">SYSTEM RECEIVER ALLOCATION</p><h2 id="pg-system-gh-title">Confirm System GH Request</h2><p>Select the exact System UID and specify the GH amount to place in Link Assign.</p></div>
+          <div><p className="pg-admin-kicker">SYSTEM RECEIVER ALLOCATION</p><h2 id="pg-system-gh-title">Confirm System GH Request</h2><p>Select the exact System UID. Every new System GH request is fixed at 10 USDT.</p></div>
           <button type="button" aria-label="Close modal" onClick={() => setSystemGhOpen(false)}><X size={18}/></button>
         </div>
         <Field label="Select System User">
@@ -558,7 +557,7 @@ export default function LinkSwapWorkspace() {
           ))}
           {!systemGhProfiles.length && <Empty text="No System IDs found. Generate and configure a System ID wallet first."/>}
         </div>
-        <Field label="GH Amount (USDT)"><input required type="number" min="0.000001" step="0.000001" value={systemGhAmount} onChange={e => setSystemGhAmount(e.target.value)} /></Field>
+        <div className="pg-ls-modal-note"><b>Fixed System GH amount: 10.00 USDT</b></div>
         <div className="pg-ls-modal-note"><ShieldCheck size={16}/> The selected System UID and its saved wallet address will be attached to this GH request. This action is recorded in the admin audit log.</div>
         <div className="pg-ls-modal-actions">
           <button type="button" className="pg-ls-btn secondary" onClick={() => setSystemGhOpen(false)}>Cancel</button>
@@ -753,8 +752,8 @@ export default function LinkSwapWorkspace() {
               <b>{selectedGh.length} GH</b>
               <span>selected</span>
               <small>
-                Each pair matches up to the lower available PH/GH balance.
-                {selectionMismatch ? " · Select equal PH and GH counts to enable assignment" : ""}
+                Equal counts use normal pair matching. One PH + two GH allocates exactly 10 USDT to each GH.
+                {selectionMismatch ? " · Select equal counts, or exactly 1 PH + 2 GH" : ""}
               </small>
             </div>
             <button
@@ -763,7 +762,7 @@ export default function LinkSwapWorkspace() {
               disabled={busy || !selectionBalanced}
               onClick={assignSelected}
             >
-              <Link2 size={15} /> Assign {selectionBalanced ? selectedPh.length : 0} Link(s)
+              <Link2 size={15} /> Assign {selectionBalanced ? (splitSelection ? 2 : selectedPh.length) : 0} Link(s)
             </button>
           </div>
 
@@ -819,14 +818,7 @@ export default function LinkSwapWorkspace() {
                         <td>
                           <div className="pg-ls-actions">
                             {upperStatus === "PENDING" && (
-                              <button
-                                type="button"
-                                className="green"
-                                disabled={busy}
-                                onClick={() => markPaymentSent(l)}
-                              >
-                                Record PH Sent
-                              </button>
+                              <span className="pg-ls-onchain-waiting">Awaiting member on-chain PH</span>
                             )}
                             <button
                               type="button"
