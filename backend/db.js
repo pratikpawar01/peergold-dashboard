@@ -199,6 +199,9 @@ const SCHEMA_SQL = `
         ('phAmount', '20'::jsonb),
         ('collectiveRewardWithdrawalMinimum', '20'::jsonb)
       ON CONFLICT (key) DO NOTHING;
+      UPDATE app_settings
+      SET value = value || '{"levelAmounts":[0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5],"levelUnlockDirects":[1,1,1,1,1,1,1,1,1,1]}'::jsonb
+      WHERE key='compensation' AND jsonb_typeof(value)='object' AND NOT (value ? 'levelAmounts');
       UPDATE app_settings SET value='20'::jsonb WHERE key='phAmount' AND value='100'::jsonb;
 
       -- Retire Direct Income and Income on Income settings without touching
@@ -356,6 +359,43 @@ const SCHEMA_SQL = `
       FROM pin_purchases pp JOIN ph_requests pr ON pr.metadata->>'pinId'=pp.id
       WHERE pp.member_id IS NOT NULL AND pp.status IN ('CONSUMED','BURNED')
         AND NOT EXISTS(SELECT 1 FROM pin_wallet_ledger pl WHERE pl.pin_id=pp.id AND pl.event_type IN ('USED','BURNED'));
+
+      -- PH streak commitment and immutable member-facing event history.
+      CREATE TABLE IF NOT EXISTS member_ph_streaks (
+        id UUID PRIMARY KEY,
+        member_id UUID NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+        daily_ph_commitment SMALLINT NOT NULL CHECK (daily_ph_commitment BETWEEN 1 AND 5),
+        successful_streak_count INTEGER NOT NULL DEFAULT 0 CHECK (successful_streak_count >= 0),
+        completed_ph_count INTEGER NOT NULL DEFAULT 0 CHECK (completed_ph_count >= 0),
+        status VARCHAR(20) NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE','RESTORATION','BROKEN','COMPLETED')),
+        started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        ended_at TIMESTAMPTZ
+      );
+      ALTER TABLE member_ph_streaks ADD COLUMN IF NOT EXISTS restoration_lives_used SMALLINT NOT NULL DEFAULT 0;
+      ALTER TABLE member_ph_streaks ADD COLUMN IF NOT EXISTS restoration_started_at TIMESTAMPTZ;
+      ALTER TABLE member_ph_streaks ADD COLUMN IF NOT EXISTS restoration_deadline_at TIMESTAMPTZ;
+      ALTER TABLE member_ph_streaks ADD COLUMN IF NOT EXISTS restoration_fee_paid_at TIMESTAMPTZ;
+      ALTER TABLE member_ph_streaks ADD COLUMN IF NOT EXISTS post_restore_ph_deadline_at TIMESTAMPTZ;
+      CREATE UNIQUE INDEX IF NOT EXISTS member_ph_streaks_one_active_uidx
+        ON member_ph_streaks(member_id) WHERE status IN ('ACTIVE','RESTORATION');
+
+      CREATE TABLE IF NOT EXISTS member_ph_streak_history (
+        id BIGSERIAL PRIMARY KEY,
+        streak_id UUID NOT NULL REFERENCES member_ph_streaks(id) ON DELETE CASCADE,
+        member_id UUID NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+        event_key VARCHAR(180) NOT NULL UNIQUE,
+        event_type VARCHAR(32) NOT NULL,
+        streak_number INTEGER NOT NULL DEFAULT 0,
+        ph_quantity INTEGER NOT NULL DEFAULT 0,
+        ph_value NUMERIC(18,6) NOT NULL DEFAULT 0,
+        status VARCHAR(40) NOT NULL,
+        transaction_hash VARCHAR(80),
+        details JSONB NOT NULL DEFAULT '{}'::jsonb,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS member_ph_streak_history_member_created_idx
+        ON member_ph_streak_history(member_id, created_at DESC);
 `;
 
 // Schema changes are deployment operations, never part of an HTTP request.

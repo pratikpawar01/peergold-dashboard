@@ -116,7 +116,7 @@ export default function LinkSwapWorkspace() {
     load();
   }, [load]);
 
-  // Refresh queues so scheduled Day-8/Day-16 GH is released as soon as due.
+  // Refresh eligible PH/GH queues and current link assignments.
   useEffect(() => {
     const timer = window.setInterval(() => load(), 15000);
     return () => window.clearInterval(timer);
@@ -308,7 +308,7 @@ export default function LinkSwapWorkspace() {
   async function markPaymentSent(link) {
     if (
       !window.confirm(
-        `Record that PH payment for link ${short(link.id)} has been sent? This starts the two time-based GH entitlements (day 8 and day 16) and creates the scheduled PH-user GH entitlements.`
+        `Record that PH payment for link ${short(link.id)} has been sent? This records the verified PH payment and updates the related PH/GH assignment records.`
       )
     ) {
       return;
@@ -684,25 +684,8 @@ export default function LinkSwapWorkspace() {
                 </div>
                 <span>{filteredPh.length} available</span>
               </div>
-              {filteredPh.map((x, index) => (
-                <label className="pg-ls-select-row" key={x.id}>
-                  <span className="pg-ls-row-index">{index + 1}.</span>
-                  <input
-                    type="checkbox"
-                    checked={selectedPh.includes(x.id)}
-                    onChange={() => toggleSelection(setSelectedPh, selectedPh, x.id)}
-                  />
-                  <span>
-                    <b>{x.member_name || "PH Member"}</b>
-                    <small>
-                      {x.user_code || x.referral_code || short(x.member_id)} · {short(x.wallet_address)}
-                    </small>
-                    <small className="pg-ls-requested-at">Requested: {dateOnly(x.created_at)} · {time(x.created_at)}</small>
-                  </span>
-                  <strong>{money(x.unmatched_balance)}</strong>
-                </label>
-              ))}
-              {!filteredPh.length && <Empty text="No eligible PH users." />}
+              <AssignmentQueueTable rows={filteredPh} kind="ph" selected={selectedPh}
+                onToggle={id=>toggleSelection(setSelectedPh,selectedPh,id)}/>
             </div>
 
             <div className="pg-ls-match-card">
@@ -720,27 +703,8 @@ export default function LinkSwapWorkspace() {
                     onClick={() => setGhTypeFilter(filter.id)}>{filter.label}<b>{filter.count}</b></button>
                 ))}
               </div>
-              {filteredGhByCategory.map((x, index) => (
-                <label className="pg-ls-select-row" key={x.id}>
-                  <span className="pg-ls-row-index">{index + 1}.</span>
-                  <input
-                    type="checkbox"
-                    checked={selectedGh.includes(x.id)}
-                    onChange={() => toggleSelection(setSelectedGh, selectedGh, x.id)}
-                  />
-                  <span>
-                    <b>{x.member_name || x.system_id || "GH Receiver"}</b>
-                    <small>
-                      {x.system_id || x.user_code || x.referral_code || short(x.member_id)} · {short(x.wallet_address)}
-                    </small>
-                    <small className="pg-ls-requested-at">Requested: {dateOnly(x.created_at)} · {time(x.created_at)}</small>
-                    <GHTypeBadge type={x.gh_type} />
-                    {x.metadata?.requeuedAfter24h && <small className="pg-ls-gh-wait-tag" title="Previous PH assignment exceeded 24 hours without completion.">24H WAIT</small>}
-                  </span>
-                  <strong>{money(x.unmatched_balance)}</strong>
-                </label>
-              ))}
-              {!filteredGhByCategory.length && <Empty text="No eligible GH users in this category." />}
+              <AssignmentQueueTable rows={filteredGhByCategory} kind="gh" selected={selectedGh}
+                onToggle={id=>toggleSelection(setSelectedGh,selectedGh,id)}/>
             </div>
           </div>
 
@@ -968,6 +932,27 @@ export default function LinkSwapWorkspace() {
       {systemGhModalMarkup && typeof document !== "undefined" ? createPortal(systemGhModalMarkup, document.body) : null}
     </section>
   );
+}
+
+
+function AssignmentQueueTable({rows,kind,selected,onToggle}) {
+  const isPh=kind==="ph";
+  return <div className="pg-ls-assignment-table-wrap">
+    <table className="pg-ls-assignment-table">
+      <thead><tr><th className="select-col">Select</th><th>Sr.</th><th>{isPh?"PH Sender":"GH Receiver"}</th><th>User ID</th><th>Wallet Address</th>{!isPh&&<th>GH Type</th>}<th>Requested</th><th>Available</th><th>Date / Time</th></tr></thead>
+      <tbody>{rows.map((row,index)=><tr key={row.id} className={selected.includes(row.id)?"is-selected":""}>
+        <td className="select-col"><input type="checkbox" aria-label={`Select ${isPh?"PH":"GH"} ${row.id}`} checked={selected.includes(row.id)} onChange={()=>onToggle(row.id)}/></td>
+        <td>{index+1}</td>
+        <td><b>{row.member_name||row.system_id||(isPh?"PH Member":"GH Receiver")}</b><small>{short(row.id)}</small></td>
+        <td>{row.system_id||row.user_code||row.referral_code||short(row.member_id)}</td>
+        <td className="wallet-col">{row.wallet_address||"Wallet not registered"}</td>
+        {!isPh&&<td><GHTypeBadge type={row.gh_type}/>{row.metadata?.requeuedAfter24h&&<small className="pg-ls-gh-wait-tag">24H WAIT</small>}</td>}
+        <td className="amount">{money(isPh?row.amount:row.requested_amount)}</td>
+        <td className="amount">{money(row.unmatched_balance)}</td>
+        <td>{dateOnly(row.created_at)}<small>{time(row.created_at)}</small></td>
+      </tr>)}{!rows.length&&<tr><td colSpan={isPh?8:9} className="pg-ls-assignment-empty">No eligible {isPh?"PH senders":"GH receivers"} found.</td></tr>}</tbody>
+    </table>
+  </div>;
 }
 
 function Kpi({ icon: Icon, label, value, sub, warn }) {

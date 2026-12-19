@@ -78,7 +78,7 @@ export default function Dashboard({ user, onLogout }) {
   const { data: walletClient } = useWalletClient();
   const { switchChainAsync } = useSwitchChain();
   const memberPageStorageKey = `pg-member-active-page:${user?.userId || user?.id || user?.email || "session"}`;
-  const memberPages = ["Home", "My Team", "PIN Shop", "Profile", "Pin Wallet"];
+  const memberPages = ["Home", "GH Activity", "My Team", "PIN Shop", "Profile", "Pin Wallet"];
   const [page, setPage] = useState(() => {
     try {
       const savedPage = sessionStorage.getItem(memberPageStorageKey);
@@ -114,6 +114,10 @@ export default function Dashboard({ user, onLogout }) {
   const [phMessage, setPhMessage] = useState("");
   const [phFilter, setPhFilter] = useState("Pending");
   const [phTab, setPhTab] = useState("Activity");
+  const [phStreakData, setPhStreakData] = useState({streak:null,history:[]});
+  const [phStreakCommitment, setPhStreakCommitment] = useState("1");
+  const [phStreakBusy, setPhStreakBusy] = useState(false);
+  const [phStreakMessage, setPhStreakMessage] = useState("");
   const [pinTransferUserId, setPinTransferUserId] = useState("");
   const [pinTransferQuantity, setPinTransferQuantity] = useState(1);
   const [pinTransferMessage, setPinTransferMessage] = useState("");
@@ -143,7 +147,6 @@ export default function Dashboard({ user, onLogout }) {
   const [phRequestsRemaining, setPhRequestsRemaining] = useState(10);
   const [dailyPhLimit,setDailyPhLimit]=useState(10);
   const [pinPrice,setPinPrice]=useState(5);
-  const [ghInstallmentDays,setGhInstallmentDays]=useState([8,16]);
   const [ghDueHours,setGhDueHours]=useState(24);
   const [availablePinCount, setAvailablePinCount] = useState(0);
   const [phLinks, setPhLinks] = useState([]);
@@ -290,10 +293,33 @@ export default function Dashboard({ user, onLogout }) {
     if (main) main.scrollTop = 0;
   }, [page]);
   useEffect(() => {
+    if (page !== "Home") return undefined;
+    loadPHStreak().catch(error => setPhStreakMessage(error.message||"Unable to load PH streak."));
+    return undefined;
+  }, [page]);
+
+  useEffect(() => {
     if (page !== "Home" && page !== "My Team") return undefined;
     const timer = window.setInterval(() => setIstNow(new Date()), 15000);
     return () => window.clearInterval(timer);
   }, [page]);
+  const loadPHStreak = async () => {
+    const data = await apiRequest("/member/ph-streak");
+    setPhStreakData({streak:data.streak||null,history:Array.isArray(data.history)?data.history:[],timer:data.timer||null});
+    if(data.streak?.daily_ph_commitment) { setPhStreakCommitment(String(data.streak.daily_ph_commitment)); setPhBatchQuantity(Number(data.streak.daily_ph_commitment)); }
+    return data;
+  };
+  const commitPHStreak = async () => {
+    if(phStreakBusy) return;
+    setPhStreakBusy(true); setPhStreakMessage("");
+    try {
+      const data=await apiRequest("/member/ph-streak/commit",{method:"POST",body:JSON.stringify({dailyPhCommitment:Number(phStreakCommitment)})});
+      setPhStreakMessage(data.message||"PH commitment saved.");
+      await loadPHStreak();
+    } catch(error) { setPhStreakMessage(error.message||"Unable to save PH commitment."); }
+    finally { setPhStreakBusy(false); }
+  };
+
   const loadMemberActivity = async (historyPage = 1, appendHistory = false) => {
     const data = await apiRequest(`/member/activity?historyPage=${historyPage}&historyPageSize=1000&historySort=${pinWalletHistorySort}`);
     setPinRecords((data.pins || []).map(row => ({ id: row.id, quantity:Number(row.quantity||1), amount:Number(row.amount||0), status: row.status, createdAt: row.created_at, metadata:row.metadata||{} })));
@@ -336,12 +362,11 @@ export default function Dashboard({ user, onLogout }) {
         setPhRequestsToday(nextUsed);
         setPhRequestsRemaining(Number(data.phRequestsRemaining ?? Math.max(0, nextLimit - nextUsed)));
         if (Array.isArray(data.ghActivity)) setGhActivity(data.ghActivity);
-        if (Array.isArray(data.ghInstallmentDays) && data.ghInstallmentDays.length === 2) setGhInstallmentDays(data.ghInstallmentDays.map(Number));
         if (Number.isFinite(Number(data.ghDueHours))) setGhDueHours(Number(data.ghDueHours));
       } catch { /* Keep the last successfully loaded platform settings during transient network errors. */ }
     };
     refreshPlatformSettings();
-    const shouldPollSettings = ["Home", "My Team", "PIN Shop", "Pin Wallet"].includes(page);
+    const shouldPollSettings = ["Home", "GH Activity", "My Team", "PIN Shop", "Pin Wallet"].includes(page);
     if (!shouldPollSettings) return () => { active = false; };
     const timer = window.setInterval(refreshPlatformSettings, 60000);
     return () => { active = false; window.clearInterval(timer); };
@@ -371,6 +396,11 @@ export default function Dashboard({ user, onLogout }) {
     return request;
   };
   useEffect(() => {
+    if (page === "GH Activity") {
+      loadMemberActivity(1,false).catch(error => setGhMessage(error.message||"Unable to refresh GH activity."));
+      const ghTimer=window.setInterval(()=>loadMemberActivity(1,false).catch(()=>{}),60000);
+      return ()=>window.clearInterval(ghTimer);
+    }
     if (page !== "Home" && page !== "My Team") return undefined;
     loadTeamOverview();
     const timer = window.setInterval(() => {
@@ -412,7 +442,7 @@ export default function Dashboard({ user, onLogout }) {
       const result=await apiRequest("/member/ph-requests/request-batch",{method:"POST",body:JSON.stringify({quantity})});
       setPhMessage("");
       setPhRequestSuccess({quantity:Number(result.requested||quantity),requestId:result.requests?.[0]?.id||"",message:`${Number(result.requested||quantity)} PH request(s) submitted successfully and released to Link Swap assignment.`});
-      setPhBatchQuantity(1);
+      setPhBatchQuantity(Number(phStreakData.streak?.daily_ph_commitment||1));
       await loadMemberActivity();
     } catch(error){setPhMessage(error.message);}
   };
@@ -477,7 +507,7 @@ export default function Dashboard({ user, onLogout }) {
       setPhSendRequest(null);
       setPhMessage("");
       setPhPaymentSuccess({ message: result.message || "PH payment verified on BNB Testnet.", amount: 20, requestId: pending.id, txHash: pending.txHash });
-      await loadMemberActivity();
+      await Promise.all([loadMemberActivity(),loadPHStreak()]);
     } catch (error) {
       setPhMessage(`Transaction ${pending.txHash} was submitted, but backend verification is still pending: ${error.message}. Do not send again; retry verification.`);
     }
@@ -593,6 +623,7 @@ export default function Dashboard({ user, onLogout }) {
 
   const nav = [
     { label: "Home", icon: "home" },
+    { label: "GH Activity", icon: "arrow-left-right" },
     { label: "My Team", icon: "users" },
     { label: "PIN Shop", icon: "pin" },
     { label: "Profile", icon: "user" },
@@ -608,6 +639,14 @@ export default function Dashboard({ user, onLogout }) {
       setGhMessage(result.message || "Working Income GH request created.");
       setGhQuantity(1);
     } catch (error) { setGhMessage(error.message); }
+  };
+
+  const streakCountdown = (target) => {
+    if(!target) return "—";
+    const ms=Math.max(0,new Date(target).getTime()-istNow.getTime());
+    const total=Math.floor(ms/1000);
+    const hours=Math.floor(total/3600), minutes=Math.floor((total%3600)/60), seconds=total%60;
+    return `${String(hours).padStart(2,"0")}:${String(minutes).padStart(2,"0")}:${String(seconds).padStart(2,"0")}`;
   };
 
   const copyReferral = async () => {
@@ -725,6 +764,48 @@ export default function Dashboard({ user, onLogout }) {
             <Stat label="Active Members" value={String(Number(teamOverview.team?.activeMembers||0))} note="Live active downline count" icon="users"/>
             <Stat label="PIN Balance" value={String(Number(availablePinCount||0))} note="Live available PIN inventory" icon="shield"/>
           </section>
+          <section className="pg-ph-streak-card pg-halo-surface" data-halo="imperial-dual" aria-labelledby="pg-ph-streak-title">
+            <div className="pg-ph-streak-head">
+              <div className="pg-ph-streak-mark"><Icon name="flame" size={23}/></div>
+              <div><p className="pg-eyebrow">DAILY COMMITMENT TRACKER</p><h2 id="pg-ph-streak-title">PH Streak</h2><p>Build your streak through successful completion of your committed PH count.</p></div>
+              <span className="pg-ph-streak-count">{Number(phStreakData.streak?.successful_streak_count||0)} <small>STREAKS</small></span>
+            </div>
+            <div className="pg-ph-streak-timers">
+              <div><span>REGULAR PH TIMER · IST</span><strong>{streakCountdown(phStreakData.timer?.regular_deadline_at)}</strong><small>Resets at 12:00 AM</small></div>
+              <div><span>BUFFER DEADLINE · IST</span><strong>{streakCountdown(phStreakData.timer?.buffer_deadline_at)}</strong><small>Following midnight · 48h cycle limit</small></div>
+            </div>
+            {!phStreakData.streak ? <div className="pg-ph-streak-commit">
+              <div><strong>Commit your daily PH count</strong><p>Choose 1–5 PH requests before starting. This commitment stays fixed for the streak.</p></div>
+              <div className="pg-ph-streak-commit-controls">
+                <label htmlFor="pg-ph-streak-count">PH per day</label>
+                <select id="pg-ph-streak-count" value={phStreakCommitment} onChange={e=>setPhStreakCommitment(e.target.value)}>
+                  {[1,2,3,4,5].map(value=><option key={value} value={value}>{value} PH{value>1?"s":""} daily</option>)}
+                </select>
+                <button type="button" className="pg-gold-button" onClick={commitPHStreak} disabled={phStreakBusy}>{phStreakBusy?"Saving…":"Confirm commitment"}</button>
+              </div>
+            </div> : <div className="pg-ph-streak-metrics">
+              <article><span>FIXED DAILY COMMITMENT</span><strong>{Number(phStreakData.streak.daily_ph_commitment)} PH</strong></article>
+              <article><span>SUCCESSFUL STREAKS</span><strong>{Number(phStreakData.streak.successful_streak_count||0)}</strong></article>
+              <article><span>PH COMPLETED THIS CYCLE</span><strong>{Number(phStreakData.streak.completed_ph_count||0)} / {Number(phStreakData.streak.daily_ph_commitment)}</strong></article>
+              <div className="pg-ph-streak-qualification"><div><span>INITIAL GH QUALIFICATION</span><strong>{Math.min(7,Number(phStreakData.streak.successful_streak_count||0))} / 7 SUCCESSFUL STREAKS</strong></div><div className="pg-ph-streak-progress"><span style={{width:`${Math.min(100,Number(phStreakData.streak.successful_streak_count||0)/7*100)}%`}}/></div></div>
+              {phStreakData.streak.status === "RESTORATION" && <div className="pg-ph-streak-restoration"><strong>RESTORATION REQUIRED</strong><span>Restoration payment deadline: {phStreakData.streak.restoration_deadline_at ? new Date(phStreakData.streak.restoration_deadline_at).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"}) : "Pending"}</span><small>Life {Number(phStreakData.streak.restoration_lives_used||0)+1} · Fee {Number(phStreakData.streak.restoration_lives_used||0)===0?"5":"10"} USDT · Payment flow needs wallet verification.</small></div>}
+              <p className="pg-ph-streak-lock-note"><Icon name="lock" size={14}/> Your commitment is fixed and cannot be increased or decreased during this streak.</p>
+            </div>}
+            {phStreakMessage && <p className="pg-ph-streak-message" role="status">{phStreakMessage}</p>}
+            <div className="pg-ph-streak-history">
+              <div className="pg-ph-streak-history-head"><div><h3>Streak Maintenance History</h3><p>Verified PH activity, successful streaks and GH eligibility events.</p></div><span>{phStreakData.history.length} RECORDS</span></div>
+              <div className="pg-ph-streak-table-wrap"><table className="pg-ph-streak-table">
+                <thead><tr><th>Sr. No.</th><th>Date &amp; Time (IST)</th><th>Streak</th><th>PH Qty</th><th>Value (USDT)</th><th>Status</th><th>Transaction Hash</th></tr></thead>
+                <tbody>{phStreakData.history.length ? phStreakData.history.map((row,index)=><tr key={row.id}>
+                  <td>{index+1}</td><td>{new Date(row.created_at).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"})}</td>
+                  <td>#{Number(row.streak_number||0)}</td><td>{Number(row.ph_quantity||0)}</td><td>{Number(row.ph_value||0).toFixed(2)}</td>
+                  <td><span className={`pg-ph-streak-status ${String(row.status||"").toLowerCase().replace(/[^a-z]+/g,"-")}`}>{row.status}</span></td>
+                  <td>{row.transaction_hash ? <a href={`https://testnet.bscscan.com/tx/${row.transaction_hash}`} target="_blank" rel="noreferrer">{`${row.transaction_hash.slice(0,8)}…${row.transaction_hash.slice(-6)}`}</a> : "—"}</td>
+                </tr>) : <tr><td colSpan="7" className="pg-ph-streak-empty">Your streak maintenance events will appear here.</td></tr>}</tbody>
+              </table></div>
+            </div>
+          </section>
+
           <section className="pg-section-block pg-special-ph pg-halo-surface" data-halo="indigo-saffron">
             <div className="pg-ph-heading">
               <div className="pg-ph-heading-copy">
@@ -751,9 +832,9 @@ export default function Dashboard({ user, onLogout }) {
             </div>
 
             <div className="pg-ph-bulk-request">
-              <div><span className="pg-eyebrow">BULK PH REQUEST</span><h3>Select PIN quantity</h3><p>{phRequestsRemaining} of {dailyPhLimit} daily PH requests remaining. The quota resets at 12:00 AM IST.</p></div>
-              <label>PINs to use<input type="number" min="1" max={Math.max(1,Math.min(dailyPhLimit,phRequestsRemaining,availablePinCount))} value={phBatchQuantity} onChange={e=>setPhBatchQuantity(Math.max(1,Number(e.target.value)||1))} disabled={!phRequestsRemaining||!availablePinCount}/></label>
-              <button type="button" className="pg-ph-request-button" onClick={requestPHBatch} disabled={!availablePinCount||!phRequestsRemaining||phBatchQuantity>availablePinCount||phBatchQuantity>phRequestsRemaining}><Icon name="arrow" size={16}/> Request {phBatchQuantity} PH</button>
+              <div><span className="pg-eyebrow">FIXED STREAK PH REQUEST</span><h3>{phStreakData.streak ? `Committed count: ${Number(phStreakData.streak.daily_ph_commitment)} PH` : "PH streak commitment required"}</h3><p>{phStreakData.streak ? "The request count is locked to your original streak commitment. PINs are consumed individually when each PH request is created." : "Set your daily PH commitment in the PH Streak section above before requesting PH."}</p></div>
+              <div className="pg-ph-fixed-count"><strong>{phStreakData.streak ? Number(phStreakData.streak.daily_ph_commitment) : "—"}</strong><span>FIXED PH COUNT</span></div>
+              <button type="button" className="pg-ph-request-button" onClick={requestPHBatch} disabled={!phStreakData.streak||!availablePinCount||availablePinCount<Number(phStreakData.streak?.daily_ph_commitment||0)||!phRequestsRemaining}><Icon name="arrow" size={16}/> Request {phStreakData.streak ? Number(phStreakData.streak.daily_ph_commitment) : 0} PH</button>
             </div>
             <div className="pg-ph-toolbar">
               <div><h3>Request history</h3><p>Each selected PIN creates one PH request and cannot be reused.</p></div>
@@ -861,29 +942,30 @@ export default function Dashboard({ user, onLogout }) {
               <div className="pg-modal-actions"><button className="pg-secondary-button" onClick={() => setPhSendRequest(null)}>Cancel</button><button className="pg-gold-button" onClick={confirmBlockchainPHSend} disabled={smartAccountBusy}>{pendingPhConfirmation?.id === phSendRequest.id ? "Verify Payment" : smartAccountBusy ? "Processing…" : "Send 20 USDT"}</button></div>
             </div>
           </div>}
+           </>}
+        {page === "GH Activity" && <>
           <section className="pg-gh-activity-page pg-halo-surface" data-halo="imperial-dual" aria-labelledby="pg-gh-activity-title">
             <div className="pg-gh-head">
               <div className="pg-gh-heading-copy">
                 <span className="pg-gh-heading-icon"><Icon name="clock" size={20}/></span>
-                <div><p className="pg-eyebrow">GET HELP TRACKER</p><h2 id="pg-gh-activity-title">GH Activity</h2><p>Track only time-based GH entitlements linked to completed PH payments.</p></div>
+                <div><p className="pg-eyebrow">GET HELP TRACKER</p><h2 id="pg-gh-activity-title">GH Activity</h2><p>Track GH entitlements released after successful PH streak completion.</p></div>
               </div>
-              <span className="pg-gh-cycle-tag">2 GH CYCLES · {ghInstallmentDays[0]} / {ghInstallmentDays[1]} DAYS</span>
+              <span className="pg-gh-cycle-tag">PH STREAK · 12–24 HOUR WINDOW</span>
             </div>
 
-            <div className="pg-gh-schedule-strip">
-              <div className="pg-gh-schedule-item pg-gh-schedule-first"><span className="pg-gh-schedule-number">01</span><div><strong>1st GH</strong><small>Due on day {ghInstallmentDays[0]}</small></div><span className="pg-gh-schedule-day">DAY {String(ghInstallmentDays[0]).padStart(2,"0")}</span></div>
-              <div className="pg-gh-schedule-item pg-gh-schedule-second"><span className="pg-gh-schedule-number">02</span><div><strong>2nd GH</strong><small>Due on day {ghInstallmentDays[1]}</small></div><span className="pg-gh-schedule-day">DAY {String(ghInstallmentDays[1]).padStart(2,"0")}</span></div>
+            <div className="pg-gh-schedule-strip pg-gh-streak-window">
+              <div className="pg-gh-schedule-item"><span className="pg-gh-schedule-number"><Icon name="clock" size={16}/></span><div><strong>GH receiving window</strong><small>Starts after all committed PHs are successfully completed.</small></div><span className="pg-gh-schedule-day">12–24 HRS</span></div>
             </div>
 
             <div className="pg-gh-metrics">
               <article className="pg-gh-metric"><span>ACTIVE GH</span><strong>{ghActivity.length}</strong><small>Upcoming · Due · Matched</small></article>
               <article className="pg-gh-metric"><span>COMPLETED GH</span><strong>{ghHistory.length}</strong><small>Simulated payment records</small></article>
-              <article className="pg-gh-metric"><span>ENTITLEMENTS / PH</span><strong>02</strong><small>One on day {ghInstallmentDays[0]}, one on day {ghInstallmentDays[1]}</small></article>
+              <article className="pg-gh-metric"><span>GH RELEASE RULE</span><strong>12–24h</strong><small>After successful streak PH completion</small></article>
             </div>
 
             <div className="pg-gh-content-card">
               <div className="pg-gh-content-toolbar">
-                <div><h3>GH records</h3><p>Each entitlement has its own due date and {ghDueHours}-hour action window.</p></div>
+                <div><h3>GH records</h3><p>GH eligibility follows successful streak completion and the recorded receiving window.</p></div>
                 <div className="pg-gh-tabs" role="tablist" aria-label="GH activity views">
                   <button type="button" role="tab" aria-selected={ghView === "Active"} className={ghView === "Active" ? "is-active" : ""} onClick={() => setGhView("Active")}>Active <b>{ghActivity.length}</b></button>
                   <button type="button" role="tab" aria-selected={ghView === "History"} className={ghView === "History" ? "is-active" : ""} onClick={() => setGhView("History")}>History <b>{ghHistory.length}</b></button>
@@ -900,20 +982,20 @@ export default function Dashboard({ user, onLogout }) {
                   const dueLabel = status === "UPCOMING" ? timer(due) : status === "OVERDUE" ? "Overdue" : "Due now";
                   const actionLabel = status === "MATCHED" || status === "DUE" ? timer(deadline || (due ? due+86400000 : null)) : status === "OVERDUE" ? "Window expired" : "Starts when due";
                   return <article className="pg-gh-record" key={row.id || `${row.phId}-${row.sequence}`}>
-                    <div className="pg-gh-record-top"><div className="pg-gh-record-index">{String((ghActivePage-1)*PAGE_SIZE+index+1).padStart(2,"0")}</div><div className="pg-gh-record-title"><span>{Number(row.sequence || (index%2+1)) === 1 ? "1st GH" : "2nd GH"}</span><strong>{row.phId || "PH ID pending"}</strong></div><span className={`pg-gh-status-pill status-${status.toLowerCase()}`}>{status.replaceAll("_"," ")}</span></div>
+                    <div className="pg-gh-record-top"><div className="pg-gh-record-index">{String((ghActivePage-1)*PAGE_SIZE+index+1).padStart(2,"0")}</div><div className="pg-gh-record-title"><span>{row.streakBased ? `GH for streak #${row.sourceStreakNumber || "—"}` : (Number(row.sequence || (index%2+1)) === 1 ? "Legacy 1st GH" : "Legacy 2nd GH")}</span><strong>{row.phId || "PH ID pending"}</strong></div><span className={`pg-gh-status-pill status-${status.toLowerCase()}`}>{status.replaceAll("_"," ")}</span></div>
                     {status !== "UPCOMING" && <div className="pg-gh-member-details"><div><small>PH USER ID</small><strong>{row.ghUserId || "Awaiting PH sender"}</strong></div><div><small>PH USERNAME</small><strong>{row.ghUsername || "Not assigned yet"}</strong></div>{row.ghWallet && <div><small>PH WALLET ADDRESS</small><strong>{row.ghWallet}</strong></div>}</div>}
-                    <div className="pg-gh-countdowns"><div className="pg-gh-countdown-box"><span><Icon name="calendar-clock" size={14}/> {`${row.sequence === 2 ? ghInstallmentDays[1] : ghInstallmentDays[0]}-DAY SCHEDULE`}</span><strong>{dueLabel}</strong><small>{status === "UPCOMING" ? "Time until this GH is due" : "Scheduled release"}</small></div><div className="pg-gh-countdown-box pg-gh-countdown-deadline"><span><Icon name="timer" size={14}/> {ghDueHours}-HOUR ACTION WINDOW</span><strong>{actionLabel}</strong><small>{status === "MATCHED" || status === "DUE" ? `${ghDueHours}-hour window after due time` : status === "OVERDUE" ? `${ghDueHours}-hour window has ended` : "Begins when GH becomes due"}</small></div></div>
-                    {status === "MATCHED" && <button type="button" className="pg-gold-button pg-gh-received-button" onClick={() => confirmGHReceived(row.id)}>Confirm GH Received · 100 USDT</button>}
+                    <div className="pg-gh-countdowns"><div className="pg-gh-countdown-box"><span><Icon name="calendar-clock" size={14}/> {"12–24 HOUR RECEIVING WINDOW"}</span><strong>{dueLabel}</strong><small>{status === "UPCOMING" ? "Time until this GH is due" : "Scheduled release"}</small></div><div className="pg-gh-countdown-box pg-gh-countdown-deadline"><span><Icon name="timer" size={14}/> {ghDueHours}-HOUR ACTION WINDOW</span><strong>{actionLabel}</strong><small>{status === "MATCHED" || status === "DUE" ? `${ghDueHours}-hour confirmation window after GH eligibility` : status === "OVERDUE" ? `${ghDueHours}-hour window has ended` : "Begins when GH becomes due"}</small></div></div>
+                    {status === "MATCHED" && <button type="button" className="pg-gold-button pg-gh-received-button" onClick={() => confirmGHReceived(row.id)}>Confirm GH Received · {money(row.amount)}</button>}
                   </article>;
-                }) : <div className="pg-gh-empty-state"><span><Icon name="calendar-check" size={24}/></span><strong>No active GH schedules</strong><p>Your two GH records will appear here after an eligible PH payment is recorded as sent.</p></div>}
+                }) : <div className="pg-gh-empty-state"><span><Icon name="calendar-check" size={24}/></span><strong>No active GH schedules</strong><p>Your streak-linked GH entitlement will appear here after the required successful PH streak is completed.</p></div>}
                 <Pagination page={ghActivePage} total={ghActivity.length} onChange={setGhActivePage}/>
               </div> : <div className="pg-gh-history-list">
-                {ghHistory.length ? pagedGhHistory.map((row,index)=><article className="pg-gh-history-card" key={row.id || index}><span className="pg-gh-history-icon"><Icon name="check" size={18}/></span><div className="pg-gh-history-info"><strong>{row.phId || "PH record"} <span>· GH {row.sequence || "—"}</span></strong><small>PH: {row.ghUserId || "—"} · {row.ghUsername || "Member"}</small>{row.ghWallet && <small>PH Wallet: {row.ghWallet}</small>}<small>Received {formatPHDate(row.completedAt)}</small></div><span className="pg-gh-status-pill status-completed">COMPLETED</span></article>) : <div className="pg-gh-empty-state"><span><Icon name="history" size={24}/></span><strong>No completed GH yet</strong><p>Completed GH records will be listed here with their matching member details.</p></div>}
+                {ghHistory.length ? pagedGhHistory.map((row,index)=><article className="pg-gh-history-card" key={row.id || index}><span className="pg-gh-history-icon"><Icon name="check" size={18}/></span><div className="pg-gh-history-info"><strong>{row.phId || "PH record"} <span>· {row.streakBased ? `STREAK ${row.sourceStreakNumber || "—"}` : `LEGACY GH ${row.sequence || "—"}`}</span></strong><small>PH: {row.ghUserId || "—"} · {row.ghUsername || "Member"}</small>{row.ghWallet && <small>PH Wallet: {row.ghWallet}</small>}<small>Received {formatPHDate(row.completedAt)}</small></div><span className="pg-gh-status-pill status-completed">COMPLETED</span></article>) : <div className="pg-gh-empty-state"><span><Icon name="history" size={24}/></span><strong>No completed GH yet</strong><p>Completed GH records will be listed here with their matching member details.</p></div>}
                 <Pagination page={ghHistoryPage} total={ghHistory.length} onChange={setGhHistoryPage}/>
               </div>}
             </div>
             {ghMessage && <p className="pg-wallet-message" role="status">{ghMessage}</p>}
-            <p className="pg-gh-footnote"><Icon name="shield" size={15}/> Timers use recorded backend timestamps. History shows GH entitlements completed through the practice payment simulation.</p>
+            <p className="pg-gh-footnote"><Icon name="shield" size={15}/> GH eligibility is linked to verified PH streak completion. Legacy Day 8 / Day 16 records remain historical.</p>
           </section>
         </>}
 
@@ -924,12 +1006,12 @@ export default function Dashboard({ user, onLogout }) {
             <article><span>DIRECT MEMBERS</span><strong>{teamOverview.team.directMembers}</strong><small>Personally referred members</small></article>
             <article><span>TOTAL DOWNLINE</span><strong>{teamOverview.team.totalMembers}</strong><small>Members across 10 levels</small></article>
             <article><span>ACTIVE MEMBERS</span><strong>{teamOverview.team.activeMembers}</strong><small>Currently active team</small></article>
-            <article><span>LEVELS UNLOCKED</span><strong>{teamOverview.team.unlockedLevels}/10</strong><small>Based on active direct members</small></article>
+            <article><span>LEVELS UNLOCKED</span><strong>{teamOverview.team.unlockedLevels}/10</strong><small>1 active direct with completed PH unlocks all generations</small></article>
             <article><span>TODAY'S LEVEL INCOME</span><strong>{money(teamOverview.income.today_income||0)}</strong><small>Level Income credits today</small></article>
             <article><span>TOTAL LEVEL INCOME</span><strong>{money(teamOverview.income.total_income||0)}</strong><small>All-time Level Income credits</small></article>
           </div></section>
           <section className="pg-page-panel pg-working-income-panel pg-halo-surface" data-halo="saffron-dominant">
-            <div className="pg-section-heading"><div><p className="pg-eyebrow">WORKING INCOME</p><h3>Working Income Withdrawal</h3><p className="pg-subheading">Every 100 USDT of eligible Working Income unlocks one GH request of 100 USDT. PH-linked Day 8 / Day 16 GH entitlements are tracked separately in GH Activity.</p></div><span className="pg-demo-tag">100 USDT / REQUEST</span></div>
+            <div className="pg-section-heading"><div><p className="pg-eyebrow">WORKING INCOME</p><h3>Working Income Withdrawal</h3><p className="pg-subheading">Every 100 USDT of eligible Working Income unlocks one GH request of 100 USDT. PH-linked streak GH entitlements are tracked separately in GH Activity.</p></div><span className="pg-demo-tag">100 USDT / REQUEST</span></div>
             <div className="pg-working-income-metrics">
               <article><span>TOTAL WORKING INCOME</span><strong>{money(teamOverview.workingIncome?.earned||0)}</strong></article>
               <article><span>ALREADY USED / REQUESTED</span><strong>{money(teamOverview.workingIncome?.used||0)}</strong></article>
@@ -945,11 +1027,11 @@ export default function Dashboard({ user, onLogout }) {
             <div className="pg-pin-record-list">{ghRequests.map(row=><div className="pg-pin-record" key={row.id}><span className="pg-pin-record-icon"><Icon name="users"/></span><div><strong>{row.id}</strong><small>{new Date(row.createdAt).toLocaleString()} · {row.unmatched.toFixed(2)} USDT unmatched</small></div><span className="pg-pin-pending">{row.status}</span></div>)}</div>
           </section>
           <section className="pg-page-panel pg-team-income">
-            <div className="pg-section-heading"><div><p className="pg-eyebrow">LEVEL INCOME</p><h3>My Level Income</h3><p className="pg-subheading">Your eligible income across the 10-level team structure.</p></div></div>
+            <div className="pg-section-heading"><div><p className="pg-eyebrow">LEVEL INCOME</p><h3>My Level Income</h3><p className="pg-subheading">Up to 0.50 USDT per generation from each completed PH, subject to one active completed-PH direct.</p></div></div>
             <div className="pg-income-summary-grid">
-              <article className="pg-income-summary-card selected"><span>Total Level Income</span><strong>{money(teamOverview.income.level_income||0)}</strong><small>Up to 10 levels, subject to unlock requirements</small></article>
+              <article className="pg-income-summary-card selected"><span>Total Level Income</span><strong>{money(teamOverview.income.level_income||0)}</strong><small>5.00 USDT PH pool · configured per-generation distribution</small></article>
             </div>
-            <div className="pg-income-history-list">{filteredIncomeHistory.length?pagedIncomeHistory.map(row=><article className="pg-income-history-row" key={row.id}><div><strong>{`Level ${row.metadata?.level||'—'} commission`}</strong><small>{row.metadata?.sourceMemberName||row.metadata?.sourceMemberId||row.source_reference||'Income activity'} · {formatPHDate(row.earned_at)}</small><small>{row.status.toUpperCase()} {row.metadata?.rate!=null?` · ${row.metadata.rate}%`:''}</small></div><b>{money(row.amount)}</b></article>):<div className="pg-empty-state"><span><Icon name="clock" size={25}/></span><b>No Level Income records yet</b><p>When eligible Level Income is credited, its details will appear here.</p></div>}<Pagination page={incomeHistoryPage} total={filteredIncomeHistory.length} onChange={setIncomeHistoryPage}/></div>
+            <div className="pg-income-history-list">{filteredIncomeHistory.length?pagedIncomeHistory.map(row=><article className="pg-income-history-row" key={row.id}><div><strong>{`Level ${row.metadata?.level||'—'} commission`}</strong><small>{row.metadata?.sourceMemberName||row.metadata?.sourceMemberId||row.source_reference||'Income activity'} · {formatPHDate(row.earned_at)}</small><small>{row.status.toUpperCase()} {row.metadata?.levelAmount!=null?` · ${Number(row.metadata.levelAmount).toFixed(2)} USDT / generation`:row.metadata?.rate!=null?` · Legacy ${row.metadata.rate}%`:''}</small></div><b>{money(row.amount)}</b></article>):<div className="pg-empty-state"><span><Icon name="clock" size={25}/></span><b>No Level Income records yet</b><p>When eligible Level Income is credited, its details will appear here.</p></div>}<Pagination page={incomeHistoryPage} total={filteredIncomeHistory.length} onChange={setIncomeHistoryPage}/></div>
           </section>
           <section className="pg-page-panel pg-team-levels">
             <div className="pg-section-heading"><div><p className="pg-eyebrow">10-LEVEL NETWORK</p><h3>Team Chart</h3></div></div>
@@ -957,7 +1039,7 @@ export default function Dashboard({ user, onLogout }) {
               <div className="pg-team-chart-frame">
                 <div className="pg-team-chart-scroll" aria-label="Scrollable 10-level team chart">
                   <table className="pg-team-chart-table">
-                    <thead><tr><th className="pg-team-chart-sticky">Level</th><th>Total Members</th><th>Active Members</th><th>PH Qty</th><th>Total PH (USDT)</th><th>Income Earned (USDT)</th><th>View</th></tr></thead>
+                    <thead><tr><th className="pg-team-chart-sticky">Level</th><th>Total Members</th><th>Active Members</th><th>PH Qty</th><th>Total PH (USDT)</th><th>Level Income Earned (USDT)</th><th>View</th></tr></thead>
                     <tbody>{teamOverview.team.levels.map(level=><tr key={level.level}>
                       <td className="pg-team-chart-sticky"><span className="pg-team-chart-level">L{level.level}</span></td>
                       <td>{level.memberCount}</td><td>{level.activeMembers}</td><td>{level.totalPHQty||0}</td>
@@ -1078,7 +1160,7 @@ export default function Dashboard({ user, onLogout }) {
       {drawerOpen && <div className="pg-drawer-backdrop" onClick={()=>setDrawerOpen(false)}><aside className="pg-drawer" onClick={e=>e.stopPropagation()}><div className="pg-drawer-head"><div><p className="pg-eyebrow">QUICK MENU</p><h2>More options</h2></div><button className="pg-icon-button" onClick={()=>setDrawerOpen(false)} aria-label="Close menu"><Icon name="close"/></button></div>{[["settings","Settings"],["help","Help & Support"],["shield","Privacy Policy"],["help","Terms & Conditions"]].map(([icon,label])=><button className="pg-drawer-link" key={label} onClick={()=>setDrawerOpen(false)}><Icon name={icon}/><span>{label}</span><Icon name="arrow" size={16}/></button>)}<button className="pg-drawer-link pg-logout-link" onClick={()=>{setDrawerOpen(false); if (onLogout) onLogout(); else window.location.reload();}}><Icon name="logout"/><span>Logout</span><Icon name="arrow" size={16}/></button><div className="pg-drawer-foot">PEERGOLD <span>•</span> UI CONCEPT 01</div></aside></div>}
       <footer className="pg-footer-note">PEERGOLD UI CONCEPT · PRACTICE ENVIRONMENT</footer>
       {phRequestSuccess && <div className="pg-modal-backdrop pg-success-backdrop" onClick={()=>setPhRequestSuccess(null)}><div className="pg-success-modal" role="dialog" aria-modal="true" aria-labelledby="pg-ph-success-title" onClick={e=>e.stopPropagation()}><div className="pg-success-mark"><Icon name="check" size={36}/></div><p className="pg-eyebrow">PROVIDE HELP · REQUEST CONFIRMATION</p><h2 id="pg-ph-success-title">PH Successfully Requested!</h2><p>{phRequestSuccess.message}</p><div className="pg-success-details"><span>Requests submitted <b>{phRequestSuccess.quantity}</b></span>{phRequestSuccess.requestId&&<span>First request ID <b>{phRequestSuccess.requestId}</b></span>}<span>Next step <b>Link Swap Assignment</b></span></div><span className="pg-success-practice-tag">BNB TESTNET · 20 USDT PH</span><button className="pg-gold-button" onClick={()=>setPhRequestSuccess(null)}>Continue</button></div></div>}
-      {phPaymentSuccess && <div className="pg-modal-backdrop pg-success-backdrop" onClick={()=>setPhPaymentSuccess(null)}><div className="pg-success-modal pg-ph-payment-success-modal" role="dialog" aria-modal="true" aria-labelledby="pg-ph-payment-success-title" onClick={e=>e.stopPropagation()}><div className="pg-success-mark"><Icon name="check" size={36}/></div><p className="pg-eyebrow">PH PAYMENT · BNB TESTNET</p><h2 id="pg-ph-payment-success-title">PH Payment Successfully Recorded!</h2><p>{phPaymentSuccess.message}</p><div className="pg-success-details"><span>PH amount <b>{money(phPaymentSuccess.amount)}</b></span><span>First GH entitlement <b>Day 8</b></span><span>Second GH entitlement <b>Day 16</b></span></div><span className="pg-success-practice-tag">BNB TESTNET · BLOCKCHAIN VERIFIED</span><button className="pg-gold-button" onClick={()=>setPhPaymentSuccess(null)}>Continue</button></div></div>}
+      {phPaymentSuccess && <div className="pg-modal-backdrop pg-success-backdrop" onClick={()=>setPhPaymentSuccess(null)}><div className="pg-success-modal pg-ph-payment-success-modal" role="dialog" aria-modal="true" aria-labelledby="pg-ph-payment-success-title" onClick={e=>e.stopPropagation()}><div className="pg-success-mark"><Icon name="check" size={36}/></div><p className="pg-eyebrow">PH PAYMENT · BNB TESTNET</p><h2 id="pg-ph-payment-success-title">PH Payment Successfully Recorded!</h2><p>{phPaymentSuccess.message}</p><div className="pg-success-details"><span>PH amount <b>{money(phPaymentSuccess.amount)}</b></span><span>Level Income pool <b>5.00 USDT</b></span><span>GH eligibility <b>Streak-based</b></span></div><span className="pg-success-practice-tag">BNB TESTNET · BLOCKCHAIN VERIFIED</span><button className="pg-gold-button" onClick={()=>setPhPaymentSuccess(null)}>Continue</button></div></div>}
     </div>
   );
 }

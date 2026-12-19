@@ -16,6 +16,9 @@ const adminHeaders = () => {
 };
 
 export default function AdminPanel() {
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    try { return sessionStorage.getItem("pg-admin-sidebar-collapsed") === "true"; } catch { return false; }
+  });
   const [admin, setAdmin] = useState(() => {
     try { const saved = JSON.parse(sessionStorage.getItem("pg-admin-session") || "null"); return saved?.token ? saved : null; } catch { return null; }
   });
@@ -27,7 +30,7 @@ export default function AdminPanel() {
     if (!currentAdmin) return candidate === "Overview";
     const master = currentAdmin.role === "master_admin" || currentAdmin.role === "admin";
     const access = {
-      "Overview": "reports", "User Management": "members", "User Income Details": "reports",
+      "Overview": "reports", "User Management": "members", "User Income Details": "reports", "Streak Data": "reports",
       "PIN Management": "pin_management", "Pin Wallet Management": "pin_management",
       "System ID & Wallet": "system_wallet", "PH History": "ph_requests",
       "Link Swap Management": "link_swap", "Treasury": "treasury", "GH Management": "treasury",
@@ -187,6 +190,7 @@ export default function AdminPanel() {
     { name: "Overview", icon: LayoutDashboard, department: "reports" },
     { name: "User Management", icon: Users, department: "members" },
     { name: "User Income Details", icon: TrendingUp, department: "reports" },
+    { name: "Streak Data", icon: Activity, department: "reports" },
     { name: "PIN Management", icon: ShieldCheck, department: "pin_management" },
     { name: "Pin Wallet Management", icon: Wallet, department: "pin_management" },
     { name: "System ID & Wallet", icon: Wallet, department: "system_wallet" },
@@ -201,20 +205,28 @@ export default function AdminPanel() {
   const navItems = allNavItems.filter(item => item.masterOnly ? isMaster : (isMaster || admin.departments?.includes(item.department)));
 
   return (
-    <div className="pg-admin-shell" data-theme="midnight-indigo" data-border="antique-bronze">
-      <aside className="pg-admin-sidebar pg-bl-sidebar">
+    <div className={`pg-admin-shell ${sidebarCollapsed ? "is-sidebar-collapsed" : ""}`} data-theme="midnight-indigo" data-border="antique-bronze">
+      <aside className="pg-admin-sidebar pg-bl-sidebar" aria-label="Admin workspace navigation">
         <div className="pg-admin-brand"><span className="pg-admin-brand-mark">P</span><div><b>PEER<span>GOLD</span></b><small>ADMIN CONSOLE</small></div></div>
         <div className="pg-admin-nav-label">WORKSPACE</div>
         <nav>{navItems.map(item => {
           const ItemIcon = item.icon;
-          return <button key={item.name} className={page === item.name ? "active" : ""} onClick={() => changePage(item.name)}><ItemIcon size={18}/>{item.name}{item.name === "PH History" && requests.length > 0 && <em>{requests.length}</em>}</button>;
+          return <button key={item.name} type="button" title={item.name} aria-label={item.name} className={page === item.name ? "active" : ""} onClick={() => changePage(item.name)}><ItemIcon size={18}/>{item.name}{item.name === "PH History" && requests.length > 0 && <em>{requests.length}</em>}</button>;
         })}</nav>
         <div className="pg-admin-sidebar-bottom"><div className="pg-admin-status"><i/> Neon database connected</div><button onClick={logout}><LogOut size={17}/> Sign out</button></div>
       </aside>
 
       <main className="pg-admin-main">
         <header className="pg-admin-topbar pg-bl-topbar">
-          <div><span className="pg-admin-mobile-brand">PEERGOLD / </span><b>{page}</b><small>Manage your platform operations</small></div>
+          <div className="pg-admin-topbar-title">
+            <button type="button" className="pg-admin-sidebar-toggle" aria-label={sidebarCollapsed ? "Expand workspace sidebar" : "Minimize workspace sidebar"} aria-expanded={!sidebarCollapsed}
+              onClick={() => setSidebarCollapsed(current => {
+                const next=!current;
+                try { sessionStorage.setItem("pg-admin-sidebar-collapsed",String(next)); } catch { /* Storage is optional. */ }
+                return next;
+              })}><Menu size={20}/></button>
+            <div><span className="pg-admin-mobile-brand">PEERGOLD / </span><b>{page}</b><small>Manage your platform operations</small></div>
+          </div>
           <div className="pg-admin-top-right"><span className="pg-admin-mode">DEVELOPMENT MODE</span><button className="pg-admin-icon"><Bell size={18}/></button><div className="pg-admin-avatar">PA</div><div className="pg-admin-admin-name"><b>{admin.name || "Administrator"}</b><small>{isMaster ? "Master administrator" : "Department administrator"}</small></div><button className="pg-admin-icon" onClick={logout}><LogOut size={17}/></button></div>
         </header>
 
@@ -248,6 +260,7 @@ export default function AdminPanel() {
         {page === "System ID & Wallet" && <SystemWalletWorkspace/>}
         {page === "PH History" && <PHHistoryWorkspace/>}
         {page === "Link Swap Management" && <LinkSwapWorkspace/>}
+        {page === "Streak Data" && <StreakDataWorkspace/>}
         {page === "Treasury" && <TreasuryWorkspace/>}
         {page === "GH Management" && <GHManagementWorkspace/>}
         {page === "Admin Roles Workspace" && <AdminRolesWorkspace/>}
@@ -280,7 +293,7 @@ function IncomeWorkspace() {
   async function load() { setBusy(true); setError(""); try { const q = new URLSearchParams({ search, from, to }); const r = await fetch(`${API}/admin/income?${q}`, { headers: adminHeaders() }); const d = await r.json(); if (!r.ok || !d.success) throw new Error(d.message || "Unable to load income report."); setRows(d.incomes || []); } catch (e) { setError(e.message); } finally { setBusy(false); } }
   async function openHistory(userId) { setHistoryUser(userId); try { const r = await fetch(`${API}/admin/income/${encodeURIComponent(userId)}/history`, { headers: adminHeaders() }); const d = await r.json(); if (!r.ok || !d.success) throw new Error(d.message || "Unable to load income history."); setHistory(d.history || []); } catch (e) { setError(e.message); setHistory([]); } }
   useEffect(() => { load(); }, [search, from, to]);
-  return <section className="pg-admin-panel pg-admin-full-panel pg-admin-glow-green pg-bl-section pg-bl-accent-emerald"><div className="pg-admin-panel-head"><div><p className="pg-admin-kicker">USER FINANCE / INCOME LEDGER</p><h2>User Level Income Details</h2><p>Level Income totals and claim status calculated from the income ledger.</p></div><span className="pg-admin-count">{rows.length} records</span></div><DateSearchBar search={search} setSearch={setSearch} from={from} setFrom={setFrom} to={to} setTo={setTo} onRefresh={load} onDownload={() => downloadReport(`/admin/income/export.csv?search=${encodeURIComponent(search)}&from=${from}&to=${to}`, "peergold-income-report.csv").catch(e => setError(e.message))} placeholder="Search user ID, name or sponsor..."/>{error && <div className="pg-admin-alert">{error}</div>}<div className="pg-admin-table-wrap"><table><thead><tr><th>User ID / Name</th><th>Sponsor ID / Name</th><th>Total Pins</th><th>Level Income</th><th>Claimed</th><th>Unclaimed</th><th>Claimed Date & Time</th><th>Status</th><th>Actions</th></tr></thead><tbody>{rows.map((r, i) => <tr key={`${r.userId}-${i}`}><td><b>{r.userName}</b><small className="pg-admin-subline">{r.userId}</small></td><td><b>{r.sponsorName || "—"}</b><small className="pg-admin-subline">{r.sponsorId || "—"}</small></td><td>{r.totalPins}</td><td>{Number(r.levelIncome || 0).toFixed(2)} USDT</td><td className="pg-admin-money-green">{r.claimedIncome.toFixed(2)} USDT</td><td className="pg-admin-money-gold">{r.unclaimedIncome.toFixed(2)} USDT</td><td>{r.claimedAt ? new Date(r.claimedAt).toLocaleString() : "—"}</td><td><span className="pg-admin-pill green">{r.status}</span></td><td><button className="pg-admin-action unblock" onClick={() => openHistory(r.userId)}>View History</button></td></tr>)}</tbody></table>{busy && <EmptyState text="Loading income records..."/>}{!busy && !rows.length && <EmptyState text="No income ledger records found. Totals remain zero until real income entries are recorded."/>}</div>{historyUser && <div className="pg-admin-income-history pg-bl-sub"><div className="pg-admin-panel-head"><div><h3>Income history · {historyUser}</h3><p>Level Income records and source details</p></div><button className="pg-admin-outline" onClick={() => setHistoryUser("")}>Close</button></div><div className="pg-admin-table-wrap"><table><thead><tr><th>Income Type</th><th>Source Member / PH Reference</th><th>Level</th><th>Base Amount</th><th>Rate</th><th>Commission</th><th>Earned Date</th><th>Status</th></tr></thead><tbody>{history.map(h => <tr key={h.id}><td>{h.sourceType}</td><td>{h.metadata?.sourceMemberName || h.metadata?.sourceMemberId || h.sourceReference || "—"}</td><td>{h.metadata?.level ? `Level ${h.metadata.level}` : h.metadata?.generation ? `Generation ${h.metadata.generation}` : "—"}</td><td>{h.metadata?.baseAmount != null ? Number(h.metadata.baseAmount).toFixed(2) + " USDT" : "—"}</td><td>{h.metadata?.rate != null ? `${h.metadata.rate}%` : "—"}</td><td>{h.amount.toFixed(2)} USDT</td><td>{new Date(h.earnedAt).toLocaleString()}</td><td>{h.status}</td></tr>)}</tbody></table>{!history.length && <EmptyState text="No Level Income history entries exist for this user."/>}</div></div>}</section>;
+  return <section className="pg-admin-panel pg-admin-full-panel pg-admin-glow-green pg-bl-section pg-bl-accent-emerald"><div className="pg-admin-panel-head"><div><p className="pg-admin-kicker">USER FINANCE / INCOME LEDGER</p><h2>User Level Income Details</h2><p>Level Income totals and claim status calculated from the income ledger.</p></div><span className="pg-admin-count">{rows.length} records</span></div><DateSearchBar search={search} setSearch={setSearch} from={from} setFrom={setFrom} to={to} setTo={setTo} onRefresh={load} onDownload={() => downloadReport(`/admin/income/export.csv?search=${encodeURIComponent(search)}&from=${from}&to=${to}`, "peergold-income-report.csv").catch(e => setError(e.message))} placeholder="Search user ID, name or sponsor..."/>{error && <div className="pg-admin-alert">{error}</div>}<div className="pg-admin-table-wrap"><table><thead><tr><th>User ID / Name</th><th>Sponsor ID / Name</th><th>Total Pins</th><th>Level Income</th><th>Claimed</th><th>Unclaimed</th><th>Claimed Date & Time</th><th>Status</th><th>Actions</th></tr></thead><tbody>{rows.map((r, i) => <tr key={`${r.userId}-${i}`}><td><b>{r.userName}</b><small className="pg-admin-subline">{r.userId}</small></td><td><b>{r.sponsorName || "—"}</b><small className="pg-admin-subline">{r.sponsorId || "—"}</small></td><td>{r.totalPins}</td><td>{Number(r.levelIncome || 0).toFixed(2)} USDT</td><td className="pg-admin-money-green">{r.claimedIncome.toFixed(2)} USDT</td><td className="pg-admin-money-gold">{r.unclaimedIncome.toFixed(2)} USDT</td><td>{r.claimedAt ? new Date(r.claimedAt).toLocaleString() : "—"}</td><td><span className="pg-admin-pill green">{r.status}</span></td><td><button className="pg-admin-action unblock" onClick={() => openHistory(r.userId)}>View History</button></td></tr>)}</tbody></table>{busy && <EmptyState text="Loading income records..."/>}{!busy && !rows.length && <EmptyState text="No income ledger records found. Totals remain zero until real income entries are recorded."/>}</div>{historyUser && <div className="pg-admin-income-history pg-bl-sub"><div className="pg-admin-panel-head"><div><h3>Income history · {historyUser}</h3><p>Level Income records and source details</p></div><button className="pg-admin-outline" onClick={() => setHistoryUser("")}>Close</button></div><div className="pg-admin-table-wrap"><table><thead><tr><th>Income Type</th><th>Source Member / PH Reference</th><th>Level</th><th>Base Amount</th><th>Per-generation USDT</th><th>Commission</th><th>Earned Date</th><th>Status</th></tr></thead><tbody>{history.map(h => <tr key={h.id}><td>{h.sourceType}</td><td>{h.metadata?.sourceMemberName || h.metadata?.sourceMemberId || h.sourceReference || "—"}</td><td>{h.metadata?.level ? `Level ${h.metadata.level}` : h.metadata?.generation ? `Generation ${h.metadata.generation}` : "—"}</td><td>{h.metadata?.baseAmount != null ? Number(h.metadata.baseAmount).toFixed(2) + " USDT" : "—"}</td><td>{h.metadata?.levelAmount != null ? `${Number(h.metadata.levelAmount).toFixed(2)} USDT` : h.metadata?.rate != null ? `Legacy ${h.metadata.rate}%` : "—"}</td><td>{h.amount.toFixed(2)} USDT</td><td>{new Date(h.earnedAt).toLocaleString()}</td><td>{h.status}</td></tr>)}</tbody></table>{!history.length && <EmptyState text="No Level Income history entries exist for this user."/>}</div></div>}</section>;
 }
 
 
@@ -363,18 +376,77 @@ function PlatformSettingsWorkspace() {
   </section>;
 }
 
+
+function StreakDataWorkspace() {
+  const [rows,setRows]=useState([]);
+  const [search,setSearch]=useState("");
+  const [page,setPage]=useState(1);
+  const [total,setTotal]=useState(0);
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState("");
+  const pageSize=25;
+  async function load(nextPage=page) {
+    setBusy(true);setError("");
+    try {
+      const query=new URLSearchParams({search,page:String(nextPage),pageSize:String(pageSize)});
+      const response=await fetch(`${API}/admin/streak-data?${query}`,{headers:adminHeaders()});
+      const data=await response.json().catch(()=>({}));
+      if(!response.ok||!data.success) throw new Error(data.message||`Unable to load streak data (${response.status}).`);
+      setRows(Array.isArray(data.streaks)?data.streaks:[]);setTotal(Number(data.total||0));setPage(Number(data.page||nextPage));
+    } catch(e){setError(e.message||"Unable to load streak data.");}
+    finally{setBusy(false);}
+  }
+  useEffect(()=>{load(1);},[search]);
+  const pages=Math.max(1,Math.ceil(total/pageSize));
+  return <section className="pg-admin-panel pg-admin-full-panel pg-admin-streak-data pg-bl-section">
+    <div className="pg-admin-panel-head"><div><p className="pg-admin-kicker">MEMBER MONITORING / PH STREAKS</p><h2>Streak Data</h2><p>Member-by-member view of PH commitments, completed streaks, restoration status and GH eligibility.</p></div><span className="pg-admin-count">{total} members</span></div>
+    <div className="pg-admin-streak-toolbar"><div className="pg-admin-search"><Search size={16}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search User ID, name or email…"/></div><button type="button" className="pg-admin-outline" onClick={()=>load(page)} disabled={busy}>{busy?"Loading…":"Refresh"}</button></div>
+    {error&&<div className="pg-admin-alert" role="alert">{error}</div>}
+    <div className="pg-admin-table-wrap"><table><thead><tr>
+      <th>Sr.</th><th>User ID / Name</th><th>Member Status</th><th>Daily PH Commitment</th><th>Successful Streaks</th><th>PH This Cycle</th><th>Streak Status</th><th>Restoration Lives</th><th>Restoration Deadline (IST)</th><th>GH Eligible</th><th>Last Event</th><th>Last Updated</th>
+    </tr></thead><tbody>{rows.map((row,index)=><tr key={row.member_id}>
+      <td>{(page-1)*pageSize+index+1}</td>
+      <td><b>{row.user_id||"—"}</b><small className="pg-admin-subline">{row.full_name||"Member"}</small><small className="pg-admin-subline">{row.email||""}</small></td>
+      <td><span className={`pg-admin-pill ${row.member_status==="active"?"green":"red"}`}>{row.member_status}</span></td>
+      <td>{row.daily_ph_commitment==null?"Not committed":`${row.daily_ph_commitment} PH`}</td>
+      <td><b>{row.successful_streak_count||0}</b></td>
+      <td>{row.completed_ph_count||0}</td>
+      <td><span className={`pg-admin-pill ${row.streak_status==="ACTIVE"?"green":row.streak_status==="RESTORATION"?"amber":row.streak_status==="BROKEN"?"red":"blue"}`}>{row.streak_status||"NO STREAK"}</span></td>
+      <td>{row.restoration_lives_used||0} / 2</td>
+      <td>{row.restoration_deadline_at?new Date(row.restoration_deadline_at).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"}):"—"}</td>
+      <td>{Number(row.gh_eligible_count||0)} · {Number(row.gh_eligible_value||0).toFixed(2)} USDT</td>
+      <td>{row.last_event_type||"—"}{row.last_event_at&&<small className="pg-admin-subline">{new Date(row.last_event_at).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"})}</small>}</td>
+      <td>{row.updated_at?new Date(row.updated_at).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"}):"—"}</td>
+    </tr>)}{!rows.length&&<tr><td colSpan="12" className="pg-admin-streak-empty">{busy?"Loading member streak data…":"No streak records found."}</td></tr>}</tbody></table></div>
+    <footer className="pg-admin-streak-pagination"><span>Page {page} of {pages} · {total} members</span><div><button type="button" className="pg-admin-outline" disabled={busy||page<=1} onClick={()=>load(page-1)}>← Previous</button><button type="button" className="pg-admin-outline" disabled={busy||page>=pages} onClick={()=>load(page+1)}>Next →</button></div></footer>
+  </section>;
+}
+
 function CompensationSettingsWorkspace() {
-  const [settings, setSettings] = useState({ levelRates: Array(10).fill(0), levelUnlockDirects: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], enabled: false }), [busy, setBusy] = useState(false), [error, setError] = useState(""), [notice, setNotice] = useState("");
+  const [settings, setSettings] = useState({ levelAmounts: Array(10).fill(0.5), levelUnlockDirects: Array(10).fill(1), enabled: false, distributionTotal: 5 }), [busy, setBusy] = useState(false), [error, setError] = useState(""), [notice, setNotice] = useState("");
   async function load() { setBusy(true); try { const r = await fetch(`${API}/admin/compensation-settings`, { headers: adminHeaders() }); const d = await r.json(); if (!r.ok || !d.success) throw new Error(d.message || "Unable to load Level Income settings."); setSettings(d.settings); } catch (e) { setError(e.message); } finally { setBusy(false); } }
   useEffect(() => { load(); }, []);
   const setArray = (key, index, value) => setSettings(old => ({ ...old, [key]: old[key].map((v, i) => i === index ? value : v) }));
-  async function save(e) { e.preventDefault(); setBusy(true); setError(""); setNotice(""); try { const r = await fetch(`${API}/admin/compensation-settings`, { method: "PUT", headers: { "Content-Type": "application/json", ...adminHeaders() }, body: JSON.stringify(settings) }); const d = await r.json(); if (!r.ok || !d.success) throw new Error(d.message || "Could not save Level Income settings."); setSettings(d.settings); setNotice("Level Income settings saved."); } catch (e) { setError(e.message); } finally { setBusy(false); } }
-  return <section className="pg-admin-panel pg-admin-full-panel pg-bl-section"><div className="pg-admin-panel-head"><div><p className="pg-admin-kicker">LEVEL INCOME / CONFIGURATION</p><h2>Level Income Settings</h2><p>Configure the 10 Level Income rates and active-direct unlock requirements.</p></div><span className="pg-admin-count">Admin controlled</span></div>
+  const distributionTotal = settings.levelAmounts.reduce((sum,value)=>sum+Number(value||0),0);
+  async function save(e) {
+    e.preventDefault(); setBusy(true); setError(""); setNotice("");
+    try {
+      const r = await fetch(`${API}/admin/compensation-settings`, { method: "PUT", headers: { "Content-Type": "application/json", ...adminHeaders() }, body: JSON.stringify(settings) });
+      const d = await r.json(); if (!r.ok || !d.success) throw new Error(d.message || "Could not save Level Income settings.");
+      setSettings(d.settings); setNotice("Level Income distribution saved. Each completed PH now uses the configured 5 USDT pool.");
+    } catch (e) { setError(e.message); } finally { setBusy(false); }
+  }
+  return <section className="pg-admin-panel pg-admin-full-panel pg-bl-section">
+    <div className="pg-admin-panel-head"><div><p className="pg-admin-kicker">LEVEL INCOME / CONFIGURATION</p><h2>Level Income Distribution</h2><p>Set the USDT amount paid to each generation from the fixed 5.00 USDT pool on every completed PH.</p></div><span className="pg-admin-count">5.00 USDT / PH</span></div>
     {error && <div className="pg-admin-alert">{error}</div>}{notice && <div className="pg-admin-success">{notice}</div>}
-    <form onSubmit={save} className="pg-admin-compensation-form pg-bl-sub"><label className="pg-admin-compensation-toggle"><input type="checkbox" checked={Boolean(settings.enabled)} onChange={e => setSettings(old => ({ ...old, enabled: e.target.checked }))}/> Enable Level Income posting <small>When enabled, eligible Level Income is recorded after a PH is completed.</small></label>
-      <div className="pg-admin-compensation-grid">{settings.levelRates.map((rate, i) => <label key={i}>Level {i + 1} rate (%)<input type="number" min="0" max="100" step="0.01" value={rate} onChange={e => setArray("levelRates", i, Number(e.target.value))}/><small>Unlock after {settings.levelUnlockDirects?.[i] ?? i + 1} active directs</small></label>)}</div>
-      <button className="pg-admin-primary" type="submit" disabled={busy}>{busy ? "Saving…" : "Save Level Income Settings"}</button></form>
-    <div className="pg-admin-note"><ShieldCheck size={17}/> Only Level Income is generated. Each level is calculated from completed PH value when its active-direct unlock requirement is met. Locked-level income is not recorded or queued.</div></section>;
+    <form onSubmit={save} className="pg-admin-compensation-form pg-bl-sub">
+      <label className="pg-admin-compensation-toggle"><input type="checkbox" checked={Boolean(settings.enabled)} onChange={e => setSettings(old => ({ ...old, enabled: e.target.checked }))}/> Enable Level Income posting <small>When enabled, the backend distributes the saved amounts after each completed PH.</small></label>
+      <div className="pg-level-income-pool-summary"><div><span>FIXED PH LEVEL INCOME POOL</span><strong>5.00 USDT</strong></div><div><span>CURRENT DISTRIBUTION</span><strong className={Math.abs(distributionTotal-5)<0.000001?"is-valid":"is-invalid"}>{distributionTotal.toFixed(2)} USDT</strong></div></div>
+      <div className="pg-admin-compensation-grid">{settings.levelAmounts.map((amount, i) => <label key={i}>Generation {i + 1} · USDT<input type="number" min="0" max="5" step="0.01" value={amount} onChange={e => setArray("levelAmounts", i, Number(e.target.value))}/><small>Unlock: 1 active direct with at least 1 completed PH</small></label>)}</div>
+      <button className="pg-admin-primary" type="submit" disabled={busy || Math.abs(distributionTotal-5)>0.000001}>{busy ? "Saving…" : "Save 5 USDT Distribution"}</button>
+    </form>
+    <div className="pg-admin-note"><ShieldCheck size={17}/> The ten generation amounts must total exactly 5.00 USDT. Unlock eligibility is the same for every generation: at least one active direct referral with a completed PH. Locked generations receive no ledger credit.</div>
+  </section>;
 }
 
 function PHHistoryWorkspace() {

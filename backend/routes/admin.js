@@ -391,6 +391,65 @@ router.post('/ph-requests/:id/reject', requireDepartment('ph_requests'), async (
 });
 
 
+
+// STREAK DATA — read-only admin reporting for member PH streak commitments and events.
+router.get('/streak-data', requireDepartment('reports'), async(req,res,next)=>{
+  try{
+    const search=String(req.query.search||'').trim().slice(0,100);
+    const page=Math.max(1,Math.min(100000,Number.parseInt(req.query.page,10)||1));
+    const pageSize=Math.max(10,Math.min(100,Number.parseInt(req.query.pageSize,10)||25));
+    const offset=(page-1)*pageSize;
+    const values=[];
+    let where='';
+    if(search){
+      values.push(`%${search}%`);
+      where=`WHERE COALESCE(NULLIF(m.user_code,''),m.referral_code) ILIKE $1
+        OR m.full_name ILIKE $1 OR m.email ILIKE $1`;
+    }
+    const count=await pool.query(`SELECT COUNT(DISTINCT m.id)::int AS total
+      FROM members m LEFT JOIN member_ph_streaks s ON s.member_id=m.id ${where}`,values);
+    const rows=await pool.query(`SELECT
+      m.id AS member_id,COALESCE(NULLIF(m.user_code,''),m.referral_code) AS user_id,
+      m.full_name,m.email,m.status AS member_status,m.created_at AS joined_at,
+      s.id AS streak_id,s.daily_ph_commitment,s.successful_streak_count,s.completed_ph_count,
+      s.status AS streak_status,s.started_at,s.updated_at,s.ended_at,s.restoration_lives_used,
+      s.restoration_started_at,s.restoration_deadline_at,s.restoration_fee_paid_at,s.post_restore_ph_deadline_at,
+      COALESCE(ev.total_ph_events,0)::int AS total_ph_events,
+      COALESCE(ev.total_ph_value,0)::numeric AS total_ph_value,
+      COALESCE(ev.gh_eligible_count,0)::int AS gh_eligible_count,
+      COALESCE(ev.gh_eligible_value,0)::numeric AS gh_eligible_value,
+      ev.last_event_type,ev.last_event_at
+      FROM members m
+      LEFT JOIN LATERAL (
+        SELECT * FROM member_ph_streaks ms WHERE ms.member_id=m.id
+        ORDER BY ms.started_at DESC LIMIT 1
+      ) s ON TRUE
+      LEFT JOIN LATERAL (
+        SELECT COUNT(*) FILTER(WHERE h.event_type='PH_COMPLETED') AS total_ph_events,
+          COALESCE(SUM(h.ph_value) FILTER(WHERE h.event_type='PH_COMPLETED'),0) AS total_ph_value,
+          COUNT(*) FILTER(WHERE h.event_type='GH_ELIGIBLE') AS gh_eligible_count,
+          COALESCE(SUM(h.ph_value) FILTER(WHERE h.event_type='GH_ELIGIBLE'),0) AS gh_eligible_value,
+          (ARRAY_AGG(h.event_type ORDER BY h.created_at DESC,h.id DESC))[1] AS last_event_type,
+          MAX(h.created_at) AS last_event_at
+        FROM member_ph_streak_history h WHERE h.member_id=m.id
+      ) ev ON TRUE
+      ${where}
+      ORDER BY COALESCE(s.updated_at,m.created_at) DESC,m.created_at DESC
+      LIMIT $${values.length+1} OFFSET $${values.length+2}`,
+      [...values,pageSize,offset]);
+    res.json({success:true,streaks:rows.rows.map(r=>({...r,
+      daily_ph_commitment:r.daily_ph_commitment==null?null:Number(r.daily_ph_commitment),
+      successful_streak_count:Number(r.successful_streak_count||0),
+      completed_ph_count:Number(r.completed_ph_count||0),
+      restoration_lives_used:Number(r.restoration_lives_used||0),
+      total_ph_events:Number(r.total_ph_events||0),
+      total_ph_value:Number(r.total_ph_value||0),
+      gh_eligible_count:Number(r.gh_eligible_count||0),
+      gh_eligible_value:Number(r.gh_eligible_value||0)
+    })),total:Number(count.rows[0]?.total||0),page,pageSize});
+  }catch(error){next(error);}
+});
+
 // LINK SWAP MANAGEMENT — all financial queue changes run inside PostgreSQL transactions.
 const linkSwap = require('../services/linkSwap');
 router.get('/link-swap/queues', requireDepartment('link_swap'), async (req, res, next) => {
@@ -468,17 +527,27 @@ router.get('/compensation-settings', requireDepartment('system_settings'), async
   try{
     const r=await pool.query("SELECT value FROM app_settings WHERE key='compensation'");
     const saved=r.rows[0]?.value||{};
-    res.json({success:true,settings:{levelRates:Array.isArray(saved.levelRates)&&saved.levelRates.length===10?saved.levelRates.map(Number):Array(10).fill(0),levelUnlockDirects:[1,2,3,4,5,6,7,8,9,10],enabled:saved.enabled===true}});
+    const levelAmounts=Array.isArray(saved.levelAmounts)&&saved.levelAmounts.length===10
+      ? saved.levelAmounts.map(Number) : Array(10).fill(0.5);
+    res.json({success:true,settings:{levelAmounts,levelUnlockDirects:Array(10).fill(1),enabled:saved.enabled===true,distributionTotal:levelAmounts.reduce((sum,n)=>sum+n,0)}});
   }catch(e){next(e);}
 });
 router.put('/compensation-settings', requireDepartment('system_settings'), async(req,res,next)=>{
   try{
     const s=req.body||{};
-    const validRate=v=>Number.isFinite(Number(v))&&Number(v)>=0&&Number(v)<=100;
-    if(!Array.isArray(s.levelRates)||s.levelRates.length!==10||!s.levelRates.every(validRate))return res.status(400).json({success:false,message:'Provide exactly 10 Level Income rates between 0 and 100.'});
-    const settings={levelRates:s.levelRates.map(Number),levelUnlockDirects:[1,2,3,4,5,6,7,8,9,10],enabled:s.enabled===true};
+    const validAmount=v=>Number.isFinite(Number(v))&&Number(v)>=0&&Number(v)<=5;
+    if(!Array.isArray(s.levelAmounts)||s.levelAmounts.length!==10||!s.levelAmounts.every(validAmount))
+      return res.status(400).json({success:false,message:'Provide exactly 10 Level Income amounts between 0 and 5 USDT.'});
+    const levelAmounts=s.levelAmounts.map(v=>Math.round(Number(v)*1e6)/1e6);
+    const total=levelAmounts.reduce((sum,n)=>sum+n,0);
+    if(Math.abs(total-5)>0.000001)
+      return res.status(400).json({success:false,message:`The ten generation amounts must total exactly 5.00 USDT. Current total: ${total.toFixed(6)} USDT.`});
+    const existing=await pool.query("SELECT value FROM app_settings WHERE key='compensation'");
+    const previous=existing.rows[0]?.value||{};
+    const settings={...previous,levelAmounts,levelUnlockDirects:Array(10).fill(1),enabled:s.enabled===true};
     await pool.query("INSERT INTO app_settings(key,value) VALUES('compensation',$1::jsonb) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value",[JSON.stringify(settings)]);
-    await audit(req.auth.email,'level_income_settings_updated',null,{settings});res.json({success:true,settings});
+    await audit(req.auth.email,'level_income_settings_updated',null,{settings:{levelAmounts,levelUnlockDirects:settings.levelUnlockDirects,enabled:settings.enabled}});
+    res.json({success:true,settings:{levelAmounts,levelUnlockDirects:settings.levelUnlockDirects,enabled:settings.enabled,distributionTotal:total}});
   }catch(e){next(e);}
 });
 

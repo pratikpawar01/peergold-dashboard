@@ -21,6 +21,58 @@ const fail = (message, status = 400) => Object.assign(new Error(message), { stat
 const getPlatformSettings = async (db=pool) => { const r=await db.query("SELECT value FROM app_settings WHERE key='platform_settings'"); const v=r.rows[0]?.value||{}; const days=Array.isArray(v.ghInstallmentDays)&&v.ghInstallmentDays.length===2?v.ghInstallmentDays.map(Number):[8,16]; return {pinPrice:Number(v.pinPrice??5),dailyPhLimit:Math.max(1,Math.min(1000,Math.floor(Number(v.dailyPhLimit??10)))),ghInstallmentDays:days,ghDueHours:Math.max(1,Math.min(168,Math.floor(Number(v.ghDueHours??24))))}; };
 
 
+
+// PH streak commitment and history. The member commits to a PH count, never to PINs.
+router.get('/ph-streak', async (req,res,next) => {
+  try {
+    const current = await pool.query(`SELECT id,daily_ph_commitment,successful_streak_count,
+      completed_ph_count,status,started_at,updated_at,ended_at,restoration_lives_used,
+      restoration_started_at,restoration_deadline_at,restoration_fee_paid_at,post_restore_ph_deadline_at
+      FROM member_ph_streaks WHERE member_id=$1 AND status IN ('ACTIVE','RESTORATION')
+      ORDER BY started_at DESC LIMIT 1`,[req.auth.sub]);
+    const history = await pool.query(`SELECT id,event_type,streak_number,ph_quantity,ph_value,status,
+      transaction_hash,details,created_at
+      FROM member_ph_streak_history WHERE member_id=$1
+      ORDER BY created_at DESC,id DESC LIMIT 100`,[req.auth.sub]);
+    const timer = await pool.query(`SELECT NOW() AS server_now,
+      (date_trunc('day', NOW() AT TIME ZONE 'Asia/Kolkata') + INTERVAL '1 day')
+        AT TIME ZONE 'Asia/Kolkata' AS regular_deadline_at,
+      (date_trunc('day', NOW() AT TIME ZONE 'Asia/Kolkata') + INTERVAL '2 days')
+        AT TIME ZONE 'Asia/Kolkata' AS buffer_deadline_at`);
+    res.json({success:true,streak:current.rows[0]||null,history:history.rows,timer:timer.rows[0]||null});
+  } catch(error) { next(error); }
+});
+
+router.post('/ph-streak/commit', async (req,res,next) => {
+  const commitment=Number(req.body?.dailyPhCommitment);
+  if(!Number.isInteger(commitment)||commitment<1||commitment>5)
+    return res.status(400).json({success:false,message:'Choose a daily PH commitment between 1 and 5.'});
+  const client=await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('SELECT id FROM members WHERE id=$1 FOR UPDATE',[req.auth.sub]);
+    const active=await client.query(`SELECT id,daily_ph_commitment FROM member_ph_streaks
+      WHERE member_id=$1 AND status IN ('ACTIVE','RESTORATION') FOR UPDATE`,[req.auth.sub]);
+    if(active.rowCount) {
+      if(Number(active.rows[0].daily_ph_commitment)!==commitment)
+        throw fail('Your PH commitment is already fixed for this active streak. It cannot be changed.',409);
+      await client.query('COMMIT');
+      return res.json({success:true,streakId:active.rows[0].id,dailyPhCommitment:commitment,alreadyCommitted:true,
+        message:'Your daily PH commitment is already active.'});
+    }
+    const streakId=crypto.randomUUID();
+    await client.query(`INSERT INTO member_ph_streaks(id,member_id,daily_ph_commitment)
+      VALUES($1::uuid,$2::uuid,$3)`,[streakId,req.auth.sub,commitment]);
+    await client.query(`INSERT INTO member_ph_streak_history
+      (streak_id,member_id,event_key,event_type,streak_number,ph_quantity,status,details)
+      VALUES($1::uuid,$2::uuid,$3,'COMMITMENT_SET',0,$4,'COMMITTED',$5::jsonb)`,
+      [streakId,req.auth.sub,`commit:${streakId}`,commitment,JSON.stringify({dailyPhCommitment:commitment})]);
+    await client.query('COMMIT');
+    res.status(201).json({success:true,streakId,dailyPhCommitment:commitment,message:`Your commitment of ${commitment} PH per day has been saved.`});
+  } catch(error) { try{await client.query('ROLLBACK')}catch(_){} next(error); }
+  finally { client.release(); }
+});
+
 // Member-facing settings endpoint used by the dashboard refresh loop.
  // Keep this separate from the admin settings endpoint: members may read the
  // values that affect their own PIN/PH limits but cannot modify platform rules.
@@ -118,7 +170,7 @@ router.get('/team-overview', async (req,res,next)=>{
     const members=team.rows.map(r=>({...r,level:Number(r.level),total_investment:Number(r.total_investment),total_ph:Number(r.total_ph),ph_qty:Number(r.ph_qty),level_income:Number(r.level_income),pin_holding:Number(r.pin_holding)}));
     const levels=Array.from({length:10},(_,i)=>{
       const level=i+1, rows=members.filter(m=>m.level===level);
-      const required=Number(settings.levelUnlockDirects?.[i] ?? level);
+      const required=1;
       const directCount=members.filter(m=>m.level===1 && m.status==='active' && Number(m.total_ph)>0).length;
       const unlocked=directCount>=required;
       return {level,requiredActiveDirects:required,unlocked,memberCount:rows.length,activeMembers:rows.filter(m=>m.status==='active').length,totalInvestment:rows.reduce((s,m)=>s+m.total_investment,0),totalPHQty:rows.reduce((s,m)=>s+m.ph_qty,0),totalPH:rows.reduce((s,m)=>s+m.total_ph,0),levelIncome:rows.reduce((s,m)=>s+m.level_income,0),members:rows};
@@ -134,7 +186,7 @@ router.get('/team-overview', async (req,res,next)=>{
       COALESCE(NULLIF(metadata->>'transactionHash',''),NULLIF(metadata->>'txHash',''),NULLIF(metadata->>'tx_hash','')) AS tx_hash
       FROM gh_requests WHERE member_id=$1 AND gh_type='WORKING_INCOME' ORDER BY created_at DESC,id DESC LIMIT 500`,[memberId]);
     workingIncome.history = workingHistory.rows.map(row=>({...row,requested_amount:Number(row.requested_amount)}));
-    res.json({success:true,workingIncome,team:{members,levels,totalMembers:members.length,directMembers:members.filter(m=>m.level===1).length,activeDirectMembers:members.filter(m=>m.level===1 && m.status==='active').length,activeMembers:members.filter(m=>m.status==='active').length,unlockedLevels:levels.filter(l=>l.unlocked).length},income:Object.fromEntries(Object.entries(totals).map(([k,v])=>[k,Number(v||0)])),levelUnlockDirects:settings.levelUnlockDirects||[1,2,3,4,5,6,7,8,9,10]});
+    res.json({success:true,workingIncome,team:{members,levels,totalMembers:members.length,directMembers:members.filter(m=>m.level===1).length,activeDirectMembers:members.filter(m=>m.level===1 && m.status==='active' && Number(m.total_ph)>0).length,activeMembers:members.filter(m=>m.status==='active').length,unlockedLevels:levels.filter(l=>l.unlocked).length},income:Object.fromEntries(Object.entries(totals).map(([k,v])=>[k,Number(v||0)])),levelUnlockDirects:Array(10).fill(1)});
   } catch(error){next(error);}
 });
 
@@ -163,27 +215,8 @@ router.get('/activity', async (req, res, next) => {
     // member activity. This keeps member-side expiry from marking links EXPIRED
     // before their GH reservations have been released and re-queued.
     await sweepExpiredLinks({ limit: 500, adminEmail: 'member-activity-expiry' });
-    // Idempotently backfill this member's already-sent practice PH records. This
-    // also corrects still-scheduled legacy day-10/day-20 entitlements to day 8/day 16.
-    const previouslySentPh = await pool.query(`SELECT id,member_id,member_name,amount,payment_sent_at
-      FROM ph_requests WHERE member_id=$1 AND payment_sent_at IS NOT NULL
-        AND COALESCE(metadata->>'practiceMode','false')='true'`,[memberId]);
-    for (const paidPh of previouslySentPh.rows) {
-      for (const installment of [1,2]) {
-        const schedule = await getPlatformSettings();
-        const days = Number(schedule.ghInstallmentDays[installment - 1]);
-        await pool.query(`INSERT INTO gh_requests(id,member_id,member_name,requested_amount,unmatched_balance,status,metadata,gh_type,eligible_at,source_ph_id,source_installment)
-          VALUES($1,$2,$3,$4,$4,'SCHEDULED',jsonb_build_object('source','PH_USER','practiceMode',true,'simulatedPayment',true,'simulatedAmount',$4::numeric),'PH_USER',$5::timestamptz + make_interval(days => $6::int),$7,$8)
-          ON CONFLICT (source_ph_id,source_installment) WHERE source_ph_id IS NOT NULL DO NOTHING`,
-          [generateId('GH'),paidPh.member_id,paidPh.member_name,paidPh.amount,paidPh.payment_sent_at,days,paidPh.id,installment]);
-        await pool.query(`UPDATE gh_requests SET eligible_at=$1::timestamptz + make_interval(days => $2::int)
-          WHERE source_ph_id=$3 AND source_installment=$4 AND status IN ('SCHEDULED','OPEN')
-            AND NOT EXISTS (SELECT 1 FROM help_links l WHERE l.gh_id=gh_requests.id AND l.status NOT IN ('SWAPPED','EXPIRED'))`,
-          [paidPh.payment_sent_at,days,paidPh.id,installment]);
-        await pool.query(`UPDATE gh_requests SET status=CASE WHEN eligible_at<=NOW() THEN 'OPEN' ELSE 'SCHEDULED' END
-          WHERE source_ph_id=$1 AND source_installment=$2 AND status IN ('SCHEDULED','OPEN')`,[paidPh.id,installment]);
-      }
-    }
+    // Legacy PH-linked Day 8 / Day 16 records remain historical; new PH streaks
+    // create one 12–24h GH entitlement after the full committed PH count is verified.
     // Release this member's scheduled PH-user entitlements when their own due time arrives.
     await pool.query("UPDATE gh_requests SET status='OPEN' WHERE member_id=$1 AND gh_type='PH_USER' AND status='SCHEDULED' AND eligible_at<=NOW()",[memberId]);
     const [pins, ph, gh, counts, wallet, matchedLinks, pinTransfers, availablePins] = await Promise.all([
@@ -241,18 +274,23 @@ router.get('/activity', async (req, res, next) => {
         ORDER BY b.transferred_at ${historySort} LIMIT $2 OFFSET $3`,[memberId,historyPageSize,historyOffset]),
       pool.query(`SELECT COUNT(*)::int AS available FROM pin_purchases WHERE member_id=$1 AND status='AVAILABLE'`,[memberId])
     ]);
-    // Keep the two GH systems separate: PH_USER is the time-based Day 8/16
-    // entitlement tracker; WORKING_INCOME belongs only to My Team income requests.
+    // Keep PH_USER streak-linked GH separate from WORKING_INCOME GH requests.
     const timeBasedGhRows = gh.rows.filter(row => row.gh_type === 'PH_USER');
     const workingIncomeGhRows = gh.rows.filter(row => row.gh_type === 'WORKING_INCOME');
     const ghActivity = timeBasedGhRows.filter(row => row.status !== 'COMPLETED' && row.status !== 'CANCELLED').map(row => ({
       id: row.id, phId: row.source_ph_id || '—', sequence: Number(row.source_installment || 0),
+      streakBased: row.metadata?.source === 'PH_STREAK',
+      sourceStreakNumber: Number(row.metadata?.sourceStreakNumber || 0),
+      releasedAtStreak: Number(row.metadata?.releasedAtStreak || 0),
       amount: Number(row.requested_amount || 0), ghUserId: new Date(row.eligible_at).getTime() <= Date.now() ? (row.gh_user_id || '') : '', ghUsername: new Date(row.eligible_at).getTime() <= Date.now() ? (row.gh_username || '') : '', ghWallet: new Date(row.eligible_at).getTime() <= Date.now() ? (row.gh_wallet_address || '') : '',
       dueAt: row.eligible_at, deadlineAt: new Date(new Date(row.eligible_at).getTime() + platformSettings.ghDueHours*60*60*1000).toISOString(),
       status: row.activity_status
     }));
     const ghHistory = timeBasedGhRows.filter(row => row.status === 'COMPLETED').map(row => ({
       id: row.id, phId: row.source_ph_id || '—', sequence: Number(row.source_installment || 0),
+      streakBased: row.metadata?.source === 'PH_STREAK',
+      sourceStreakNumber: Number(row.metadata?.sourceStreakNumber || 0),
+      releasedAtStreak: Number(row.metadata?.releasedAtStreak || 0),
       amount: Number(row.requested_amount || 0), ghUserId: row.gh_user_id || '', ghUsername: row.gh_username || '', ghWallet: row.gh_wallet_address || '',
       completedAt: row.metadata?.receiverConfirmedAt || row.completed_at || row.metadata?.simulatedCompletedAt || null
     }));
@@ -362,6 +400,11 @@ router.post('/ph-requests/request-batch', async (req,res,next)=>{
     if(quantity>platformSettings.dailyPhLimit) throw fail(`The current system-wide daily PH limit is ${platformSettings.dailyPhLimit}.`,400);
     const member=await client.query("SELECT id,status FROM members WHERE id=$1 FOR UPDATE",[req.auth.sub]);
     if(!member.rowCount||member.rows[0].status!=='active') throw fail('Active member account required.',403);
+    const streak=await client.query(`SELECT id,daily_ph_commitment FROM member_ph_streaks
+      WHERE member_id=$1 AND status IN ('ACTIVE','RESTORATION') FOR UPDATE`,[req.auth.sub]);
+    if(!streak.rowCount) throw fail('Commit your daily PH count before submitting PH requests.',409);
+    if(quantity!==Number(streak.rows[0].daily_ph_commitment))
+      throw fail(`Your fixed streak commitment is ${streak.rows[0].daily_ph_commitment} PH request(s). Submit exactly that count.`,409);
     const used=await client.query(`SELECT COUNT(*)::int AS total FROM ph_requests
       WHERE member_id=$1 AND metadata->>'memberSubmitted'='true'
         AND (created_at AT TIME ZONE 'Asia/Kolkata')::date=(NOW() AT TIME ZONE 'Asia/Kolkata')::date`,[req.auth.sub]);
@@ -381,9 +424,10 @@ router.post('/ph-requests/request-batch', async (req,res,next)=>{
       await client.query(`INSERT INTO pin_wallet_ledger(pin_id,member_id,event_type,reference_id) VALUES($1,$2,'PH_ALLOCATED',$3)`,[item.pin_id,req.auth.sub,item.ph_id]);
       const request=await client.query(`UPDATE ph_requests
         SET status='Approved',approved_at=NOW(),unmatched_balance=amount,created_at=NOW(),
-            metadata=metadata || jsonb_build_object('memberSubmitted',true,'practiceMode',false,'blockchainMode',true,'submittedAt',NOW(),'autoConfirmed',true,'queueReleasedAt',NOW())
+            metadata=metadata || jsonb_build_object('memberSubmitted',true,'practiceMode',false,'blockchainMode',true,'submittedAt',NOW(),'autoConfirmed',true,'queueReleasedAt',NOW(),'streakId',$3::text,
+          'streakCycleStart',(date_trunc('day',NOW() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata'))
         WHERE id=$1 AND member_id=$2 AND status='Not Requested'
-        RETURNING id,status,amount,created_at,metadata`,[item.ph_id,req.auth.sub]);
+        RETURNING id,status,amount,created_at,metadata`,[item.ph_id,req.auth.sub,streak.rows[0].id]);
       if(!request.rowCount) throw fail('A selected PH record is no longer available. Refresh and try again.',409);
       requests.push(request.rows[0]);
     }
@@ -398,6 +442,11 @@ router.post('/ph-requests/:id/request', async (req,res,next)=>{
   const client=await pool.connect();
   try{ await client.query('BEGIN');
     const platformSettings=await getPlatformSettings(client);
+    const activeStreak=await client.query(`SELECT id,daily_ph_commitment FROM member_ph_streaks
+      WHERE member_id=$1 AND status IN ('ACTIVE','RESTORATION') LIMIT 1`,[req.auth.sub]);
+    if(!activeStreak.rowCount) throw fail('Commit your daily PH count before submitting PH requests.',409);
+    if(Number(activeStreak.rows[0].daily_ph_commitment)!==1)
+      throw fail('Your active streak requires the fixed-count PH batch request. Submit all committed PH requests together.',409);
     const member=await client.query("SELECT id,status FROM members WHERE id=$1 FOR UPDATE",[req.auth.sub]);
     if(!member.rowCount||member.rows[0].status!=='active') throw fail('Active member account required.',403);
     const used=await client.query(`SELECT COUNT(*)::int AS total FROM ph_requests
@@ -411,8 +460,9 @@ router.post('/ph-requests/:id/request', async (req,res,next)=>{
     if(!pin.rowCount) throw fail('This PIN is not available for a PH request.',409);
     await client.query(`INSERT INTO pin_wallet_ledger(pin_id,member_id,event_type,reference_id) VALUES($1,$2,'PH_ALLOCATED',$3)`,[pinId,req.auth.sub,req.params.id]);
     const result=await client.query(`UPDATE ph_requests SET status='Approved',approved_at=NOW(),unmatched_balance=amount,created_at=NOW(),
-      metadata=metadata || jsonb_build_object('memberSubmitted',true,'practiceMode',false,'blockchainMode',true,'submittedAt',NOW(),'autoConfirmed',true,'queueReleasedAt',NOW())
-      WHERE id=$1 RETURNING id,status,amount,created_at`,[req.params.id]);
+      metadata=metadata || jsonb_build_object('memberSubmitted',true,'practiceMode',false,'blockchainMode',true,'submittedAt',NOW(),'autoConfirmed',true,'queueReleasedAt',NOW(),
+        'streakId',$2::text,'streakCycleStart',(date_trunc('day',NOW() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata'))
+      WHERE id=$1 RETURNING id,status,amount,created_at`,[req.params.id,activeStreak.rows[0].id]);
     await client.query('COMMIT');
     res.json({success:true,request:result.rows[0],message:'PH request confirmed automatically and released to Link Swap assignment.'});
   }catch(error){try{await client.query('ROLLBACK')}catch(_){} next(error);}finally{client.release();}
@@ -479,7 +529,7 @@ router.post('/ph-requests/:id/confirm-payment', async (req,res,next)=>{
     const txHash = String(req.body?.txHash || '').trim();
     if (!/^0x[0-9a-fA-F]{64}$/.test(txHash)) throw fail('A valid BNB Testnet transaction hash is required.');
     await client.query('BEGIN');
-    const locked = await client.query(`SELECT id,member_id,member_name,amount,status,metadata,ph_payment_deadline_at,payment_sent_at
+    const locked = await client.query(`SELECT id,member_id,member_name,amount,status,metadata,created_at,ph_payment_deadline_at,payment_sent_at
       FROM ph_requests WHERE id=$1::varchar(80) AND member_id=$2::uuid FOR UPDATE`, [req.params.id,req.auth.sub]);
     const ph = locked.rows[0];
     if (!ph) throw fail('PH request not found.',404);
@@ -521,16 +571,88 @@ router.post('/ph-requests/:id/confirm-payment', async (req,res,next)=>{
       await client.query(`UPDATE pin_purchases SET status='CONSUMED' WHERE id=$1::varchar(80) AND member_id=$2::uuid`,[ph.metadata.pinId,req.auth.sub]);
       await client.query(`INSERT INTO pin_wallet_ledger(pin_id,member_id,event_type,reference_id) SELECT $1::varchar(80),$2::uuid,'USED',$3::varchar(80) WHERE NOT EXISTS(SELECT 1 FROM pin_wallet_ledger WHERE pin_id=$1::varchar(80) AND event_type='USED' AND reference_id=$3::varchar(80))`,[ph.metadata.pinId,req.auth.sub,ph.id]);
     }
-    const schedule=await getPlatformSettings(client);
-    for(const installment of [1,2]){
-      const days=Number(schedule.ghInstallmentDays[installment-1]);
-      await client.query(`INSERT INTO gh_requests(id,member_id,member_name,requested_amount,unmatched_balance,status,metadata,gh_type,eligible_at,source_ph_id,source_installment)
-        SELECT $1::varchar(80),m.id,m.full_name,p.amount,p.amount,'SCHEDULED',jsonb_build_object('source','PH_USER','blockchainMode',true,'sourcePhId',p.id,'installment',$3::smallint),
-          'PH_USER',p.payment_sent_at+make_interval(days=>$4::int),p.id,$3::smallint
-        FROM ph_requests p JOIN members m ON m.id=p.member_id WHERE p.id=$2::varchar(80)
-        ON CONFLICT (source_ph_id,source_installment) WHERE source_ph_id IS NOT NULL DO NOTHING`,
-        [generateId('GH'),ph.id,installment,days]);
+    const streakId=String(ph.metadata?.streakId||'');
+    if(streakId){
+      const streak=await client.query(`SELECT id,daily_ph_commitment,successful_streak_count
+        FROM member_ph_streaks WHERE id=$1::uuid AND member_id=$2::uuid AND status IN ('ACTIVE','RESTORATION') FOR UPDATE`,
+        [streakId,req.auth.sub]);
+      if(streak.rowCount){
+        await client.query(`INSERT INTO member_ph_streak_history
+          (streak_id,member_id,event_key,event_type,streak_number,ph_quantity,ph_value,status,transaction_hash,details)
+          VALUES($1::uuid,$2::uuid,$3,'PH_COMPLETED',$4,1,$5,
+            CASE WHEN NOW() > $7::timestamptz + INTERVAL '24 hours' THEN 'BUFFER_COMPLETED' ELSE 'COMPLETED' END,
+            $6,$8::jsonb)
+          ON CONFLICT(event_key) DO NOTHING`,
+          [streakId,req.auth.sub,`ph:${ph.id}`,Number(streak.rows[0].successful_streak_count)+1,sent.rows[0].amount,verified.transactionHash,
+           ph.metadata?.streakCycleStart || ph.created_at,JSON.stringify({phRequestId:ph.id,cycleStart:ph.metadata?.streakCycleStart || ph.created_at})]);
+        const completed=await client.query(`SELECT COUNT(*)::int AS qty,COALESCE(SUM(ph_value),0)::numeric AS total
+          FROM member_ph_streak_history
+          WHERE streak_id=$1::uuid AND event_type='PH_COMPLETED'
+            AND details->>'cycleStart'=$2::text
+            AND created_at >= COALESCE((SELECT MAX(created_at) FROM member_ph_streak_history
+              WHERE streak_id=$1::uuid AND event_type='STREAK_COMPLETED'),'epoch'::timestamptz)`,
+          [streakId,String(ph.metadata?.streakCycleStart || ph.created_at)]);
+        const completedQty=Number(completed.rows[0]?.qty||0);
+        const cycleStart=ph.metadata?.streakCycleStart || ph.created_at;
+        const deadlineCheck=await client.query(`SELECT NOW() <= $1::timestamptz + INTERVAL '48 hours' AS within_maintenance`,
+          [cycleStart]);
+        if(completedQty>=Number(streak.rows[0].daily_ph_commitment) && deadlineCheck.rows[0]?.within_maintenance){
+          const nextStreak=Number(streak.rows[0].successful_streak_count)+1;
+          await client.query(`UPDATE member_ph_streaks SET successful_streak_count=$2,completed_ph_count=0,updated_at=NOW()
+            WHERE id=$1::uuid`,[streakId,nextStreak]);
+          await client.query(`INSERT INTO member_ph_streak_history
+            (streak_id,member_id,event_key,event_type,streak_number,ph_quantity,ph_value,status,transaction_hash,details)
+            VALUES($1::uuid,$2::uuid,$3,'STREAK_COMPLETED',$4,$5,$6,'COMPLETED',$7,$8::jsonb)
+            ON CONFLICT(event_key) DO NOTHING`,
+            [streakId,req.auth.sub,`streak:${streakId}:${nextStreak}`,nextStreak,completedQty,completed.rows[0].total,verified.transactionHash,
+             JSON.stringify({qualificationTarget:7,ghEligibilityPending:true,phRequestId:ph.id,cycleStart})]);
+          // Starting with successful streak 7, release the PH-linked GH for the streak six successes earlier.
+          // This is streak-count based (not calendar-day based) and replaces new Day 8 / Day 16 entitlements.
+          if(nextStreak>=7){
+            const sourceStreak=await client.query(`SELECT streak_number,ph_quantity,details
+              FROM member_ph_streak_history
+              WHERE streak_id=$1::uuid AND event_type='STREAK_COMPLETED' AND streak_number=$2
+              ORDER BY created_at DESC LIMIT 1`,[streakId,nextStreak-6]);
+            if(sourceStreak.rowCount){
+              const sourceQty=Number(sourceStreak.rows[0].ph_quantity||0);
+              const sourcePhId=String(sourceStreak.rows[0].details?.phRequestId||'');
+              if(sourceQty>0 && sourcePhId){
+                const streakGhAmount=Number((sourceQty*30).toFixed(6));
+                const ghId=generateId('GH');
+                await client.query(`INSERT INTO gh_requests
+                  (id,member_id,member_name,requested_amount,unmatched_balance,status,metadata,gh_type,eligible_at,source_ph_id,source_installment)
+                  VALUES($1,$2,$3,$4,$4,'OPEN',$5::jsonb,'PH_USER',NOW()+INTERVAL '12 hours',$6,$7)
+                  ON CONFLICT (source_ph_id,source_installment) WHERE source_ph_id IS NOT NULL DO NOTHING`,
+                  [ghId,req.auth.sub,ph.member_name||'Member',streakGhAmount,
+                   JSON.stringify({source:'PH_STREAK',streakId,sourceStreakNumber:nextStreak-6,releasedAtStreak:nextStreak,
+                     phQuantity:sourceQty,receivingWindowHours:'12-24'}),sourcePhId,nextStreak]);
+                await client.query(`INSERT INTO member_ph_streak_history
+                  (streak_id,member_id,event_key,event_type,streak_number,ph_quantity,ph_value,status,transaction_hash,details)
+                  VALUES($1::uuid,$2::uuid,$3,'GH_ELIGIBLE',$4,$5,$6,'ELIGIBLE',$7,$8::jsonb)
+                  ON CONFLICT(event_key) DO NOTHING`,
+                  [streakId,req.auth.sub,`gh:${streakId}:${nextStreak}`,nextStreak,sourceQty,streakGhAmount,verified.transactionHash,
+                   JSON.stringify({ghRequestId:ghId,sourceStreakNumber:nextStreak-6,eligibleAtHours:12,receivingWindowHours:24})]);
+              }
+            }
+          }
+        } else if(completedQty>=Number(streak.rows[0].daily_ph_commitment) && !deadlineCheck.rows[0]?.within_maintenance) {
+          await client.query(`UPDATE member_ph_streaks SET status='RESTORATION',restoration_started_at=COALESCE(restoration_started_at,NOW()),
+            restoration_deadline_at=COALESCE(restoration_deadline_at,NOW()+INTERVAL '48 hours'),updated_at=NOW()
+            WHERE id=$1::uuid`,[streakId]);
+          await client.query(`INSERT INTO member_ph_streak_history
+            (streak_id,member_id,event_key,event_type,streak_number,ph_quantity,ph_value,status,transaction_hash,details)
+            VALUES($1::uuid,$2::uuid,$3,'RESTORATION_REQUIRED',$4,$5,$6,'RESTORATION_REQUIRED',$7,$8::jsonb)
+            ON CONFLICT(event_key) DO NOTHING`,
+            [streakId,req.auth.sub,`restore-required:${streakId}:${cycleStart}`,Number(streak.rows[0].successful_streak_count)+1,
+             completedQty,completed.rows[0].total,verified.transactionHash,JSON.stringify({paymentWindowHours:48,firstLifeFee:5,secondLifeFee:10})]);
+        } else {
+          await client.query(`UPDATE member_ph_streaks SET completed_ph_count=$2,updated_at=NOW() WHERE id=$1::uuid`,
+            [streakId,completedQty]);
+        }
+      }
     }
+    // New PH-linked GH entitlement is created once per successful streak above.
+    // The former Day 8 / Day 16 installment schedule is intentionally not created for new PHs.
     await client.query('COMMIT');
     res.json({success:true,blockchainVerified:true,txHash:verified.transactionHash,blockNumber:verified.blockNumber,amount:20,message:'Two 10 mUSDT transfers were verified on BNB Testnet. PH is completed.'});
   } catch(error) { try{await client.query('ROLLBACK');}catch(_){} next(error); }

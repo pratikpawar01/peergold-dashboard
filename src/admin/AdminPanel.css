@@ -1808,3 +1808,46 @@
 .pg-gh-record-sort option{color:#171717}
 .pg-gh-wallet-address{min-width:180px;max-width:260px;overflow-wrap:anywhere;font-size:12px}
 @media(max-width:700px){.pg-gh-record-controls{align-items:stretch}.pg-gh-record-sort{justify-content:space-between}.pg-gh-record-sort select{flex:1;min-width:0}}
+
+
+/* Collapsible admin workspace rail: the top-left menu control toggles this class. */
+.pg-admin-sidebar { transition: width .22s ease, padding .22s ease; }
+.pg-admin-topbar-title { display:flex;align-items:center;gap:13px;min-width:0; }
+.pg-admin-topbar-title>div { min-width:0; }
+.pg-admin-topbar-title>div b { font:700 17px var(--mi-font-display);letter-spacing:.4px;color:var(--mi-ink); }
+.pg-admin-topbar-title>div small { display:block;color:var(--mi-ink-muted);font-size:11px;margin-top:4px; }
+.pg-admin-sidebar-toggle { width:40px;height:40px;flex:0 0 40px;display:grid;place-items:center;border:1px solid var(--mi-border-bronze);border-radius:11px;background:linear-gradient(145deg,var(--mi-bg-elevated),var(--mi-bg-surface));color:var(--mi-saffron-soft);cursor:pointer;transition:background .18s ease,border-color .18s ease,box-shadow .18s ease; }
+.pg-admin-sidebar-toggle:hover { border-color:var(--mi-saffron);box-shadow:0 0 15px rgba(255,186,43,.18); }
+.pg-admin-shell.is-sidebar-collapsed .pg-admin-sidebar { width:76px; padding:20px 9px; }
+.pg-admin-shell.is-sidebar-collapsed .pg-admin-brand { justify-content:center;padding:0 0 26px; }
+.pg-admin-shell.is-sidebar-collapsed .pg-admin-brand>div,
+.pg-admin-shell.is-sidebar-collapsed .pg-admin-nav-label,
+.pg-admin-shell.is-sidebar-collapsed .pg-admin-status { display:none; }
+.pg-admin-shell.is-sidebar-collapsed .pg-admin-sidebar nav button { justify-content:center;padding:12px 5px;font-size:0;gap:0; }
+.pg-admin-shell.is-sidebar-collapsed .pg-admin-sidebar nav button svg { width:20px;height:20px;flex:0 0 auto; }
+.pg-admin-shell.is-sidebar-collapsed .pg-admin-sidebar nav button em { position:absolute;transform:translate(13px,-13px);font-size:8px; }
+.pg-admin-shell.is-sidebar-collapsed .pg-admin-sidebar-bottom>button { justify-content:center;padding:12px 5px;font-size:0; }
+.pg-admin-shell.is-sidebar-collapsed .pg-admin-sidebar-bottom>button svg { flex:0 0 auto; }
+.pg-admin-streak-toolbar { display:flex;align-items:center;gap:10px;margin:14px 0; }
+.pg-admin-streak-toolbar .pg-admin-search { flex:1;min-width:220px; }
+.pg-admin-streak-data .pg-admin-table-wrap { max-width:100%;overflow:auto; }
+.pg-admin-streak-data .pg-admin-table-wrap table { min-width:1450px; }
+.pg-admin-streak-data .pg-admin-table-wrap td { vertical-align:middle; }
+.pg-admin-streak-data .pg-admin-table-wrap td small { display:block; }
+.pg-admin-streak-empty { text-align:center!important;padding:24px!important;color:var(--mi-ink-muted)!important; }
+.pg-admin-streak-pagination { display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 2px 0;color:var(--mi-ink-muted);font-size:11px; }
+.pg-admin-streak-pagination>div { display:flex;gap:8px; }
+.pg-level-income-pool-summary { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:12px 0; }
+.pg-level-income-pool-summary>div { padding:12px 14px;border:1px solid rgba(190,151,88,.24);border-radius:11px;background:rgba(255,255,255,.025); }
+.pg-level-income-pool-summary span { display:block;color:var(--mi-ink-muted);font-size:9px;font-weight:800;letter-spacing:.12em; }
+.pg-level-income-pool-summary strong { display:block;margin-top:5px;color:var(--mi-saffron-soft);font-size:20px;font-variant-numeric:tabular-nums; }
+.pg-level-income-pool-summary strong.is-valid { color:#8ee0b8; }
+.pg-level-income-pool-summary strong.is-invalid { color:#ff9c9c; }
+@media(max-width:700px) {
+  .pg-admin-shell.is-sidebar-collapsed .pg-admin-sidebar { width:62px;padding:16px 6px; }
+  .pg-admin-topbar-title { gap:8px; }
+  .pg-admin-sidebar-toggle { width:36px;height:36px;flex-basis:36px; }
+  .pg-admin-streak-toolbar { align-items:stretch; }
+  .pg-admin-streak-pagination { align-items:flex-start;flex-direction:column; }
+  .pg-level-income-pool-summary { grid-template-columns:1fr 1fr; }
+}

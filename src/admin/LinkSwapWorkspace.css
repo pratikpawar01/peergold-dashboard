@@ -1229,3 +1229,37 @@
 .pg-ls-requested-at{display:block;margin-top:3px;font-size:10px;line-height:1.35;opacity:.72;white-space:normal}
 
 .pg-ls-onchain-waiting{display:inline-flex;align-items:center;padding:7px 9px;border:1px solid rgba(201,166,74,.28);border-radius:8px;color:#d8c58b;font-size:11px;font-weight:700;white-space:nowrap;}
+
+
+/* Consistent PH sender / GH receiver assignment tables. */
+.pg-ls-match-grid { grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:16px; }
+.pg-ls-match-card { padding:15px;min-width:0;overflow:visible; }
+.pg-ls-card-title { display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0; }
+.pg-ls-assignment-table-wrap { width:100%;max-width:100%;overflow:auto;border:1px solid rgba(190,151,88,.2);border-radius:11px;scrollbar-width:thin; }
+.pg-ls-assignment-table { width:100%;min-width:920px;border-collapse:separate;border-spacing:0;text-align:left; }
+.pg-ls-assignment-table th { position:sticky;top:0;z-index:1;padding:10px 9px;background:#11152e;color:#f0cc7b;border-bottom:1px solid rgba(190,151,88,.34);font-size:8px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;white-space:nowrap; }
+.pg-ls-assignment-table td { padding:10px 9px;border-bottom:1px solid rgba(190,151,88,.12);color:#d7d9e9;font-size:9px;vertical-align:middle;white-space:nowrap; }
+.pg-ls-assignment-table tbody tr:last-child td { border-bottom:0; }
+.pg-ls-assignment-table tbody tr:hover { background:rgba(102,83,176,.1); }
+.pg-ls-assignment-table tbody tr.is-selected { background:rgba(219,173,82,.09); }
+.pg-ls-assignment-table .select-col { width:46px;text-align:center; }
+.pg-ls-assignment-table input[type="checkbox"] { width:16px;height:16px;accent-color:#e7b95e;cursor:pointer; }
+.pg-ls-assignment-table td b { display:block;color:#f4f1ff;font-size:10px; }
+.pg-ls-assignment-table td small { display:block;margin-top:4px;color:#aeb5d2;font-size:8px; }
+.pg-ls-assignment-table .wallet-col { max-width:145px;overflow-wrap:anywhere;white-space:normal;line-height:1.4; }
+.pg-ls-assignment-table .amount { color:#f2ca74;font-weight:800;font-variant-numeric:tabular-nums; }
+.pg-ls-assignment-empty { padding:22px!important;text-align:center!important;color:#9ca5c4!important; }
+.pg-ls-assignment-table .pg-ls-gh-tag { margin-top:3px; }
+.pg-ls-assign-bar { display:flex;align-items:center;justify-content:space-between;gap:16px;padding:13px 16px;border:1px solid rgba(190,151,88,.28);border-radius:13px;background:linear-gradient(115deg,rgba(28,27,65,.86),rgba(13,16,38,.94)); }
+.pg-ls-assign-bar>div { display:flex;align-items:center;flex-wrap:wrap;gap:7px;min-width:0; }
+.pg-ls-assign-bar>div small { flex-basis:100%;color:#b4bad3;font-size:9px;line-height:1.5; }
+.pg-ls-assign-bar>button { flex:0 0 auto;white-space:nowrap; }
+@media(max-width:1050px) {
+  .pg-ls-match-grid { grid-template-columns:minmax(0,1fr); }
+}
+@media(max-width:700px) {
+  .pg-ls-match-card { padding:11px; }
+  .pg-ls-card-title { align-items:flex-start; }
+  .pg-ls-assign-bar { align-items:stretch;flex-direction:column; }
+  .pg-ls-assign-bar>button { width:100%; }
+}

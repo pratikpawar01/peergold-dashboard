@@ -4,8 +4,8 @@ const normalizeAmount = value => Math.round((Number(value) + Number.EPSILON) * 1
 async function getSettings(client) {
   const result = await client.query("SELECT value FROM app_settings WHERE key='compensation'");
   return result.rows[0]?.value || {
-    levelRates: Array(10).fill(0),
-    levelUnlockDirects: [1,2,3,4,5,6,7,8,9,10],
+    levelAmounts: Array(10).fill(0.5),
+    levelUnlockDirects: Array(10).fill(1),
     enabled: false
   };
 }
@@ -69,21 +69,26 @@ async function recordCompletedPhIncome(client, { phId, memberId, phAmount, membe
     return { duplicate: false, posted: [], commissionsDisabled: true };
   }
 
+  const levelAmounts = Array.isArray(settings.levelAmounts) && settings.levelAmounts.length === 10
+    ? settings.levelAmounts.map(normalizeAmount)
+    : Array(10).fill(0.5);
+  const poolTotal = normalizeAmount(levelAmounts.reduce((sum, amount) => sum + amount, 0));
+  if (Math.abs(poolTotal - 5) > 0.000001) {
+    throw new Error('Level Income distribution must total exactly 5.00 USDT across 10 generations.');
+  }
+
   const uplines = await getUplines(client, memberId, 10);
   const posted = [];
   const phBase = normalizeAmount(phAmount);
 
   for (const upline of uplines) {
     const level = upline.generation;
-    const rate = Number(settings.levelRates?.[level - 1] || 0);
-    const required = Number(settings.levelUnlockDirects?.[level - 1] ?? level);
-    if (rate <= 0) continue;
+    const reward = Number(levelAmounts[level - 1] || 0);
+    const required = 1;
+    if (reward <= MONEY_EPSILON) continue;
 
     const activeDirects = await activeDirectCount(client, upline.id);
     if (activeDirects < required) continue;
-
-    const reward = normalizeAmount(phBase * rate / 100);
-    if (reward <= MONEY_EPSILON) continue;
 
     const row = await insertLedger(client, {
       memberId: upline.id,
@@ -97,7 +102,8 @@ async function recordCompletedPhIncome(client, { phId, memberId, phAmount, membe
         phId: String(phId),
         phAmount: phBase,
         baseAmount: phBase,
-        rate,
+        levelAmount: reward,
+        distributionPool: 5,
         commissionKind: 'level',
         level,
         requiredActiveDirects: required,
