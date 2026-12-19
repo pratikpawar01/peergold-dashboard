@@ -287,3 +287,60 @@
 
 /* Avoid repainting large fixed backgrounds during touch scrolling. */
 .pg-shell { background-attachment: scroll; }
+
+/* PEERGOLD compact mobile layout + horizontally swipeable 10-level chart */
+@media (max-width: 760px) {
+  .pg-team-page { gap: 12px !important; }
+  .pg-team-page > .pg-section-heading { margin-bottom: 0 !important; }
+  .pg-team-metrics { gap: 7px !important; }
+  .pg-team-metrics article { padding: 10px !important; gap: 4px !important; border-radius: 11px !important; }
+  .pg-team-metrics article span { font-size: 8px !important; letter-spacing: .06em !important; }
+  .pg-team-metrics article strong { font-size: 18px !important; }
+  .pg-team-metrics article small { font-size: 9px !important; line-height: 1.25 !important; }
+  .pg-team-income, .pg-team-levels { padding: 12px !important; gap: 10px !important; border-radius: 13px !important; }
+  .pg-team-income h3, .pg-team-levels h3 { font-size: 16px !important; }
+  .pg-team-income .pg-section-heading p, .pg-team-levels .pg-section-heading p { font-size: 10px !important; }
+  .pg-income-summary-grid { gap: 7px !important; }
+  .pg-income-summary-card { padding: 10px !important; min-height: 82px !important; }
+  .pg-income-summary-card span { font-size: 9px !important; }
+  .pg-income-summary-card strong { font-size: 16px !important; }
+  .pg-income-summary-card small { font-size: 8px !important; }
+  .pg-working-income-panel { margin: 0 !important; padding: 12px !important; border-radius: 13px !important; }
+  .pg-working-income-panel .pg-section-heading h3 { font-size: 16px !important; }
+  .pg-working-income-panel .pg-subheading { font-size: 10px !important; line-height: 1.35 !important; }
+  .pg-working-income-metrics { grid-template-columns: repeat(2,minmax(0,1fr)) !important; gap: 7px !important; margin: 10px 0 !important; }
+  .pg-working-income-metrics article { padding: 10px !important; gap: 5px !important; }
+  .pg-working-income-metrics article span { font-size: 8px !important; }
+  .pg-working-income-metrics article strong { font-size: 15px !important; }
+  .pg-working-income-form { grid-template-columns: 1fr 1fr !important; gap: 9px !important; padding: 10px !important; }
+  .pg-working-income-form > div:first-child { grid-column: 1 / -1; }
+  .pg-working-income-form button { min-height: 38px !important; padding: 9px 12px !important; }
+  .pg-team-level-slider { width: 100%; overflow: visible; }
+  .pg-team-level-list { display: block !important; width:100%; }
+  .pg-team-level-card { width:100%; }
+  .pg-team-member-list { max-width:100%; overflow-x:auto; }
+  .pg-team-member-row { min-width:620px; }
+  .pg-working-history-section { margin-top: 0; padding: 11px; border: 1px solid rgba(114,91,255,.3); border-radius: 12px; background: #09061A; }
+  .pg-working-history-section h3 { margin: 0; font-size: 15px; color: #FFF5E6; }
+  .pg-working-history-wrap { width: 100%; overflow-x: auto; border: 1px solid rgba(114,91,255,.3); border-radius: 9px; -webkit-overflow-scrolling: touch; }
+  .pg-working-history-table { min-width: 850px; width: 100%; border-collapse: collapse; font-size: 10px; }
+  .pg-working-history-table th,.pg-working-history-table td { padding: 9px 10px; white-space: nowrap; text-align: left; border-bottom: 1px solid rgba(114,91,255,.2); }
+  .pg-working-history-table th { color: #FFBA2B; background: rgba(114,91,255,.15); font-size: 8px; }
+  .pg-member-identity { position: relative; display: grid !important; grid-template-columns: 42px minmax(0,1fr); gap: 9px !important; padding: 12px !important; }
+  .pg-member-avatar { width: 42px !important; height: 42px !important; font-size: 18px !important; }
+  .pg-member-identity-details h1 { font-size: 17px !important; }
+  .pg-member-identity-details .pg-eyebrow { font-size: 8px !important; margin-bottom: 3px !important; }
+  .pg-member-meta { display: flex !important; gap: 5px !important; }
+  .pg-member-meta span { min-width: 0 !important; }
+  .pg-member-meta small,.pg-member-wallet-right small { font-size: 7px !important; }
+  .pg-member-meta strong,.pg-member-wallet-right strong { font-size: 9px !important; }
+  .pg-member-wallet-right { grid-column: 2; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+  .pg-member-wallet-right strong { overflow-wrap: anywhere; }
+  .pg-ph-history-table-wrap { background: transparent !important; }
+  .pg-ph-history-table td .pg-ph-copy-link { background: transparent !important; color: #F6F4FF !important; border: 0 !important; box-shadow: none !important; padding: 3px 4px !important; }
+  .pg-ph-history-table td .pg-ph-copy-link small { color: #34D399 !important; }
+  .pg-page-panel, .pg-section-block, .pg-ph-history-section { padding: 12px !important; border-radius: 13px !important; }
+  .pg-section-heading { gap: 8px !important; margin-bottom: 10px !important; }
+  .pg-section-heading h2 { font-size: 18px !important; }
+  .pg-section-heading h3 { font-size: 15px !important; }
+}

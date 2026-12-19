@@ -1112,7 +1112,7 @@
     .pg-income-history-row small { color: var(--pg-muted); font-size: 11px; overflow-wrap: anywhere; }
     .pg-income-history-row > b { white-space: nowrap; color: #FFBA2B; font-family: var(--font-mono); font-size: 14px; }
 
-    .pg-team-page { display: flex; flex-direction: column; gap: 22px; cursor: pointer; }
+    .pg-team-page { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
     .pg-team-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
     .pg-team-metrics article { display: flex; flex-direction: column; gap: 7px; min-width: 0; padding: 16px; border: var(--inner-bw) solid var(--inner-border); border-radius: 15px; background: linear-gradient(145deg, rgba(114, 91, 255, 0.12), rgba(9, 6, 26, 0.96)); }
     .pg-team-metrics article span { font-size: 9px; font-weight: 900; letter-spacing: 0.12em; color: #FFBA2B; }
@@ -1567,3 +1567,76 @@
 .pg-gh-metrics .pg-gh-metric strong {
   color: #FF9A45;
 }
+
+/* Member identity: wallet is kept as a distinct right-side detail. */
+.pg-member-wallet-right { display: flex; flex-direction: column; gap: 5px; min-width: 150px; margin-left: auto; text-align: right; }
+.pg-member-wallet-right small { color: #FFBA2B; font-size: 9px; font-weight: 800; letter-spacing: 1px; }
+.pg-member-wallet-right strong { color: #FFF5E6; font-family: var(--font-mono); font-size: 11px; overflow-wrap: anywhere; }
+.pg-ph-history-table td .pg-ph-copy-link { background: transparent !important; color: #F6F4FF !important; border: 0 !important; box-shadow: none !important; }
+
+
+/* PEERGOLD 10-level fixed-column team chart and member report */
+.pg-team-chart-frame { width:100%; overflow:hidden; border:1px solid rgba(114,91,255,.34); border-radius:13px; background:#09061A; }
+.pg-team-chart-scroll { width:100%; overflow-x:auto; overflow-y:hidden; -webkit-overflow-scrolling:touch; overscroll-behavior-x:contain; scrollbar-width:thin; scrollbar-color:#76669A #17112F; }
+.pg-team-chart-scroll::-webkit-scrollbar { display:block; height:7px; }
+.pg-team-chart-scroll::-webkit-scrollbar-track { background:#17112F; border-radius:99px; }
+.pg-team-chart-scroll::-webkit-scrollbar-thumb { background:#76669A; border-radius:99px; border:1px solid #17112F; }
+.pg-team-chart-table { width:100%; min-width:930px; border-collapse:separate; border-spacing:0; color:#F6F4FF; font-size:12px; }
+.pg-team-chart-table th,.pg-team-chart-table td { padding:12px 13px; text-align:center; vertical-align:middle; white-space:nowrap; border-bottom:1px solid rgba(114,91,255,.19); }
+.pg-team-chart-table thead th { position:relative; color:#FFF5E6; font-size:9px; font-weight:900; letter-spacing:.055em; text-transform:uppercase; background:linear-gradient(90deg,#38236F,#5436A1 58%,#75411E); }
+.pg-team-chart-table th:first-child,.pg-team-chart-table td:first-child { text-align:center; }
+.pg-team-chart-table .pg-team-chart-sticky { position:sticky; left:0; z-index:2; min-width:108px; width:108px; text-align:center; background:#17113B; box-shadow:5px 0 10px rgba(0,0,0,.22); }
+.pg-team-chart-table thead .pg-team-chart-sticky { z-index:4; background:#38236F; }
+.pg-team-chart-table tbody tr:nth-child(even) td { background-color:rgba(114,91,255,.055); }
+.pg-team-chart-table tbody tr:nth-child(even) .pg-team-chart-sticky { background:#1B1542; }
+.pg-team-chart-table tbody tr:hover td { background-color:rgba(114,91,255,.13); }
+.pg-team-chart-table tbody tr:hover .pg-team-chart-sticky { background:#241B50; }
+.pg-team-chart-level { display:inline-flex; align-items:center; justify-content:center; min-width:52px; padding:5px 9px; border-radius:8px; font-weight:900; background:rgba(114,91,255,.22); color:#D7CCFF; border:1px solid rgba(114,91,255,.35); }
+.pg-team-chart-ph { color:#D8CCFF; font-weight:800; }
+.pg-team-chart-income { color:#FFBA2B; font-weight:900; }
+.pg-team-chart-view { padding:7px 11px; border:1px solid rgba(255,186,43,.5); border-radius:8px; background:rgba(114,91,255,.2); color:#FFF0C2; font-size:10px; font-weight:900; white-space:nowrap; cursor:pointer; }
+
+.pg-team-report-overlay { position:fixed; inset:0; z-index:1000; display:flex; align-items:center; justify-content:center; padding:16px; background:rgba(4,2,15,.78); backdrop-filter:blur(7px); }
+.pg-team-report-modal { width:min(1120px,100%); max-height:min(92vh,900px); display:flex; flex-direction:column; overflow:hidden; border:1px solid rgba(255,186,43,.7); border-radius:17px; background:#0D0922; box-shadow:0 0 0 1px rgba(114,91,255,.55),0 18px 70px rgba(0,0,0,.6),0 0 35px rgba(114,91,255,.26); }
+.pg-team-report-header { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:15px 18px; background:linear-gradient(100deg,rgba(114,91,255,.24),rgba(255,186,43,.08)); border-bottom:1px solid rgba(114,91,255,.32); }
+.pg-team-report-header h3 { margin:0; color:#FFF5E6; font-size:17px; }
+.pg-team-report-header p { margin:4px 0 0; color:var(--pg-muted); font-size:10px; }
+.pg-team-report-close { display:grid; place-items:center; width:34px; height:34px; flex:0 0 34px; border:1px solid rgba(255,186,43,.5); border-radius:50%; background:#1B1542; color:#FFBA2B; cursor:pointer; }
+.pg-team-report-kpis { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; padding:12px 14px; background:#100B2B; }
+.pg-team-report-kpis article { display:grid; gap:5px; min-width:0; padding:10px; border:1px solid rgba(114,91,255,.3); border-radius:10px; background:linear-gradient(145deg,#21154A,#160F35); }
+.pg-team-report-kpis span { color:#B9A9E8; font-size:8px; font-weight:900; letter-spacing:.045em; text-transform:uppercase; }
+.pg-team-report-kpis strong { color:#FFCA52; font-family:var(--font-mono); font-size:14px; overflow-wrap:anywhere; }
+.pg-team-report-controls { display:flex; align-items:center; gap:9px; flex-wrap:wrap; padding:10px 14px; border-top:1px solid rgba(114,91,255,.2); border-bottom:1px solid rgba(114,91,255,.2); }
+.pg-team-report-controls input { flex:1 1 220px; min-width:0; padding:9px 11px; border:1px solid rgba(165,145,230,.4); border-radius:8px; outline:none; background:#08051A; color:#F6F4FF; font:12px var(--font-sans); }
+.pg-team-report-footer button { padding:7px 10px; border:1px solid rgba(114,91,255,.38); border-radius:8px; background:#17113B; color:#D9D0F5; font-size:9px; font-weight:900; cursor:pointer; }
+.pg-team-report-table-wrap { flex:1; min-height:120px; overflow:auto; -webkit-overflow-scrolling:touch; }
+.pg-team-report-table { width:100%; min-width:1120px; border-collapse:collapse; color:#F6F4FF; font-size:10px; }
+.pg-team-report-table th,.pg-team-report-table td { padding:10px 11px; text-align:left; white-space:nowrap; border-bottom:1px solid rgba(114,91,255,.18); }
+.pg-team-report-table th { position:sticky; top:0; z-index:1; color:#FFCA52; background:#211746; font-size:8px; letter-spacing:.04em; text-transform:uppercase; }
+.pg-team-report-table tbody tr:nth-child(even) { background:rgba(114,91,255,.07); }
+.pg-team-report-mono { font-family:var(--font-mono); color:#D8CCFF; }
+.pg-team-report-wallet { max-width:190px; overflow:hidden; text-overflow:ellipsis; font-family:var(--font-mono); }
+.pg-team-report-empty { padding:30px !important; text-align:center !important; color:var(--pg-muted); }
+.pg-team-report-footer { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:10px 14px; border-top:1px solid rgba(114,91,255,.25); color:var(--pg-muted); font-size:9px; }
+.pg-team-report-footer > div { display:flex; gap:6px; }
+.pg-team-report-footer button:disabled { opacity:.35; cursor:not-allowed; }
+@media(max-width:600px) {
+  .pg-team-chart-table { min-width:900px; font-size:10px; }
+  .pg-team-chart-table th,.pg-team-chart-table td { padding:10px 9px; }
+  .pg-team-chart-table .pg-team-chart-sticky { min-width:82px; width:82px; }
+  .pg-team-report-overlay { padding:8px; }
+  .pg-team-report-modal { max-height:94vh; border-radius:13px; }
+  .pg-team-report-header { padding:11px 12px; }
+  .pg-team-report-header h3 { font-size:14px; }
+  .pg-team-report-kpis { grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; padding:8px; }
+  .pg-team-report-kpis article { padding:8px; }
+  .pg-team-report-kpis strong { font-size:12px; }
+  .pg-team-report-controls { padding:8px; gap:6px; }
+  .pg-team-report-controls input { flex-basis:100%; }
+  .pg-team-report-table { min-width:1050px; }
+  .pg-team-report-footer { padding:8px; flex-wrap:wrap; }
+}
+
+/* Separate Working Income Withdrawal History as its own major My Team section. */
+.pg-working-history-section { display:flex; flex-direction:column; gap:14px; min-width:0; padding:19px; border:var(--inner-bw) solid var(--inner-border); border-radius:17px; background:#09061A; }
+.pg-working-history-section .pg-section-heading { margin:0; }

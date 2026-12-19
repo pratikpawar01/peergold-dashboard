@@ -132,9 +132,13 @@ export default function Dashboard({ user, onLogout }) {
   const [incomeSummary,setIncomeSummary]=useState({DIRECT_INCOME:0,LEVEL_INCOME:0,INCOME_ON_INCOME:0});
   const [incomeTab,setIncomeTab]=useState("DIRECT_INCOME");
   const [teamOverview,setTeamOverview]=useState({team:{members:[],levels:[],totalMembers:0,directMembers:0,activeMembers:0,unlockedLevels:0},income:{total_income:0,today_income:0,direct_income:0,level_income:0,income_on_income:0}});
-  const [expandedLevels,setExpandedLevels]=useState({});
+  const [teamReportLevel,setTeamReportLevel]=useState(null);
+  const [teamReportSearch,setTeamReportSearch]=useState("");
+  const [teamReportPage,setTeamReportPage]=useState(1);
   const [teamLoading,setTeamLoading]=useState(true);
   const [teamError,setTeamError]=useState("");
+  const teamOverviewLoadedRef=useRef(false);
+  const teamOverviewRequestRef=useRef(null);
   const [phActivityPage,setPhActivityPage]=useState(1);
   const [phHistoryPage,setPhHistoryPage]=useState(1);
   const [ghActivePage,setGhActivePage]=useState(1);
@@ -145,6 +149,16 @@ export default function Dashboard({ user, onLogout }) {
   const [pinReceivedPage,setPinReceivedPage]=useState(1);
   const [incomeHistoryPage,setIncomeHistoryPage]=useState(1);
 
+  useEffect(() => {
+    if(teamReportLevel==null) return undefined;
+    const previousOverflow=document.body.style.overflow;
+    document.body.style.overflow="hidden";
+    const closeOnEscape=(event)=>{if(event.key==="Escape")setTeamReportLevel(null);};
+    window.addEventListener("keydown",closeOnEscape);
+    return ()=>{document.body.style.overflow=previousOverflow;window.removeEventListener("keydown",closeOnEscape);};
+  }, [teamReportLevel]);
+
+  const openTeamMemberReport=(level)=>{setTeamReportLevel(Number(level));setTeamReportSearch("");setTeamReportPage(1);};
   const walletConnected = Boolean(walletAddress);
   const openWalletPicker = () => openWalletModal({ view: "Connect", namespace: "eip155" });
   const ensureWalletReadyForAction = async () => {
@@ -246,7 +260,29 @@ export default function Dashboard({ user, onLogout }) {
     return () => { active = false; window.clearInterval(timer); };
   }, [page]);
   useEffect(()=>{apiRequest("/member/income-history").then(data=>{setIncomeHistory(data.history||[]);setIncomeSummary(data.summary||{DIRECT_INCOME:0,LEVEL_INCOME:0,INCOME_ON_INCOME:0});}).catch(error=>setPinMessage(error.message));},[]);
-  const loadTeamOverview=async()=>{setTeamLoading(true);setTeamError("");try{const data=await apiRequest("/member/team-overview");setTeamOverview(data);}catch(error){setTeamError(error.message||"Unable to load team overview.");}finally{setTeamLoading(false);}};
+  const loadTeamOverview=async()=>{
+    // Keep the existing chart mounted during background refreshes. Only the first
+    // request uses the blocking loading state; overlapping polls share one request.
+    if(teamOverviewRequestRef.current) return teamOverviewRequestRef.current;
+    const isInitialLoad=!teamOverviewLoadedRef.current;
+    if(isInitialLoad) setTeamLoading(true);
+    setTeamError("");
+    const request=(async()=>{
+      try{
+        const data=await apiRequest("/member/team-overview");
+        setTeamOverview(data);
+        teamOverviewLoadedRef.current=true;
+      }catch(error){
+        setTeamError(error.message||"Unable to refresh team overview.");
+        // On initial failure, show the error notice; on refresh failure, retain the last chart data.
+      }finally{
+        if(isInitialLoad) setTeamLoading(false);
+        teamOverviewRequestRef.current=null;
+      }
+    })();
+    teamOverviewRequestRef.current=request;
+    return request;
+  };
   useEffect(() => {
     if (page !== "Home" && page !== "My Team") return undefined;
     loadTeamOverview();
@@ -337,6 +373,13 @@ export default function Dashboard({ user, onLogout }) {
   const pagedReceivedPinTransfers = receivedPinTransfers.slice((pinReceivedPage-1)*PAGE_SIZE, pinReceivedPage*PAGE_SIZE);
   const filteredIncomeHistory = incomeHistory.filter(row=>row.incomeType===incomeTab);
   const pagedIncomeHistory = filteredIncomeHistory.slice((incomeHistoryPage-1)*PAGE_SIZE, incomeHistoryPage*PAGE_SIZE);
+  const selectedTeamReportLevel = teamReportLevel == null ? null : teamOverview.team.levels.find(level=>Number(level.level)===Number(teamReportLevel));
+  const teamReportRows = (selectedTeamReportLevel?.members || []).filter(member => {
+    const query=teamReportSearch.trim().toLowerCase();
+    return !query || [member.user_id,member.full_name,member.wallet_address].some(value=>String(value||"").toLowerCase().includes(query));
+  });
+  const teamReportPages = Math.max(1,Math.ceil(teamReportRows.length/PAGE_SIZE));
+  const pagedTeamReportRows = teamReportRows.slice((teamReportPage-1)*PAGE_SIZE,teamReportPage*PAGE_SIZE);
 
   const confirmDemoPHSend = async () => {
     if (!phSendRequest?.id) return;
@@ -505,7 +548,7 @@ export default function Dashboard({ user, onLogout }) {
       <main className="pg-main">
         {page !== "Home" && <div className="pg-welcome-row">
           <div><p className="pg-eyebrow">MEMBER AREA</p><h1>{page}</h1><p className="pg-subheading">Manage your PEERGOLD account.</p></div>
-          <div className="pg-member-chip"><span/> MEMBER ACCOUNT</div>
+
         </div>}
 
         {page === "Home" && <>
@@ -513,14 +556,12 @@ export default function Dashboard({ user, onLogout }) {
             <div className="pg-member-avatar">{(user?.fullName || user?.name || "M").trim().slice(0,1).toUpperCase()}</div>
             <div className="pg-member-identity-details">
               <p className="pg-eyebrow">MEMBER DASHBOARD</p>
-              <h1>{user?.username || user?.userName || user?.fullName || user?.name || "Member"}</h1>
-              <p className="pg-member-fullname">{user?.fullName || user?.name || "Full name not available"}</p>
+              <h1>{user?.fullName || user?.name || "Member"}</h1>
               <div className="pg-member-meta">
-                <span><small>USER ID</small><strong>{user?.publicId || user?.userId || user?.id || "—"}</strong></span>
-                <span><small>WHITELISTED WALLET</small><strong title={walletAddress || user?.walletAddress || user?.wallet_address || "Not connected"}>{shortAddress(walletAddress || user?.walletAddress || user?.wallet_address || "")}</strong></span>
+                <span className="pg-member-userid"><small>USER ID</small><strong>{user?.publicId || user?.userId || user?.id || "—"}</strong></span>
               </div>
             </div>
-            <span className="pg-member-account-tag">MEMBER ACCOUNT</span>
+            <span className="pg-member-wallet-right"><small>WHITELISTED WALLET</small><strong title={walletAddress || user?.walletAddress || user?.wallet_address || "Not connected"}>{shortAddress(walletAddress || user?.walletAddress || user?.wallet_address || "")}</strong></span>
           </section>
           <section className="pg-referral-card pg-home-invite-card pg-halo-surface" data-halo="saffron-indigo">
             <div><p className="pg-eyebrow">GROW YOUR NETWORK</p><h2>Your invite link</h2><p>Share your referral link to invite new members to PEERGOLD.</p></div>
@@ -722,41 +763,17 @@ export default function Dashboard({ user, onLogout }) {
           </section>
         </>}
 
-                {page === "My Team" && <section className="pg-page-panel pg-team-page pg-halo-surface" data-halo="indigo-saffron">
-          <div className="pg-section-heading"><div><p className="pg-eyebrow">NETWORK OVERVIEW</p><h2>My team</h2><p className="pg-subheading">Track your downline, level unlock progress and all three income categories.</p></div><button className="pg-admin-outline" onClick={loadTeamOverview}>Refresh</button></div>
+                {page === "My Team" && <div className="pg-team-page">
+          <section className="pg-page-panel pg-team-overview-heading pg-halo-surface" data-halo="indigo-saffron"><div className="pg-section-heading"><div><p className="pg-eyebrow">NETWORK OVERVIEW</p><h2>My team</h2><p className="pg-subheading">Track your downline, level unlock progress and all three income categories.</p></div><button className="pg-admin-outline" onClick={loadTeamOverview}>Refresh</button></div></section>
           {teamError&&<p className="pg-wallet-message" role="alert">{teamError}</p>}
-          <div className="pg-team-metrics">
+          <section className="pg-page-panel pg-team-metrics-panel"><div className="pg-team-metrics">
             <article><span>DIRECT MEMBERS</span><strong>{teamOverview.team.directMembers}</strong><small>Personally referred members</small></article>
             <article><span>TOTAL DOWNLINE</span><strong>{teamOverview.team.totalMembers}</strong><small>Members across 10 levels</small></article>
             <article><span>ACTIVE MEMBERS</span><strong>{teamOverview.team.activeMembers}</strong><small>Currently active team</small></article>
             <article><span>LEVELS UNLOCKED</span><strong>{teamOverview.team.unlockedLevels}/10</strong><small>Based on active direct members</small></article>
             <article><span>TODAY'S INCOME</span><strong>{money(teamOverview.income.today_income||0)}</strong><small>All three income types</small></article>
             <article><span>TOTAL INCOME EARNED</span><strong>{money(teamOverview.income.total_income||0)}</strong><small>All-time ledger credits</small></article>
-          </div>
-          <section className="pg-team-income">
-            <div className="pg-section-heading"><div><p className="pg-eyebrow">INCOME DISTRIBUTION</p><h3>My income breakdown</h3><p className="pg-subheading">Separate totals and histories for each income category.</p></div></div>
-            <div className="pg-income-summary-grid">
-              {[['DIRECT_INCOME','Direct Income','5% referral commission',teamOverview.income.direct_income],['LEVEL_INCOME','Level Income','Up to 10 levels',teamOverview.income.level_income],['INCOME_ON_INCOME','Income on Income','30% / 20% / 10% generations',teamOverview.income.income_on_income]].map(([key,label,note,value])=><button type="button" className={`pg-income-summary-card ${incomeTab===key?'selected':''}`} key={key} onClick={()=>setIncomeTab(key)}><span>{label}</span><strong>{money(value||0)}</strong><small>{note}</small></button>)}
-            </div>
-            <div className="pg-income-history-tabs" role="tablist" aria-label="Income history type">{[['DIRECT_INCOME','Direct Income'],['LEVEL_INCOME','Level Income'],['INCOME_ON_INCOME','Income on Income']].map(([key,label])=><button key={key} role="tab" aria-selected={incomeTab===key} className={incomeTab===key?'active':''} onClick={()=>{setIncomeTab(key);setIncomeHistoryPage(1);}}>{label}</button>)}</div>
-            <div className="pg-income-history-list">{filteredIncomeHistory.length?pagedIncomeHistory.map(row=><article className="pg-income-history-row" key={row.id}><div><strong>{incomeTab==='DIRECT_INCOME'?'Direct commission':incomeTab==='LEVEL_INCOME'?`Level ${row.metadata?.level||'—'} commission`:`Generation ${row.metadata?.generation||'—'} commission`}</strong><small>{row.metadata?.sourceMemberName||row.metadata?.sourceMemberId||row.source_reference||'Income activity'} · {formatPHDate(row.earned_at)}</small><small>{row.status.toUpperCase()} {row.metadata?.rate!=null?` · ${row.metadata.rate}%`:''}</small></div><b>{money(row.amount)}</b></article>):<div className="pg-empty-state"><span><Icon name="clock" size={25}/></span><b>No {incomeTab==='DIRECT_INCOME'?'Direct Income':incomeTab==='LEVEL_INCOME'?'Level Income':'Income on Income'} records yet</b><p>When an eligible commission is credited, its details will appear here.</p></div>}<Pagination page={incomeHistoryPage} total={filteredIncomeHistory.length} onChange={setIncomeHistoryPage}/></div>
-          </section>
-          <section className="pg-team-levels">
-            <div className="pg-section-heading"><div><p className="pg-eyebrow">10-LEVEL NETWORK</p><h3>Level unlock & team chart</h3><p className="pg-subheading">Unlock each level by building the required number of active direct members.</p></div></div>
-            <div className="pg-level-unlock-banner"><strong>{teamOverview.team.unlockedLevels} of 10 levels unlocked</strong><span>{teamOverview.team.activeDirectMembers} active direct members · unlock criteria based on active directs.</span></div>
-            {teamLoading?<p className="pg-notice">Loading your downline...</p>:<div className="pg-team-level-list">{teamOverview.team.levels.map(level=><article className={`pg-team-level-card ${level.unlocked?'is-unlocked':'is-locked'}`} key={level.level}>
-              <button type="button" className="pg-team-level-toggle" aria-expanded={Boolean(expandedLevels[level.level])} onClick={()=>setExpandedLevels(prev=>({...prev,[level.level]:!prev[level.level]}))}>
-                <span className="pg-team-level-badge">L{level.level}</span><span className="pg-team-level-main"><strong>Level {level.level}</strong><small>{level.unlocked?'UNLOCKED':'LOCKED'} · Requires {level.requiredActiveDirects} active direct{level.requiredActiveDirects===1?'':'s'}</small></span>
-                <span className="pg-team-level-count"><strong>{level.memberCount}</strong><small>members</small></span><span className="pg-team-level-income"><strong>{money(level.levelIncome)}</strong><small>level income from this level</small></span><span className="pg-team-chevron">{expandedLevels[level.level]?'−':'+'}</span>
-              </button>
-              <div className="pg-team-level-progress"><i style={{width:`${Math.min(100,(teamOverview.team.directMembers/Math.max(1,level.requiredActiveDirects))*100)}%`}}/></div>
-              {expandedLevels[level.level]&&<div className="pg-team-member-list">{level.members.length?level.members.map(member=><div className="pg-team-member-row" key={member.id}>
-                <div className="pg-team-member-identity"><strong>{member.full_name}</strong><small>{member.user_id} · Joined {formatPHDate(member.created_at)}</small></div>
-                <div><span>Total investment</span><strong>{money(member.total_investment)}</strong></div><div><span>PH done</span><strong>{money(member.total_ph)}</strong></div><div><span>Level income from member</span><strong>{money(member.level_income)}</strong></div>
-                <span className={`pg-team-member-status ${member.status==='active'?'active':'inactive'}`}>{member.status}</span><small className="pg-team-ph-status">Latest PH: {member.ph_status}</small>
-              </div>):<div className="pg-empty-state"><b>No members in Level {level.level}</b><p>New downline members will appear here when they join.</p></div>}</div>}
-            </article>)}</div>}
-          </section>
+          </div></section>
           <section className="pg-page-panel pg-working-income-panel pg-halo-surface" data-halo="saffron-dominant">
             <div className="pg-section-heading"><div><p className="pg-eyebrow">WORKING INCOME</p><h3>Working Income Withdrawal</h3><p className="pg-subheading">Every 100 USDT of eligible Working Income unlocks one GH request of 100 USDT. PH-linked Day 8 / Day 16 GH entitlements are tracked separately in GH Activity.</p></div><span className="pg-demo-tag">100 USDT / REQUEST</span></div>
             <div className="pg-working-income-metrics">
@@ -773,7 +790,56 @@ export default function Dashboard({ user, onLogout }) {
             {ghMessage&&<p className="pg-wallet-message" role="status">{ghMessage}</p>}
             <div className="pg-pin-record-list">{ghRequests.map(row=><div className="pg-pin-record" key={row.id}><span className="pg-pin-record-icon"><Icon name="users"/></span><div><strong>{row.id}</strong><small>{new Date(row.createdAt).toLocaleString()} · {row.unmatched.toFixed(2)} USDT unmatched</small></div><span className="pg-pin-pending">{row.status}</span></div>)}</div>
           </section>
-        </section>}
+          <section className="pg-page-panel pg-team-income">
+            <div className="pg-section-heading"><div><p className="pg-eyebrow">INCOME DISTRIBUTION</p><h3>My income breakdown</h3><p className="pg-subheading">Separate totals and histories for each income category.</p></div></div>
+            <div className="pg-income-summary-grid">
+              {[['DIRECT_INCOME','Direct Income','5% referral commission',teamOverview.income.direct_income],['LEVEL_INCOME','Level Income','Up to 10 levels',teamOverview.income.level_income],['INCOME_ON_INCOME','Income on Income','30% / 20% / 10% generations',teamOverview.income.income_on_income]].map(([key,label,note,value])=><button type="button" className={`pg-income-summary-card ${incomeTab===key?'selected':''}`} key={key} onClick={()=>setIncomeTab(key)}><span>{label}</span><strong>{money(value||0)}</strong><small>{note}</small></button>)}
+            </div>
+            <div className="pg-income-history-tabs" role="tablist" aria-label="Income history type">{[['DIRECT_INCOME','Direct Income'],['LEVEL_INCOME','Level Income'],['INCOME_ON_INCOME','Income on Income']].map(([key,label])=><button key={key} role="tab" aria-selected={incomeTab===key} className={incomeTab===key?'active':''} onClick={()=>{setIncomeTab(key);setIncomeHistoryPage(1);}}>{label}</button>)}</div>
+            <div className="pg-income-history-list">{filteredIncomeHistory.length?pagedIncomeHistory.map(row=><article className="pg-income-history-row" key={row.id}><div><strong>{incomeTab==='DIRECT_INCOME'?'Direct commission':incomeTab==='LEVEL_INCOME'?`Level ${row.metadata?.level||'—'} commission`:`Generation ${row.metadata?.generation||'—'} commission`}</strong><small>{row.metadata?.sourceMemberName||row.metadata?.sourceMemberId||row.source_reference||'Income activity'} · {formatPHDate(row.earned_at)}</small><small>{row.status.toUpperCase()} {row.metadata?.rate!=null?` · ${row.metadata.rate}%`:''}</small></div><b>{money(row.amount)}</b></article>):<div className="pg-empty-state"><span><Icon name="clock" size={25}/></span><b>No {incomeTab==='DIRECT_INCOME'?'Direct Income':incomeTab==='LEVEL_INCOME'?'Level Income':'Income on Income'} records yet</b><p>When an eligible commission is credited, its details will appear here.</p></div>}<Pagination page={incomeHistoryPage} total={filteredIncomeHistory.length} onChange={setIncomeHistoryPage}/></div>
+          </section>
+          <section className="pg-page-panel pg-team-levels">
+            <div className="pg-section-heading"><div><p className="pg-eyebrow">10-LEVEL NETWORK</p><h3>Team Chart</h3></div></div>
+            {teamLoading && !teamOverviewLoadedRef.current ? <p className="pg-notice">Loading your downline...</p> : !teamOverviewLoadedRef.current && teamError ? <p className="pg-notice">{teamError}</p> : <>
+              <div className="pg-team-chart-frame">
+                <div className="pg-team-chart-scroll" aria-label="Scrollable 10-level team chart">
+                  <table className="pg-team-chart-table">
+                    <thead><tr><th className="pg-team-chart-sticky">Level</th><th>Total Members</th><th>Active Members</th><th>PH Qty</th><th>Total PH (USDT)</th><th>Income Earned (USDT)</th><th>View</th></tr></thead>
+                    <tbody>{teamOverview.team.levels.map(level=><tr key={level.level}>
+                      <td className="pg-team-chart-sticky"><span className="pg-team-chart-level">L{level.level}</span></td>
+                      <td>{level.memberCount}</td><td>{level.activeMembers}</td><td>{level.totalPHQty||0}</td>
+                      <td className="pg-team-chart-ph">{money(level.totalPH||0)}</td><td className="pg-team-chart-income">{money(level.levelIncome||0)}</td>
+                      <td><button type="button" className="pg-team-chart-view" onClick={()=>openTeamMemberReport(level.level)}>VIEW</button></td>
+                    </tr>)}</tbody>
+                  </table>
+                </div>
+
+              </div>
+            </>}
+
+          </section>
+                      <section className="pg-page-panel pg-working-history-section"><div className="pg-section-heading"><div><p className="pg-eyebrow">WORKING INCOME RECORDS</p><h3>Working Income Withdrawal History</h3><p className="pg-subheading">Your Working Income GH request and completion records.</p></div></div>{teamOverview.workingIncome?.history?.length ? <div className="pg-working-history-wrap"><table className="pg-working-history-table"><thead><tr><th>Sr. No.</th><th>GH ID</th><th>Quantity of GH (USDT)</th><th>Requested On (IST)</th><th>Received On (IST)</th><th>TX Hash</th><th>Status</th></tr></thead><tbody>{teamOverview.workingIncome.history.map((row,index)=><tr key={row.id}><td>{index+1}</td><td>{row.id}</td><td>{money(row.requested_amount)}</td><td>{formatPHDate(row.created_at)}</td><td>{row.received_at?formatPHDate(row.received_at):"—"}</td><td>{row.tx_hash||"—"}</td><td><span className={`pg-team-member-status ${row.status==='COMPLETED'?'active':'inactive'}`}>{row.status}</span></td></tr>)}</tbody></table></div>:<div className="pg-empty-state"><b>No Working Income withdrawal records yet</b><p>Submitted GH requests will appear here.</p></div>}</section>
+          {teamReportLevel!=null && selectedTeamReportLevel && <div className="pg-team-report-overlay" role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget)setTeamReportLevel(null);}}>
+            <section className="pg-team-report-modal" role="dialog" aria-modal="true" aria-labelledby="pg-team-report-title">
+              <header className="pg-team-report-header"><div><h3 id="pg-team-report-title">Level {teamReportLevel} — Member Report</h3><p>{selectedTeamReportLevel.memberCount} members · {money(selectedTeamReportLevel.totalPH||0)} total PH · {money(selectedTeamReportLevel.levelIncome||0)} level income</p></div><button type="button" className="pg-team-report-close" onClick={()=>setTeamReportLevel(null)} aria-label="Close member report"><Icon name="close" size={18}/></button></header>
+              <div className="pg-team-report-kpis">
+                <article><span>Total Members</span><strong>{selectedTeamReportLevel.memberCount}</strong></article>
+                <article><span>PH Quantity</span><strong>{selectedTeamReportLevel.totalPHQty||0}</strong></article>
+                <article><span>Total PH (USDT)</span><strong>{money(selectedTeamReportLevel.totalPH||0)}</strong></article>
+                <article><span>Level Income Earned</span><strong>{money(selectedTeamReportLevel.levelIncome||0)}</strong></article>
+              </div>
+              <div className="pg-team-report-controls">
+                <input type="search" value={teamReportSearch} onChange={event=>{setTeamReportSearch(event.target.value);setTeamReportPage(1);}} placeholder="Search member ID, name or wallet..." aria-label="Search level members"/>
+              </div>
+              <div className="pg-team-report-table-wrap"><table className="pg-team-report-table"><thead><tr><th>Sr. No.</th><th>User ID</th><th>Full Name</th><th>Wallet Address</th><th>PH Qty</th><th>PH Paid (USDT)</th><th>PIN Holding</th><th>Income Earned (USDT)</th><th>Joining Date &amp; Time (IST)</th><th>Status</th></tr></thead><tbody>
+                {pagedTeamReportRows.map((member,index)=><tr key={member.id}><td>{(teamReportPage-1)*PAGE_SIZE+index+1}</td><td className="pg-team-report-mono">{member.user_id||"—"}</td><td>{member.full_name||"—"}</td><td className="pg-team-report-wallet">{member.wallet_address||"Not registered"}</td><td>{member.ph_qty||0}</td><td>{money(member.total_ph||0)}</td><td>{member.pin_holding||0}</td><td className="pg-team-chart-income">{money(member.level_income||0)}</td><td>{formatPHDate(member.created_at)}</td><td><span className={`pg-team-member-status ${member.status==='active'?'active':'inactive'}`}>{member.status}</span></td></tr>)}
+                {!pagedTeamReportRows.length && <tr><td colSpan="10" className="pg-team-report-empty">No members found for this search or filter.</td></tr>}
+              </tbody></table></div>
+              <footer className="pg-team-report-footer"><span>Page {teamReportPage} of {teamReportPages} · {teamReportRows.length} members</span><div><button type="button" disabled={teamReportPage<=1} onClick={()=>setTeamReportPage(page=>Math.max(1,page-1))}>← Previous</button><button type="button" disabled={teamReportPage>=teamReportPages} onClick={()=>setTeamReportPage(page=>Math.min(teamReportPages,page+1))}>Next →</button></div></footer>
+            </section>
+          </div>}
+
+        </div>}
 
                 {page === "PIN Shop" && <section className="pg-page-panel pg-pin-shop pg-halo-surface" data-halo="saffron-indigo">
           <div className="pg-section-heading"><div><p className="pg-eyebrow">PIN PURCHASE CENTRE</p><h2>Buy PINs</h2><p className="pg-subheading">Purchase PINs for your account.</p></div><span className="pg-demo-tag">PRACTICE MODE</span></div>
