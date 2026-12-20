@@ -18,6 +18,26 @@ router.use((req, res, next) => {
 });
 const id = (prefix) => generateId(prefix === 'PGPIN' ? 'PIN' : prefix.startsWith('GH') ? 'GH' : prefix);
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
+
+// A streak commitment is only a count commitment. Every PH request must also
+// own one distinct PIN that has been reserved for that exact PH request.
+async function assertPhPinAllocated(db, { phId, memberId, pinId, lock = false }) {
+  const normalizedPinId = String(pinId || '').trim();
+  if (!normalizedPinId) throw fail('This PH request has no PIN allocated. Purchase or receive an available PIN before proceeding.', 409);
+  const result = await db.query(`
+    SELECT pp.id, pp.status
+    FROM pin_purchases pp
+    WHERE pp.id=$1 AND pp.member_id=$2 AND pp.status='REQUESTED'
+      AND EXISTS (
+        SELECT 1 FROM pin_wallet_ledger pl
+        WHERE pl.pin_id=pp.id AND pl.member_id=$2
+          AND pl.event_type='PH_ALLOCATED' AND pl.reference_id=$3
+      )
+    ${lock ? 'FOR UPDATE' : ''}
+  `, [normalizedPinId, memberId, phId]);
+  if (!result.rowCount) throw fail('This PH request does not have its own valid reserved PIN. It cannot proceed to payment.', 409);
+  return result.rows[0];
+}
 const getPlatformSettings = async (db=pool) => { const r=await db.query("SELECT value FROM app_settings WHERE key='platform_settings'"); const v=r.rows[0]?.value||{}; const days=Array.isArray(v.ghInstallmentDays)&&v.ghInstallmentDays.length===2?v.ghInstallmentDays.map(Number):[8,16]; return {pinPrice:Number(v.pinPrice??5),dailyPhLimit:Math.max(1,Math.min(1000,Math.floor(Number(v.dailyPhLimit??10)))),ghInstallmentDays:days,ghDueHours:Math.max(1,Math.min(168,Math.floor(Number(v.ghDueHours??24))))}; };
 
 
@@ -548,11 +568,12 @@ router.post('/ph-requests/:id/payment-sent', async (_req,res)=>{
 // Prepare a short-lived EIP-712 authorization for the exact two 10 mUSDT recipients.
 router.post('/ph-requests/:id/prepare-payment', async (req,res,next)=>{
   try {
-    const phResult = await pool.query(`SELECT id,member_id,amount,status,ph_payment_deadline_at,payment_sent_at
+    const phResult = await pool.query(`SELECT id,member_id,amount,status,metadata,ph_payment_deadline_at,payment_sent_at
       FROM ph_requests WHERE id=$1 AND member_id=$2`, [req.params.id, req.auth.sub]);
     const ph = phResult.rows[0];
     if (!ph) throw fail('PH request not found.',404);
     if (ph.payment_sent_at) throw fail('This PH request has already been paid.',409);
+    await assertPhPinAllocated(pool, { phId: ph.id, memberId: req.auth.sub, pinId: ph.metadata?.pinId });
     if (Math.abs(Number(ph.amount)-20) > 0.000001) throw fail('This PH request is not a 20 USDT PH record. Refresh and contact support.',409);
     if (!ph.ph_payment_deadline_at || new Date(ph.ph_payment_deadline_at).getTime() <= Date.now()) throw fail('PH payment window is missing or expired.',409);
 
@@ -611,6 +632,7 @@ router.post('/ph-requests/:id/confirm-payment', async (req,res,next)=>{
       }
       throw fail('This PH request has already been completed with another transaction.',409);
     }
+    const allocatedPin = await assertPhPinAllocated(client, { phId: ph.id, memberId: req.auth.sub, pinId: ph.metadata?.pinId, lock: true });
     if (Math.abs(Number(ph.amount)-20)>0.000001) throw fail('Only 20 USDT PH requests can be confirmed through this flow.',409);
     // Do not reject delayed backend reconciliation solely because the off-chain payment window has elapsed.
     // verifyPHTransaction below independently verifies the successful on-chain execution and signed PH reference.
@@ -638,10 +660,12 @@ router.post('/ph-requests/:id/confirm-payment', async (req,res,next)=>{
       SELECT $1::varchar(254),'ONCHAIN_PH_PAYMENT_VERIFIED',l.id,jsonb_build_object('phId',$2::varchar(80),'txHash',$3::text,'chainId',97,'amount',20)
       FROM help_links l WHERE l.ph_id=$2::varchar(80) AND l.status='CONFIRMED'`,[req.auth.email||'member',ph.id,verified.transactionHash]);
     await require('../services/commissionEngine').recordCompletedPhIncome(client,{phId:ph.id,memberId:ph.member_id,phAmount:sent.rows[0].amount,memberName:ph.member_name||''});
-    if(ph.metadata?.pinId){
-      await client.query(`UPDATE pin_purchases SET status='CONSUMED' WHERE id=$1::varchar(80) AND member_id=$2::uuid`,[ph.metadata.pinId,req.auth.sub]);
-      await client.query(`INSERT INTO pin_wallet_ledger(pin_id,member_id,event_type,reference_id) SELECT $1::varchar(80),$2::uuid,'USED',$3::varchar(80) WHERE NOT EXISTS(SELECT 1 FROM pin_wallet_ledger WHERE pin_id=$1::varchar(80) AND event_type='USED' AND reference_id=$3::varchar(80))`,[ph.metadata.pinId,req.auth.sub,ph.id]);
-    }
+    const consumedPin = await client.query(`UPDATE pin_purchases SET status='CONSUMED'
+      WHERE id=$1::varchar(80) AND member_id=$2::uuid AND status='REQUESTED' RETURNING id`,[allocatedPin.id,req.auth.sub]);
+    if (!consumedPin.rowCount) throw fail('The reserved PIN changed before PH completion. Payment has been verified but PIN reconciliation needs review.',409);
+    await client.query(`INSERT INTO pin_wallet_ledger(pin_id,member_id,event_type,reference_id)
+      SELECT $1::varchar(80),$2::uuid,'USED',$3::varchar(80)
+      WHERE NOT EXISTS(SELECT 1 FROM pin_wallet_ledger WHERE pin_id=$1::varchar(80) AND event_type='USED' AND reference_id=$3::varchar(80))`,[allocatedPin.id,req.auth.sub,ph.id]);
     const streakId=String(ph.metadata?.streakId||'');
     if(streakId){
       const streak=await client.query(`SELECT id,daily_ph_commitment,successful_streak_count
