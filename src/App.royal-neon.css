@@ -282,7 +282,7 @@
     var(--surface-card);
   box-shadow: var(--card-elev);
   height: 100%;
-  padding: clamp(26px, 3.6vw, 38px);
+  padding: clamp(18px, 2.6vw, 26px);
   display: flex;
   flex-direction: column;
 }
@@ -438,7 +438,7 @@
    ============================================================================ */
 .pg-auth-shell .form-panel {
   width: 100%;
-  max-width: 490px;
+  max-width: 430px;
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -446,23 +446,10 @@
   gap: 16px;
 }
 .pg-auth-shell.otp-active .form-panel {
-  max-width: 520px;
-}
-
-/* Prevent legacy global .form-panel/.form-card rules from altering this layout. */
-.pg-auth-shell .form-panel {
-  padding: 0;
-}
-.pg-auth-shell .form-card {
-  width: 100%;
-  padding: 0;
-  border: 0;
-  border-radius: var(--r-card);
-  background: transparent;
-  box-shadow: none;
+  max-width: 450px;
 }
 .pg-auth-shell .form-inner {
-  gap: 16px;
+  gap: 12px;
 }
 
 /* Eyebrow */
@@ -489,20 +476,51 @@
   z-index: 4;
 }
 .pg-auth-shell .mode-switch .mode {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  padding: 10px 14px;
+  gap: 7px;
+  padding: 8px 12px;
   border: none;
   border-radius: var(--r-pill);
   background: transparent;
   color: var(--pill-off-text);
-  font-size: 0.84rem;
+  font-size: 0.8rem;
   font-weight: 700;
   cursor: pointer;
   white-space: nowrap;
   transition: all 0.2s ease;
+}
+.pg-auth-shell .mode-switch .mode::after {
+  content: "";
+  position: absolute;
+  inset: -45% auto -45% -40%;
+  width: 38%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.14) 35%,
+    rgba(255, 186, 43, 0.28) 50%,
+    rgba(255, 255, 255, 0.14) 65%,
+    transparent 100%
+  );
+  transform: translateX(-140%) skewX(-24deg);
+  pointer-events: none;
+  animation: pg-auth-btn-sheen 5.8s ease-in-out infinite 1.2s;
+}
+.pg-auth-shell .mode-switch .mode.active::after {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.26) 36%,
+    rgba(255, 255, 255, 0.54) 50%,
+    rgba(255, 186, 43, 0.26) 64%,
+    transparent 100%
+  );
+  animation: pg-auth-btn-sheen 4.6s ease-in-out infinite 0.3s;
 }
 .pg-auth-shell .mode-switch .mode:hover:not(.active) {
   color: var(--text-main);
@@ -523,7 +541,7 @@
 .pg-auth-shell .form-heading h2 {
   margin: 0;
   font-family: var(--font-display);
-  font-size: 1.55rem;
+  font-size: 1.32rem;
   font-weight: 800;
   letter-spacing: 0.03em;
   color: var(--text-main);
@@ -571,7 +589,7 @@
   align-items: center;
   gap: 10px;
   padding: 0 12px;
-  min-height: 46px;
+  min-height: 40px;
   border-radius: 12px;
   background: var(--input-bg);
   border: 1.5px solid var(--border-soft);
@@ -595,7 +613,7 @@
   color: var(--text-main);
   font-size: 0.88rem;
   font-weight: 500;
-  padding: 11px 0;
+  padding: 8px 0;
 }
 .pg-auth-shell .input-wrap input::placeholder {
   color: var(--text-muted);
@@ -611,16 +629,28 @@
 }
 
 .pg-auth-shell .visibility {
+  position: relative;
+  overflow: hidden;
   border: none;
   background: transparent;
   color: var(--text-muted);
-  padding: 6px;
-  margin-right: -6px;
+  padding: 5px;
+  margin-right: -5px;
   border-radius: 8px;
   cursor: pointer;
   display: grid;
   place-items: center;
   transition: color 0.16s ease, background 0.16s ease;
+}
+.pg-auth-shell .visibility::after {
+  content: "";
+  position: absolute;
+  inset: -45% auto -45% -40%;
+  width: 46%;
+  background: linear-gradient(90deg, transparent, rgba(255, 186, 43, 0.28), transparent);
+  transform: translateX(-140%) skewX(-24deg);
+  pointer-events: none;
+  animation: pg-auth-btn-sheen 6.4s ease-in-out infinite 2s;
 }
 .pg-auth-shell .visibility:hover {
   color: #FFBA2B;
@@ -708,8 +738,8 @@
   overflow: hidden;
   width: 100%;
   margin-top: 10px;
-  min-height: 48px;
-  padding: 12px 20px;
+  min-height: 42px;
+  padding: 9px 18px;
   border-radius: 12px;
   display: inline-flex;
   align-items: center;
@@ -756,6 +786,10 @@
   opacity: 0.48;
   cursor: wait;
   filter: grayscale(0.2);
+}
+.pg-auth-shell .submit-button:disabled::after {
+  animation: none;
+  opacity: 0;
 }
 
 /* Bottom Mode Switch Row */
@@ -858,20 +892,26 @@
   }
 }
 
+
 /* ============================================================================
    ROYAL NEON AUTH — PRIORITY OVERRIDES
-   The application also loads theme-overrides.css, whose legacy auth selectors
-   use !important. These more-specific, auth-scoped rules preserve the exact
-   Royal Neon appearance without changing dashboard/admin pages.
+   Keep auth styling isolated from legacy global selectors in theme-overrides.css.
+   Values below preserve Gemini's compact dimensions and existing Royal Neon look.
    ============================================================================ */
+.pg-auth-shell.page-shell .form-panel {
+  padding: 0 !important;
+}
 .pg-auth-shell.page-shell .form-card {
   width: 100% !important;
-  max-width: 490px !important;
+  max-width: 430px !important;
   padding: 0 !important;
   border: 0 !important;
   border-radius: var(--r-card) !important;
   background: transparent !important;
   box-shadow: none !important;
+}
+.pg-auth-shell.page-shell.otp-active .form-panel {
+  max-width: 450px !important;
 }
 .pg-auth-shell.page-shell .mode-switch {
   background: var(--pill-off-bg) !important;
@@ -881,7 +921,7 @@
 .pg-auth-shell.page-shell .mode-switch .mode {
   min-height: 0 !important;
   width: auto !important;
-  padding: 10px 14px !important;
+  padding: 8px 12px !important;
   border: 0 !important;
   border-radius: var(--r-pill) !important;
   background: transparent !important;
@@ -896,7 +936,7 @@
 .pg-auth-shell.page-shell .input-wrap input {
   width: auto !important;
   min-height: 0 !important;
-  padding: 11px 0 !important;
+  padding: 8px 0 !important;
   border: 0 !important;
   border-radius: 0 !important;
   background: transparent !important;
@@ -920,10 +960,10 @@
 }
 .pg-auth-shell.page-shell .submit-button,
 .pg-auth-shell.page-shell button[type="submit"] {
-  min-height: 48px !important;
+  min-height: 42px !important;
   width: 100% !important;
   margin-top: 10px !important;
-  padding: 12px 20px !important;
+  padding: 9px 18px !important;
   border: 1px solid rgba(255, 240, 190, 0.88) !important;
   border-radius: 12px !important;
   background: linear-gradient(135deg, #FFE29B 0%, #FFBA2B 32%, #D95C00 80%, #B34800 100%) !important;
@@ -936,7 +976,6 @@
   color: #120E36 !important;
   box-shadow: 0 0 28px rgba(255, 186, 43, 0.65), 0 6px 18px rgba(217, 92, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.92) !important;
 }
-
 
 /* Referral validation and password recovery — same Royal Neon visual system */
 .pg-auth-shell .referral-input.referral-valid {
@@ -1000,3 +1039,4 @@
   .pg-forgot-overlay { padding: 12px; }
   .pg-forgot-modal { padding: 28px 19px; border-radius: 18px; }
 }
+

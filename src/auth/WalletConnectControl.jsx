@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useAppKit } from "@reown/appkit/react";
 import { useAccount, useChainId, useSignMessage, useSwitchChain } from "wagmi";
@@ -22,6 +22,8 @@ export default function WalletConnectControl({ onLinked }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [success, setSuccess] = useState(false);
+  const [verificationOpen, setVerificationOpen] = useState(false);
+  const promptedAddress = useRef("");
 
   const refreshStatus = useCallback(async () => {
     try {
@@ -37,24 +39,43 @@ export default function WalletConnectControl({ onLinked }) {
   }, [onLinked]);
 
   useEffect(() => { refreshStatus(); }, [refreshStatus]);
+
   useEffect(() => {
     if (isConnected && address) sessionStorage.setItem(CONNECTED_WALLET_KEY, address);
     else sessionStorage.removeItem(CONNECTED_WALLET_KEY);
   }, [address, isConnected]);
 
   useEffect(() => {
-    if (!success) return undefined;
+    if (!success && !verificationOpen) return undefined;
     const onKeyDown = (event) => {
-      if (event.key === "Escape") setSuccess(false);
+      if (event.key !== "Escape" || busy || signing || switching) return;
+      setSuccess(false);
+      setVerificationOpen(false);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [success]);
+  }, [success, verificationOpen, busy, signing, switching]);
 
   const linked = Boolean(verifiedAddress);
   const sameWallet = Boolean(linked && address && verifiedAddress.toLowerCase() === address.toLowerCase());
   const wrongWallet = Boolean(isConnected && linked && !sameWallet);
   const needsAuthorization = Boolean(isConnected && sameWallet && !walletSession);
+
+  // Prompt once for each newly connected address that has not yet been whitelisted.
+  // The permanent verified address is loaded from the backend, not browser storage.
+  useEffect(() => {
+    if (statusLoading || !isConnected || !address || linked || wrongWallet) {
+      if (!isConnected) promptedAddress.current = "";
+      return;
+    }
+    const key = address.toLowerCase();
+    if (promptedAddress.current !== key) {
+      promptedAddress.current = key;
+      setMessage("");
+      setVerificationOpen(true);
+    }
+  }, [statusLoading, isConnected, address, linked, wrongWallet]);
+
   useEffect(() => {
     let active = true;
     if (wrongWallet && address) {
@@ -69,29 +90,82 @@ export default function WalletConnectControl({ onLinked }) {
 
   const verify = async () => {
     if (!address || !isConnected) return setMessage("Connect a wallet first.");
-    setBusy(true); setMessage("");
+    const walletWasAlreadyLinked = linked;
+    setBusy(true);
+    setMessage("");
     try {
       if (chainId !== BSC_CHAIN_ID) await switchChainAsync({ chainId: BSC_CHAIN_ID });
-      const challenge = await apiRequest("/wallet/nonce", { method: "POST", headers: { "X-Connected-Wallet": address }, body: JSON.stringify({ address, chainId: BSC_CHAIN_ID }) });
+      const challenge = await apiRequest("/wallet/nonce", {
+        method: "POST",
+        headers: { "X-Connected-Wallet": address },
+        body: JSON.stringify({ address, chainId: BSC_CHAIN_ID })
+      });
       const signature = await signMessageAsync({ message: challenge.message });
-      const result = await apiRequest("/wallet/verify", { method: "POST", headers: { "X-Connected-Wallet": address }, body: JSON.stringify({ challengeId: challenge.challengeId, address, signature }) });
+      const result = await apiRequest("/wallet/verify", {
+        method: "POST",
+        headers: { "X-Connected-Wallet": address },
+        body: JSON.stringify({ challengeId: challenge.challengeId, address, signature })
+      });
       setVerifiedAddress(result.walletAddress);
       if (result.walletSessionToken) {
         sessionStorage.setItem(WALLET_SESSION_KEY, result.walletSessionToken);
         setWalletSession(result.walletSessionToken);
       }
-      onLinked?.(result.walletAddress); setSuccess(true); setMessage("");
+      setVerificationOpen(false);
+      onLinked?.(result.walletAddress);
+      if (!walletWasAlreadyLinked) setSuccess(true);
+      setMessage("");
     } catch (error) {
       setMessage(error?.shortMessage || error?.message || "Wallet verification failed.");
-    } finally { setBusy(false); }
+    } finally {
+      setBusy(false);
+    }
   };
 
-  const openWallet = () => { setMessage(""); open({ view: wrongWallet ? "Connect" : sameWallet ? "Account" : "Connect", namespace: "eip155" }); };
+  const openWallet = () => {
+    setMessage("");
+    open({ view: wrongWallet ? "Connect" : sameWallet ? "Account" : "Connect", namespace: "eip155" });
+  };
   const pending = busy || signing || switching || statusLoading;
-
   const portalTarget = typeof document !== "undefined"
     ? (document.querySelector(".pg-shell") || document.body)
     : null;
+
+  const verificationModal = verificationOpen && isConnected && !linked && (
+    <div className="pg-wallet-success-backdrop pg-wallet-verify-backdrop" role="presentation" onClick={() => !pending && setVerificationOpen(false)}>
+      <div className="pg-wallet-success-host pg-wallet-verify-host">
+        <section
+          className="pg-wallet-success-glass pg-wallet-verify-glass"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="pg-wallet-verify-title"
+          onClick={(event) => event.stopPropagation()}
+        >
+          <div className="pg-wc-bevel-line" aria-hidden="true" />
+          <button
+            type="button"
+            className="pg-wallet-verify-close"
+            aria-label="Close ownership verification"
+            onClick={() => setVerificationOpen(false)}
+            disabled={pending}
+          >×</button>
+          <div className="pg-wc-aura-wrap">
+            <div className="pg-wc-aura" aria-hidden="true" />
+            <span className="pg-wallet-verify-mark" aria-hidden="true">⌁</span>
+          </div>
+          <p className="pg-wc-eyebrow">PEERGOLD SECURITY</p>
+          <h3 id="pg-wallet-verify-title">Verify Ownership</h3>
+          <p>Sign a one-time message to whitelist this wallet.</p>
+          <strong>{short(address)}</strong>
+          {message && <p className="pg-wallet-verify-error" role="alert">{message}</p>}
+          <button type="button" onClick={verify} disabled={pending}>
+            {pending ? (switching ? "Switching network…" : signing ? "Awaiting signature…" : "Verifying…") : "Verify Ownership"}
+          </button>
+          <p className="pg-wallet-verify-footnote">No transaction. No gas fee. Your wallet is verified only once.</p>
+        </section>
+      </div>
+    </div>
+  );
 
   const successModal = success && (
     <div className="pg-wallet-success-backdrop" role="presentation" onClick={() => setSuccess(false)}>
@@ -130,22 +204,15 @@ export default function WalletConnectControl({ onLinked }) {
         <span className="pg-connection-dot" aria-hidden="true" />
         <span>{sameWallet ? short(verifiedAddress) : "Connect Wallet"}</span>
       </button>
-      <div className="pg-wallet-control-meta">
-        <span className={`pg-wallet-control-status ${sameWallet ? "is-online" : "is-offline"}`}>
-          {sameWallet ? "Wallet linked" : wrongWallet ? "Wallet mismatch" : "Wallet disconnected"}
-        </span>
-        {wrongWallet && (
-          <button type="button" className="pg-wallet-verify-compact" onClick={openWallet}>
-            Switch Wallet
-          </button>
-        )}
-        {isConnected && !wrongWallet && (!linked || needsAuthorization) && (
+      {needsAuthorization && (
+        <div className="pg-wallet-control-actions">
           <button type="button" className="pg-wallet-verify-compact" onClick={verify} disabled={pending}>
-            {pending ? "Verifying…" : linked ? "Authorize wallet" : "Verify ownership"}
+            {pending ? "Authorizing…" : "Authorize wallet"}
           </button>
-        )}
-      </div>
-      {message && <div className="pg-wallet-control-message" role="alert">{message}</div>}
+        </div>
+      )}
+      {message && !verificationOpen && <div className="pg-wallet-control-message" role="alert">{message}</div>}
+      {verificationModal && (portalTarget ? createPortal(verificationModal, portalTarget) : verificationModal)}
       {successModal && (portalTarget ? createPortal(successModal, portalTarget) : successModal)}
     </div>
   );

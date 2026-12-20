@@ -6,6 +6,7 @@ import "./Dashboard.css";
 import "./Dashboard.mobile.css";
 import { apiRequest } from "../lib/api";
 import WalletConnectControl from "../auth/WalletConnectControl";
+import SupportCenter from "../support/SupportCenter";
 
 /* ============================================================================
    ANIMATED REALISTIC FLAME ICON (from Royal Neon Preview)
@@ -225,7 +226,7 @@ export default function Dashboard({ user, onLogout }) {
   const { data: walletClient } = useWalletClient();
   const { switchChainAsync } = useSwitchChain();
   const memberPageStorageKey = `pg-member-active-page:${user?.userId || user?.id || user?.email || "session"}`;
-  const memberPages = ["Home", "GH Activity", "My Team", "PIN Shop", "Profile", "Pin Wallet"];
+  const memberPages = ["Home", "GH Activity", "My Team", "PIN Shop", "Profile", "Pin Wallet", "Help & Support"];
   const [page, setPage] = useState(() => {
     try {
       const savedPage = sessionStorage.getItem(memberPageStorageKey);
@@ -2746,6 +2747,9 @@ export default function Dashboard({ user, onLogout }) {
           </HaloShell>
         )}
 
+        {/* SUPPORT CENTER */}
+        {page === "Help & Support" && <SupportCenter user={user} />}
+
         {/* PROFILE PAGE */}
         {page === "Profile" && (
           <HaloShell halo="indigo-dominant" innerClassName="pg-rn-stack pg-rn-stack-lg">
@@ -3041,7 +3045,7 @@ export default function Dashboard({ user, onLogout }) {
             ))}
             <p className="pg-drawer-section-label">MORE</p>
             {[["settings", "Settings"], ["help", "Help & Support"], ["shield", "Privacy Policy"], ["help", "Terms & Conditions"]].map(([icon, label]) => (
-              <button type="button" className="pg-drawer-link" key={label} onClick={() => { setDrawerOpen(false); showToast(`${label} opened`, "indigo"); }}>
+              <button type="button" className="pg-drawer-link" key={label} onClick={() => { setDrawerOpen(false); if (label === "Help & Support") changePage("Help & Support"); else showToast(`${label} opened`, "indigo"); }}>
                 <Icon name={icon} size={17} />
                 <span>{label}</span>
                 <Icon name="arrow" size={14} />

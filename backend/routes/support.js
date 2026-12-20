@@ -1,0 +1,376 @@
+const express = require('express');
+const crypto = require('crypto');
+const { getAddress, verifyMessage } = require('ethers');
+const { pool } = require('../db');
+const { requireAuth, requireAdmin } = require('../auth');
+const storage = require('../services/supportStorage');
+const { rateLimit } = require('express-rate-limit');
+
+const member = express.Router();
+const admin = express.Router();
+const MAX_BYTES = 50 * 1024 * 1024;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const uploadLimiter = rateLimit({windowMs:60*60*1000,limit:20,standardHeaders:true,legacyHeaders:false,message:{success:false,message:'Too many upload requests. Please try again later.'}});
+const ticketLimiter = rateLimit({windowMs:60*60*1000,limit:5,standardHeaders:true,legacyHeaders:false,message:{success:false,message:'You have submitted several tickets recently. Please wait before creating another.'}});
+const walletProofLimiter = rateLimit({windowMs:60*60*1000,limit:10,standardHeaders:true,legacyHeaders:false,message:{success:false,message:'Too many wallet verification attempts. Please try again later.'}});
+const ALLOWED_TYPES = new Set(['image/jpeg','image/png','image/webp','image/gif','video/mp4','video/webm','video/quicktime']);
+const fail = (message, status=400) => Object.assign(new Error(message), { status });
+function walletAddress(value) {
+  try { return getAddress(String(value || '').trim()).toLowerCase(); }
+  catch { throw fail('Enter a valid EVM wallet address.'); }
+}
+function ticketCode() { return `PG-${new Date().toISOString().slice(0,10).replace(/-/g,'')}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`; }
+function ticketShape(row) {
+  return { id: row.id, ticketId: row.ticket_code, category: row.category, subject: row.subject, description: row.description,
+    status: row.status, priority: row.priority, createdAt: row.created_at, updatedAt: row.updated_at, closedAt: row.closed_at,
+    email: row.email, userId: row.user_code, fullName: row.full_name, oldWallet: row.old_wallet_address,
+    proposedWallet: row.proposed_wallet_address, walletVerified: Boolean(row.wallet_verified_at), walletVerifiedAt: row.wallet_verified_at, walletChangeType: row.wallet_change_type || 'NORMAL', workflowState: row.workflow_state || row.status, approvedAt: row.approved_at, approvedBy: row.approved_by, securityHoldAt: row.security_hold_at, newWalletVerifiedAt: row.new_wallet_verified_at, decision: row.decision, decisionReason: row.decision_reason };
+}
+async function ensureTicketOwner(client, ticketId, memberId) {
+  const r = await client.query('SELECT * FROM support_tickets WHERE id=$1::uuid AND member_id=$2::uuid', [ticketId, memberId]);
+  if (!r.rowCount) throw fail('Ticket not found.', 404);
+  return r.rows[0];
+}
+async function attachmentsForTicket(client, ticketId) {
+  const r = await client.query('SELECT id,file_name,content_type,size_bytes,created_at FROM support_attachments WHERE ticket_id=$1::uuid ORDER BY created_at', [ticketId]);
+  return r.rows.map(x => ({ id:x.id, fileName:x.file_name, contentType:x.content_type, sizeBytes:Number(x.size_bytes), createdAt:x.created_at }));
+}
+
+member.use(requireAuth);
+member.param('id',(req,res,next,value)=>UUID_RE.test(String(value))?next():res.status(400).json({success:false,message:'Invalid resource ID.'}));
+member.get('/profile', async (req,res,next) => {
+  try { const r=await pool.query("SELECT email,user_code,full_name,verified_wallet_address FROM members WHERE id=$1::uuid AND status='active'",[req.auth.sub]); if(!r.rowCount)return res.status(404).json({success:false,message:'Member account not found.'}); res.json({success:true,profile:{email:r.rows[0].email,userId:r.rows[0].user_code,fullName:r.rows[0].full_name,walletAddress:r.rows[0].verified_wallet_address||''}}); }
+  catch(e){next(e);}
+});
+member.get('/tickets', async(req,res,next)=>{
+  try { const r=await pool.query(`SELECT t.*,m.email,m.user_code,m.full_name FROM support_tickets t JOIN members m ON m.id=t.member_id WHERE t.member_id=$1::uuid ORDER BY t.created_at DESC LIMIT 100`,[req.auth.sub]); res.json({success:true,tickets:r.rows.map(ticketShape)}); }
+  catch(e){next(e);}
+});
+member.post('/uploads', uploadLimiter, async(req,res,next)=>{
+  try {
+    const name=String(req.body?.fileName||'').trim().slice(0,180), type=String(req.body?.contentType||'').toLowerCase(), size=Number(req.body?.sizeBytes);
+    if(!name || !ALLOWED_TYPES.has(type) || !Number.isSafeInteger(size) || size<=0 || size>MAX_BYTES) throw fail('Upload must be an image or video no larger than 50 MB.');
+    const id=crypto.randomUUID(), key=`support/${req.auth.sub}/${id}`;
+    const url=storage.presign('PUT',key,900,type);
+    await pool.query(`INSERT INTO support_upload_intents(id,member_id,object_key,file_name,content_type,size_bytes,expires_at) VALUES($1::uuid,$2::uuid,$3,$4,$5,$6::bigint,NOW()+INTERVAL '15 minutes')`,[id,req.auth.sub,key,name,type,size]);
+    res.status(201).json({success:true,upload:{id,url,method:'PUT',headers:{'Content-Type':type},expiresIn:900}});
+  } catch(e){next(e);}
+});
+member.post('/tickets', ticketLimiter, async(req,res,next)=>{
+  const client=await pool.connect();
+  try {
+    const subject=String(req.body?.subject||'').trim(), description=String(req.body?.description||'').trim();
+    const category=req.body?.category==='WALLET_CHANGE'?'WALLET_CHANGE':'GENERAL';
+    const changeType=String(req.body?.walletChangeType||'NORMAL').toUpperCase()==='COMPROMISED'?'COMPROMISED':'NORMAL';
+    const ids=Array.isArray(req.body?.uploadIds)?[...new Set(req.body.uploadIds.map(String))]:[];
+    if(ids.some(id=>!UUID_RE.test(id)))throw fail('Invalid attachment upload reference.');
+    if(subject.length<4||subject.length>140||description.length<10||description.length>5000) throw fail('Subject must be 4–140 characters and description 10–5,000 characters.');
+    if(ids.length>5) throw fail('You can attach up to 5 files per ticket.');
+    await client.query('BEGIN');
+    const memberRow=await client.query("SELECT id,email,verified_wallet_address FROM members WHERE id=$1::uuid AND status='active' FOR UPDATE",[req.auth.sub]);
+    if(!memberRow.rowCount) throw fail('Active member account required.',403);
+    let oldWallet=null, proposedWallet=null, status='OPEN';
+    if(category==='WALLET_CHANGE') {
+      if(!memberRow.rows[0].verified_wallet_address) throw fail('This account does not have a currently linked wallet to replace.',409);
+      proposedWallet=walletAddress(req.body?.proposedWallet);
+      oldWallet=String(memberRow.rows[0].verified_wallet_address).toLowerCase();
+      if(proposedWallet===oldWallet) throw fail('The replacement wallet must be different from the current wallet.');
+      const assigned=await client.query('SELECT id FROM members WHERE LOWER(verified_wallet_address)=LOWER($1) AND id<>$2::uuid LIMIT 1',[proposedWallet,req.auth.sub]);
+      if(assigned.rowCount) throw fail('This wallet is already linked to another PEERGOLD account.',409);
+      status='OPEN';
+    }
+    const ticketId=crypto.randomUUID(), code=ticketCode();
+    const ticket=await client.query(`INSERT INTO support_tickets(id,ticket_code,member_id,category,subject,description,status,old_wallet_address,proposed_wallet_address,wallet_change_type,workflow_state,priority)
+      VALUES($1::uuid,$2,$3::uuid,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,[ticketId,code,req.auth.sub,category,subject,description,status,oldWallet,proposedWallet,changeType,category==='WALLET_CHANGE'?'REQUEST_SUBMITTED':'GENERAL',changeType==='COMPROMISED'?'URGENT':'NORMAL']);
+    const uploads=ids.length?await client.query(`SELECT * FROM support_upload_intents WHERE id=ANY($1::uuid[]) AND member_id=$2::uuid AND used_at IS NULL AND expires_at>NOW() FOR UPDATE`,[ids,req.auth.sub]):{rows:[]};
+    if(uploads.rows.length!==ids.length) throw fail('One or more uploaded files are invalid or expired. Please upload them again.',409);
+    if(category==='WALLET_CHANGE'&&!uploads.rows.some(x=>String(x.content_type||'').startsWith('video/'))) throw fail('Wallet-change requests require a face video showing the identity document held in hand.',422);
+    const total=uploads.rows.reduce((n,x)=>n+Number(x.size_bytes),0);
+    if(total>MAX_BYTES) throw fail('Total attachments cannot exceed 50 MB.');
+    for(const upload of uploads.rows) {
+      const found=await storage.headObject(upload.object_key);
+      if(!found || found.size!==Number(upload.size_bytes) || (found.contentType && found.contentType.toLowerCase()!==String(upload.content_type).toLowerCase())) throw fail(`Attachment ${upload.file_name} was not uploaded completely or its content type does not match.`,422);
+      await client.query(`INSERT INTO support_attachments(ticket_id,upload_intent_id,object_key,file_name,content_type,size_bytes) VALUES($1::uuid,$2::uuid,$3,$4,$5,$6::bigint)`,[ticketId,upload.id,upload.object_key,upload.file_name,upload.content_type,upload.size_bytes]);
+      await client.query('UPDATE support_upload_intents SET used_at=NOW() WHERE id=$1::uuid',[upload.id]);
+    }
+    await client.query(`INSERT INTO support_messages(ticket_id,sender_type,sender_id,message) VALUES($1::uuid,'MEMBER',$2::uuid,$3)`,[ticketId,req.auth.sub,description]);
+    if(category==='WALLET_CHANGE'){
+      await client.query(`INSERT INTO wallet_change_events(ticket_id,actor_type,actor_id,event_key,event_note,metadata)
+        VALUES($1::uuid,'MEMBER',$2::uuid,'REQUEST_SUBMITTED','Member submitted wallet replacement request',$3::jsonb)`,
+        [ticketId,req.auth.sub,JSON.stringify({walletChangeType:changeType,proposedWallet})]);
+    }
+    await client.query('COMMIT');
+    res.status(201).json({success:true,ticket:ticketShape({...ticket.rows[0],email:memberRow.rows[0].email}),message:category==='WALLET_CHANGE'?'Wallet-change request submitted. It is now awaiting identity and security review by an administrator. Do not sign the replacement wallet until admin approval.':'Support ticket submitted successfully.'});
+  } catch(e){await client.query('ROLLBACK').catch(()=>{});next(e);} finally{client.release();}
+});
+member.post('/tickets/:id/wallet-challenge', walletProofLimiter, async(req,res,next)=>{
+  try {
+    const address=walletAddress(req.body?.address);
+    const ticket=await pool.query(`SELECT t.id,t.ticket_code,t.member_id,t.proposed_wallet_address,t.status,t.approved_by,m.email FROM support_tickets t JOIN members m ON m.id=t.member_id WHERE t.id=$1::uuid AND t.member_id=$2::uuid AND t.category='WALLET_CHANGE'`,[req.params.id,req.auth.sub]);
+    if(!ticket.rowCount) throw fail('Wallet-change ticket not found.',404);
+    const row=ticket.rows[0];
+    if(row.status!=='AWAITING_NEW_WALLET_VERIFICATION' || address!==String(row.proposed_wallet_address).toLowerCase()) throw fail('The connected wallet does not match this ticket or the ticket is no longer awaiting verification.',409);
+    const id=crypto.randomUUID(), nonce=crypto.randomBytes(24).toString('hex'), expires=new Date(Date.now()+5*60*1000);
+    const origin=String(req.headers.origin||process.env.APP_ORIGIN||'PEERGOLD').replace(/[\r\n]/g,'');
+    const message=['PEERGOLD Wallet Change Ownership Verification','',`Ticket: ${row.ticket_code}`,`Account: ${req.auth.sub}`,`Wallet: ${address}`,'Chain ID: 97',`Challenge: ${id}`,`Nonce: ${nonce}`,`Expires At: ${expires.toISOString()}`,`Origin: ${origin}`,'','Sign this message only to prove control of the proposed replacement wallet. It does not authorize a transfer.'].join('\n');
+    await pool.query(`INSERT INTO support_wallet_change_challenges(id,ticket_id,member_id,wallet_address,message,expires_at) VALUES($1::uuid,$2::uuid,$3::uuid,$4,$5,$6)`,[id,row.id,req.auth.sub,address,message,expires]);
+    await pool.query(`INSERT INTO wallet_change_events(ticket_id,actor_type,actor_id,event_key,event_note,metadata) VALUES($1::uuid,'MEMBER',$2::uuid,'NEW_WALLET_CONNECTED','Member connected the exact admin-approved replacement wallet',$3::jsonb)`,[row.id,req.auth.sub,JSON.stringify({walletAddress:address,challengeId:id})]);
+    res.status(201).json({success:true,challengeId:id,message,expiresAt:expires});
+  } catch(e){next(e);}
+});
+member.post('/tickets/:id/wallet-verify', walletProofLimiter, async(req,res,next)=>{
+  const client=await pool.connect();
+  try {
+    const challengeId=String(req.body?.challengeId||''), signature=String(req.body?.signature||'');
+    if(!UUID_RE.test(challengeId))throw fail('Invalid wallet verification challenge.');
+    if(!/^0x[0-9a-fA-F]{130}$/.test(signature)) throw fail('A valid wallet signature is required.');
+    await client.query('BEGIN');
+    const q=await client.query(`SELECT c.*,t.status,t.proposed_wallet_address,t.ticket_code,t.old_wallet_address,t.member_id,t.approved_by
+      FROM support_wallet_change_challenges c JOIN support_tickets t ON t.id=c.ticket_id
+      WHERE c.id=$1::uuid AND c.ticket_id=$2::uuid AND c.member_id=$3::uuid FOR UPDATE OF c,t`,[challengeId,req.params.id,req.auth.sub]);
+    const c=q.rows[0];
+    if(!c||c.consumed_at||new Date(c.expires_at).getTime()<=Date.now()||c.status!=='AWAITING_NEW_WALLET_VERIFICATION'||String(c.proposed_wallet_address).toLowerCase()!==String(c.wallet_address).toLowerCase()) throw fail('Wallet verification challenge is invalid, expired or already used.',409);
+    let recovered=''; try{recovered=verifyMessage(c.message,signature).toLowerCase();}catch{}
+    if(recovered!==String(c.wallet_address).toLowerCase()) throw fail('The signature does not match the proposed replacement wallet.',422);
+    await client.query(`INSERT INTO wallet_change_events(ticket_id,actor_type,actor_id,event_key,event_note,metadata) VALUES($1::uuid,'MEMBER',$2::uuid,'CHALLENGE_SIGNED','Member signed the one-time replacement-wallet ownership challenge',$3::jsonb)`,[req.params.id,req.auth.sub,JSON.stringify({challengeId,walletAddress:c.wallet_address})]);
+    const dup=await client.query('SELECT id FROM members WHERE LOWER(verified_wallet_address)=LOWER($1) AND id<>$2::uuid LIMIT 1',[c.wallet_address,req.auth.sub]);
+    if(dup.rowCount)throw fail('The replacement wallet is already assigned to another member.',409);
+    const member=await client.query("SELECT verified_wallet_address,peergold_account_address FROM members WHERE id=$1::uuid AND status='active' FOR UPDATE",[req.auth.sub]);
+    if(!member.rowCount||String(member.rows[0].verified_wallet_address||'').toLowerCase()!==String(c.old_wallet_address||'').toLowerCase())throw fail('The original wallet mapping changed during review. Contact an administrator.',409);
+    await client.query('UPDATE support_wallet_change_challenges SET consumed_at=NOW() WHERE id=$1::uuid',[challengeId]);
+    await client.query(`INSERT INTO wallet_migration_audit(ticket_id,member_id,old_wallet_address,new_wallet_address,previous_peergold_account_address,approved_by,details)
+      VALUES($1::uuid,$2::uuid,$3,$4,$5,$6,$7::jsonb)`,
+      [req.params.id,req.auth.sub,c.old_wallet_address,c.wallet_address,member.rows[0].peergold_account_address||null,c.approved_by||'admin-approved',JSON.stringify({verifiedByMember:true,challengeId})]);
+    await client.query(`UPDATE members SET verified_wallet_address=$1,peergold_account_address=NULL,updated_at=NOW() WHERE id=$2::uuid`,[c.wallet_address,req.auth.sub]);
+    await client.query(`UPDATE support_tickets SET status='CLOSED',workflow_state='COMPLETED',new_wallet_verified_at=NOW(),wallet_verified_at=NOW(),closed_at=NOW(),closed_by='SYSTEM',updated_at=NOW() WHERE id=$1::uuid`,[req.params.id]);
+    await client.query(`INSERT INTO wallet_change_events(ticket_id,actor_type,actor_id,event_key,event_note,metadata)
+      VALUES($1::uuid,'MEMBER',$2::uuid,'NEW_WALLET_VERIFIED','Replacement wallet ownership signature verified and migration completed',$3::jsonb)`,
+      [req.params.id,req.auth.sub,JSON.stringify({walletAddress:c.wallet_address,challengeId})]);
+    await client.query(`INSERT INTO support_messages(ticket_id,sender_type,sender_id,message) VALUES($1::uuid,'SYSTEM',NULL,'Replacement wallet ownership verified. The wallet migration is complete.')`,[req.params.id]);
+    await client.query('COMMIT');
+    res.json({success:true,message:'Replacement wallet verified and activated for your existing PEERGOLD User ID.'});
+  }catch(e){await client.query('ROLLBACK').catch(()=>{});if(e.code==='23505')return res.status(409).json({success:false,message:'The replacement wallet is already linked to another account.'});next(e);}finally{client.release();}
+});
+member.get('/tickets/:id', async(req,res,next)=>{
+  try {
+    const q=await pool.query(`SELECT t.*,m.email,m.user_code,m.full_name FROM support_tickets t JOIN members m ON m.id=t.member_id WHERE t.id=$1::uuid AND t.member_id=$2::uuid`,[req.params.id,req.auth.sub]);
+    if(!q.rowCount) throw fail('Ticket not found.',404);
+    const [messages,attachments]=await Promise.all([pool.query(`SELECT sender_type,message,created_at FROM support_messages WHERE ticket_id=$1::uuid ORDER BY created_at`,[req.params.id]),attachmentsForTicket(pool,req.params.id)]);
+    res.json({success:true,ticket:ticketShape(q.rows[0]),messages:messages.rows,attachments});
+  }catch(e){next(e);}
+});
+member.post('/tickets/:id/messages', async(req,res,next)=>{
+  try {
+    const message=String(req.body?.message||'').trim(); if(message.length<1||message.length>3000) throw fail('Message must be between 1 and 3,000 characters.');
+    const t=await pool.query("SELECT id,status FROM support_tickets WHERE id=$1::uuid AND member_id=$2::uuid",[req.params.id,req.auth.sub]);
+    if(!t.rowCount) throw fail('Ticket not found.',404); if(t.rows[0].status==='CLOSED') throw fail('This ticket is closed. Reopen it by contacting support.',409);
+    await pool.query(`INSERT INTO support_messages(ticket_id,sender_type,sender_id,message) VALUES($1::uuid,'MEMBER',$2::uuid,$3)`,[req.params.id,req.auth.sub,message]);
+    await pool.query(`UPDATE support_tickets SET updated_at=NOW(),status=CASE WHEN status='AWAITING_MEMBER_INFORMATION' THEN 'IN_PROGRESS' ELSE status END,
+      workflow_state=CASE WHEN workflow_state='AWAITING_MEMBER_INFORMATION' THEN 'IDENTITY_REVIEW' ELSE workflow_state END WHERE id=$1::uuid`,[req.params.id]);
+    await pool.query(`INSERT INTO wallet_change_events(ticket_id,actor_type,actor_id,event_key,event_note) SELECT id,'MEMBER',$2::uuid,'MEMBER_INFORMATION_SUBMITTED','Member submitted additional information' FROM support_tickets WHERE id=$1::uuid AND category='WALLET_CHANGE' AND workflow_state='IDENTITY_REVIEW'`,[req.params.id,req.auth.sub]);
+    res.status(201).json({success:true,message:'Reply sent.'});
+  }catch(e){next(e);}
+});
+member.get('/attachments/:id/url', async(req,res,next)=>{
+  try {
+    const q=await pool.query(`SELECT a.object_key FROM support_attachments a JOIN support_tickets t ON t.id=a.ticket_id WHERE a.id=$1::uuid AND t.member_id=$2::uuid`,[req.params.id,req.auth.sub]);
+    if(!q.rowCount) throw fail('Attachment not found.',404);
+    res.json({success:true,url:storage.presign('GET',q.rows[0].object_key,300)});
+  }catch(e){next(e);}
+});
+
+async function requireSupportDepartment(req,res,next){
+  try {
+    if(req.auth.role==='admin'||req.auth.role==='master_admin')return next();
+    const r=await pool.query("SELECT departments,status FROM admin_accounts WHERE id=$1::uuid",[req.auth.sub]);
+    if(!r.rowCount||r.rows[0].status!=='active')return res.status(403).json({success:false,message:'Admin account is disabled or unavailable.'});
+    if(!r.rows[0].departments.includes('support'))return res.status(403).json({success:false,message:'You do not have Support Center permission.'});
+    next();
+  }catch(e){next(e);}
+}
+admin.use(requireAuth,requireAdmin,requireSupportDepartment);
+admin.param('id',(req,res,next,value)=>UUID_RE.test(String(value))?next():res.status(400).json({success:false,message:'Invalid resource ID.'}));
+admin.get('/tickets',async(req,res,next)=>{
+  try {
+    const status=String(req.query.status||'').toUpperCase(), search=String(req.query.search||'').trim().slice(0,120);
+    const values=[],where=["t.category='GENERAL'"];
+    if(['OPEN','IN_PROGRESS','CLOSED','PENDING_WALLET_VERIFICATION'].includes(status)){values.push(status);where.push(`t.status=$${values.length}`);}
+    if(search){values.push(`%${search}%`);where.push(`(t.ticket_code ILIKE $${values.length} OR t.subject ILIKE $${values.length} OR m.email ILIKE $${values.length} OR m.user_code ILIKE $${values.length})`);}
+    const q=await pool.query(`SELECT t.*,m.email,m.user_code,m.full_name FROM support_tickets t JOIN members m ON m.id=t.member_id ${where.length?'WHERE '+where.join(' AND '):''} ORDER BY CASE t.status WHEN 'OPEN' THEN 0 WHEN 'PENDING_WALLET_VERIFICATION' THEN 1 WHEN 'IN_PROGRESS' THEN 2 ELSE 3 END,t.updated_at DESC LIMIT 500`,values);
+    const counts=await pool.query(`SELECT COUNT(*)::int total,COUNT(*) FILTER(WHERE status='OPEN')::int open,COUNT(*) FILTER(WHERE status='IN_PROGRESS')::int in_progress,COUNT(*) FILTER(WHERE status='CLOSED')::int closed,0::int wallet_changes FROM support_tickets WHERE category='GENERAL'`);
+    res.json({success:true,tickets:q.rows.map(ticketShape),counts:counts.rows[0]});
+  }catch(e){next(e);}
+});
+admin.get('/tickets/:id',async(req,res,next)=>{
+  try {
+    const q=await pool.query(`SELECT t.*,m.email,m.user_code,m.full_name FROM support_tickets t JOIN members m ON m.id=t.member_id WHERE t.id=$1::uuid`,[req.params.id]);
+    if(!q.rowCount)throw fail('Ticket not found.',404);
+    const [messages,attachments]=await Promise.all([pool.query(`SELECT sender_type,sender_id,sender_label,message,created_at FROM support_messages WHERE ticket_id=$1::uuid ORDER BY created_at`,[req.params.id]),attachmentsForTicket(pool,req.params.id)]);
+    res.json({success:true,ticket:ticketShape(q.rows[0]),messages:messages.rows,attachments});
+  }catch(e){next(e);}
+});
+admin.patch('/tickets/:id/priority',async(req,res,next)=>{
+  try {
+    const priority=String(req.body?.priority||'').toUpperCase();
+    if(!['LOW','NORMAL','HIGH','URGENT'].includes(priority))throw fail('Invalid ticket priority.');
+    const q=await pool.query('UPDATE support_tickets SET priority=$1,updated_at=NOW() WHERE id=$2::uuid RETURNING id,priority',[priority,req.params.id]);
+    if(!q.rowCount)throw fail('Ticket not found.',404);
+    await pool.query(`INSERT INTO admin_audit_log(actor_email,action,details) VALUES($1,'SUPPORT_TICKET_PRIORITY_CHANGED',$2::jsonb)`,[req.auth.email,JSON.stringify({ticketId:req.params.id,priority})]);
+    res.json({success:true,priority});
+  }catch(e){next(e);}
+});
+admin.post('/tickets/:id/messages',async(req,res,next)=>{
+  try {
+    const message=String(req.body?.message||'').trim(); if(message.length<1||message.length>3000)throw fail('Reply must be between 1 and 3,000 characters.');
+    const q=await pool.query('SELECT id FROM support_tickets WHERE id=$1::uuid',[req.params.id]);if(!q.rowCount)throw fail('Ticket not found.',404);
+    const adminId=UUID_RE.test(String(req.auth.sub||''))?req.auth.sub:null;
+    await pool.query(`INSERT INTO support_messages(ticket_id,sender_type,sender_id,sender_label,message) VALUES($1::uuid,'ADMIN',$2::uuid,$3,$4)`,[req.params.id,adminId,req.auth.email,message]);
+    await pool.query("UPDATE support_tickets SET updated_at=NOW(),status=CASE WHEN status='OPEN' THEN 'IN_PROGRESS' ELSE status END WHERE id=$1::uuid",[req.params.id]);
+    await pool.query(`INSERT INTO admin_audit_log(actor_email,action,details) VALUES($1,'SUPPORT_TICKET_REPLIED',$2::jsonb)`,[req.auth.email,JSON.stringify({ticketId:req.params.id})]);
+    res.status(201).json({success:true,message:'Reply sent.'});
+  }catch(e){next(e);}
+});
+admin.patch('/tickets/:id/status',async(req,res,next)=>{
+  try {
+    const status=String(req.body?.status||'').toUpperCase();if(!['OPEN','IN_PROGRESS','CLOSED'].includes(status))throw fail('Invalid ticket status.');
+    const q=await pool.query(`UPDATE support_tickets SET status=$1,closed_at=CASE WHEN $1='CLOSED' THEN COALESCE(closed_at,NOW()) ELSE NULL END,updated_at=NOW(),closed_by=CASE WHEN $1='CLOSED' THEN $2 ELSE NULL END WHERE id=$3::uuid AND status<>'PENDING_WALLET_VERIFICATION' RETURNING id,ticket_code,status,closed_at`,[status,req.auth.email,req.params.id]);
+    if(!q.rowCount)throw fail('Ticket not found or wallet ownership verification is still pending.',409);
+    await pool.query(`INSERT INTO admin_audit_log(actor_email,action,details) VALUES($1,'SUPPORT_TICKET_STATUS_CHANGED',$2::jsonb)`,[req.auth.email,JSON.stringify({ticketId:req.params.id,status})]);
+    res.json({success:true,ticket:q.rows[0]});
+  }catch(e){next(e);}
+});
+admin.post('/tickets/:id/wallet-decision',async(req,res)=>res.status(410).json({success:false,message:'Legacy wallet decision endpoint disabled. Use User Wallet Change System workflow.'}));
+
+// Dedicated User Wallet Change System endpoints. These remain under the existing
+// centralized Express/Vercel entry point and inherit Support department authorization.
+admin.get('/wallet-change', async(req,res,next)=>{
+  try{
+    const search=String(req.query.search||'').trim().slice(0,120);
+    const state=String(req.query.state||'').trim().toUpperCase();
+    const values=[],where=["t.category='WALLET_CHANGE'"];
+    if(state){values.push(state);where.push(`t.workflow_state=$${values.length}`);}
+    if(search){values.push(`%${search}%`);where.push(`(t.ticket_code ILIKE $${values.length} OR m.user_code ILIKE $${values.length} OR m.email ILIKE $${values.length} OR m.full_name ILIKE $${values.length} OR t.proposed_wallet_address ILIKE $${values.length})`);}
+    const q=await pool.query(`SELECT t.id,t.ticket_code,t.subject,t.status,t.priority,t.wallet_change_type,t.workflow_state,t.old_wallet_address,t.proposed_wallet_address,t.created_at,t.updated_at,t.approved_at,t.new_wallet_verified_at,m.user_code,m.full_name,m.email
+      FROM support_tickets t JOIN members m ON m.id=t.member_id WHERE ${where.join(' AND ')}
+      ORDER BY CASE WHEN t.wallet_change_type='COMPROMISED' THEN 0 ELSE 1 END,
+      CASE t.workflow_state WHEN 'REQUEST_SUBMITTED' THEN 0 WHEN 'IDENTITY_REVIEW' THEN 1 WHEN 'AWAITING_NEW_WALLET_VERIFICATION' THEN 2 ELSE 3 END,t.updated_at DESC LIMIT 500`,values);
+    const counts=await pool.query(`SELECT COUNT(*)::int total,
+      COUNT(*) FILTER(WHERE workflow_state IN ('REQUEST_SUBMITTED','IDENTITY_REVIEW','AWAITING_MEMBER_INFORMATION'))::int pending_review,
+      COUNT(*) FILTER(WHERE workflow_state='AWAITING_NEW_WALLET_VERIFICATION')::int awaiting_verification,
+      COUNT(*) FILTER(WHERE workflow_state='COMPLETED')::int completed,
+      COUNT(*) FILTER(WHERE wallet_change_type='COMPROMISED' AND workflow_state NOT IN ('COMPLETED','REJECTED','CANCELLED','EXPIRED'))::int compromised
+      FROM support_tickets WHERE category='WALLET_CHANGE'`);
+    res.json({success:true,requests:q.rows,counts:counts.rows[0]});
+  }catch(e){next(e);}
+});
+admin.get('/wallet-change/:id/status',async(req,res,next)=>{
+  try{
+    const q=await pool.query(`SELECT t.*,m.email,m.user_code,m.full_name FROM support_tickets t JOIN members m ON m.id=t.member_id WHERE t.id=$1::uuid AND t.category='WALLET_CHANGE'`,[req.params.id]);
+    if(!q.rowCount)throw fail('Wallet-change request not found.',404);
+    const events=await pool.query('SELECT actor_type,actor_id,actor_label,event_key,event_note,metadata,created_at FROM wallet_change_events WHERE ticket_id=$1::uuid ORDER BY created_at',[req.params.id]);
+    res.json({success:true,ticket:ticketShape(q.rows[0]),events:events.rows});
+  }catch(e){next(e);}
+});
+admin.get('/wallet-change/:id',async(req,res,next)=>{
+  try{
+    const q=await pool.query(`SELECT t.*,m.email,m.user_code,m.full_name,m.status AS member_status,m.created_at AS member_created_at,m.sponsor_code,m.referral_code,m.wallet_address,m.verified_wallet_address,m.peergold_account_address
+      FROM support_tickets t JOIN members m ON m.id=t.member_id WHERE t.id=$1::uuid AND t.category='WALLET_CHANGE'`,[req.params.id]);
+    if(!q.rowCount)throw fail('Wallet-change request not found.',404);
+    const t=q.rows[0], memberId=t.member_id;
+    const [messages,attachments,events,ph,gh,pins,income,withdrawals,transactions,team,support,walletAudit,helpLinks,pinOrders,pinTransfers,streaks,streakHistory]=await Promise.all([
+      pool.query('SELECT sender_type,sender_id,sender_label,message,created_at FROM support_messages WHERE ticket_id=$1::uuid ORDER BY created_at',[req.params.id]),
+      attachmentsForTicket(pool,req.params.id),
+      pool.query('SELECT actor_type,actor_id,actor_label,event_key,event_note,metadata,created_at FROM wallet_change_events WHERE ticket_id=$1::uuid ORDER BY created_at',[req.params.id]),
+      pool.query('SELECT id,amount,status,address,created_at,approved_at,metadata FROM ph_requests WHERE member_id=$1::uuid ORDER BY created_at DESC LIMIT 200',[memberId]),
+      pool.query('SELECT id,requested_amount,unmatched_balance,status,created_at,metadata FROM gh_requests WHERE member_id=$1::uuid ORDER BY created_at DESC LIMIT 200',[memberId]),
+      pool.query('SELECT id,quantity,amount,status,created_at,metadata FROM pin_purchases WHERE member_id=$1::uuid ORDER BY created_at DESC LIMIT 200',[memberId]),
+      pool.query('SELECT id,source_type,source_reference,amount,status,earned_at,claimed_at,metadata FROM member_income_ledger WHERE member_id=$1::uuid ORDER BY earned_at DESC LIMIT 300',[memberId]),
+      pool.query(`SELECT id,type,amount,status,created_at,metadata FROM transactions WHERE member_id=$1::uuid AND (type ILIKE '%withdraw%' OR metadata::text ILIKE '%withdraw%') ORDER BY created_at DESC LIMIT 200`,[memberId]),
+      pool.query('SELECT id,type,amount,status,created_at,metadata FROM transactions WHERE member_id=$1::uuid ORDER BY created_at DESC LIMIT 300',[memberId]),
+      pool.query(`WITH RECURSIVE team_tree AS (
+        SELECT m.id,m.user_code,m.referral_code,m.full_name,m.email,m.status,m.created_at,1 AS depth,ARRAY[m.id] AS path
+        FROM members m WHERE m.sponsor_code=$1
+        UNION ALL
+        SELECT m.id,m.user_code,m.referral_code,m.full_name,m.email,m.status,m.created_at,tt.depth+1,tt.path||m.id
+        FROM members m JOIN team_tree tt ON m.sponsor_code=tt.referral_code
+        WHERE tt.depth<20 AND NOT m.id=ANY(tt.path)
+      ) SELECT id,user_code,full_name,email,status,created_at,depth FROM team_tree ORDER BY depth,created_at DESC LIMIT 1000`,[t.referral_code]),
+      pool.query('SELECT id,ticket_code,category,subject,status,priority,created_at,updated_at FROM support_tickets WHERE member_id=$1::uuid ORDER BY created_at DESC LIMIT 100',[memberId]),
+      pool.query('SELECT old_wallet_address,new_wallet_address,approved_by,approved_at,details FROM wallet_migration_audit WHERE member_id=$1::uuid ORDER BY approved_at DESC',[memberId]),
+      pool.query(`SELECT hl.id,hl.ph_id,hl.gh_id,hl.amount,hl.status,hl.created_at,hl.updated_at FROM help_links hl JOIN ph_requests p ON p.id=hl.ph_id WHERE p.member_id=$1::uuid OR hl.sender_id=$1::uuid OR hl.receiver_id=$1::uuid ORDER BY hl.created_at DESC LIMIT 300`,[memberId])
+,
+      pool.query('SELECT id,quantity,total_amount,status,transaction_hash,practice_reference,created_at,metadata FROM pin_purchase_orders WHERE member_id=$1::uuid ORDER BY created_at DESC LIMIT 200',[memberId]),
+      pool.query('SELECT id,pin_id,sender_member_id,receiver_member_id,transfer_batch_id,transferred_at,status,metadata FROM pin_transfer_logs WHERE sender_member_id=$1::uuid OR receiver_member_id=$1::uuid ORDER BY transferred_at DESC LIMIT 300',[memberId]),
+      pool.query('SELECT id,daily_ph_commitment,successful_streak_count,completed_ph_count,status,started_at,updated_at,ended_at,restoration_lives_used,restoration_deadline_at FROM member_ph_streaks WHERE member_id=$1::uuid ORDER BY started_at DESC',[memberId]),
+      pool.query('SELECT event_type,streak_number,ph_quantity,ph_value,status,transaction_hash,details,created_at FROM member_ph_streak_history WHERE member_id=$1::uuid ORDER BY created_at DESC LIMIT 300',[memberId])
+    ]);
+    res.json({success:true,ticket:ticketShape(t),member:{userId:t.user_code,name:t.full_name,email:t.email,status:t.member_status,joinedAt:t.member_created_at,sponsorId:t.sponsor_code,referralId:t.referral_code,currentWallet:t.verified_wallet_address||null,paymentWallet:t.wallet_address||null,peergoldAccountAddress:t.peergold_account_address||null},
+      messages:messages.rows,attachments,events:events.rows,history:{ph:ph.rows,gh:gh.rows,pins:pins.rows,income:income.rows,withdrawals:withdrawals.rows,transactions:transactions.rows,team:team.rows,support:support.rows,walletMigrations:walletAudit.rows,helpLinks:helpLinks.rows,pinOrders:pinOrders.rows,pinTransfers:pinTransfers.rows,streaks:streaks.rows,streakHistory:streakHistory.rows}});
+  }catch(e){next(e);}
+});
+admin.post('/wallet-change/:id/decision',async(req,res,next)=>{
+  const client=await pool.connect();
+  try{
+    const decision=String(req.body?.decision||'').toUpperCase(),reason=String(req.body?.reason||'').trim().slice(0,1000);
+    if(!['APPROVE','REJECT','REQUEST_INFO','START_REVIEW'].includes(decision))throw fail('Invalid wallet-change decision.');
+    if(decision!=='START_REVIEW'&&reason.length<5)throw fail('Provide a decision note of at least 5 characters.');
+    await client.query('BEGIN');
+    const q=await client.query(`SELECT t.*,m.email,m.verified_wallet_address FROM support_tickets t JOIN members m ON m.id=t.member_id
+      WHERE t.id=$1::uuid AND t.category='WALLET_CHANGE' FOR UPDATE OF t,m`,[req.params.id]);
+    const t=q.rows[0];if(!t)throw fail('Wallet-change request not found.',404);
+    if(!['REQUEST_SUBMITTED','IDENTITY_REVIEW','AWAITING_MEMBER_INFORMATION'].includes(t.workflow_state))throw fail('This request is not awaiting an admin decision.',409);
+    if(decision==='APPROVE'&&t.workflow_state!=='IDENTITY_REVIEW')throw fail('Start and complete identity review before approving this wallet change.',409);
+    if(decision==='START_REVIEW'){
+      await client.query(`UPDATE support_tickets SET status='IN_PROGRESS',workflow_state='IDENTITY_REVIEW',updated_at=NOW() WHERE id=$1::uuid`,[req.params.id]);
+      await client.query(`INSERT INTO wallet_change_events(ticket_id,actor_type,actor_id,actor_label,event_key,event_note) VALUES($1::uuid,'ADMIN',$2::uuid,$3,'IDENTITY_REVIEW_STARTED','Admin started identity and security review')`,
+        [req.params.id,UUID_RE.test(String(req.auth.sub||''))?req.auth.sub:null,req.auth.email]);
+    }else if(decision==='APPROVE'){
+      if(!t.security_hold_at && String(t.verified_wallet_address||'').toLowerCase()!==String(t.old_wallet_address||'').toLowerCase())throw fail('The registered wallet changed since request submission. Investigate before approval.',409);
+      const duplicate=await client.query('SELECT id FROM members WHERE LOWER(verified_wallet_address)=LOWER($1) AND id<>$2::uuid LIMIT 1',[t.proposed_wallet_address,t.member_id]);
+      if(duplicate.rowCount)throw fail('The proposed wallet is already assigned to another member.',409);
+      await client.query(`UPDATE members SET verified_wallet_address=NULL,peergold_account_address=NULL,updated_at=NOW() WHERE id=$1::uuid`,[t.member_id]);
+      await client.query(`UPDATE support_tickets SET status='AWAITING_NEW_WALLET_VERIFICATION',workflow_state='AWAITING_NEW_WALLET_VERIFICATION',approved_by=$1,approved_at=NOW(),decision='APPROVED',decision_reason=$2,updated_at=NOW() WHERE id=$3::uuid`,[req.auth.email,reason,req.params.id]);
+      await client.query(`INSERT INTO support_messages(ticket_id,sender_type,sender_id,message) VALUES($1::uuid,'SYSTEM',NULL,$2)`,[req.params.id,'Admin approved the wallet replacement. The old wallet authorization has been restricted. Connect and verify only the exact approved replacement wallet.']);
+      await client.query(`INSERT INTO wallet_change_events(ticket_id,actor_type,actor_label,event_key,event_note) VALUES
+        ($1::uuid,'SYSTEM','PEERGOLD','OLD_WALLET_RESTRICTED','Old wallet removed from active whitelist and wallet authorization restricted'),
+        ($1::uuid,'SYSTEM','PEERGOLD','MEMBER_NOTIFIED','Member notified that the approved replacement wallet is ready for ownership verification')`,[req.params.id]);
+    }else if(decision==='REJECT'){
+      await client.query(`UPDATE support_tickets SET status='CLOSED',workflow_state='REJECTED',closed_at=NOW(),closed_by=$1,decision='REJECTED',decision_reason=$2,updated_at=NOW() WHERE id=$3::uuid`,[req.auth.email,reason,req.params.id]);
+      await client.query(`INSERT INTO support_messages(ticket_id,sender_type,sender_id,message) VALUES($1::uuid,'SYSTEM',NULL,$2)`,[req.params.id,`Wallet replacement request rejected: ${reason}`]);
+    }else{
+      await client.query(`UPDATE support_tickets SET status='AWAITING_MEMBER_INFORMATION',workflow_state='AWAITING_MEMBER_INFORMATION',decision_reason=$1,updated_at=NOW() WHERE id=$2::uuid`,[reason,req.params.id]);
+      await client.query(`INSERT INTO support_messages(ticket_id,sender_type,sender_id,sender_label,message) VALUES($1::uuid,'ADMIN',$2::uuid,$3,$4)`,[req.params.id,UUID_RE.test(String(req.auth.sub||''))?req.auth.sub:null,req.auth.email,`Additional information required: ${reason}`]);
+    }
+    if(decision!=='START_REVIEW'){
+      const eventKey=decision==='APPROVE'?'ADMIN_APPROVED':decision==='REJECT'?'ADMIN_REJECTED':'MORE_INFORMATION_REQUESTED';
+      await client.query(`INSERT INTO wallet_change_events(ticket_id,actor_type,actor_id,actor_label,event_key,event_note,metadata) VALUES($1::uuid,'ADMIN',$2::uuid,$3,$4,$5,$6::jsonb)`,
+        [req.params.id,UUID_RE.test(String(req.auth.sub||''))?req.auth.sub:null,req.auth.email,eventKey,reason,JSON.stringify({decision})]);
+    }
+    await client.query(`INSERT INTO admin_audit_log(actor_email,action,target_email,details) VALUES($1,$2,$3,$4::jsonb)`,
+      [req.auth.email,`WALLET_CHANGE_${decision}`,t.email,JSON.stringify({ticketId:req.params.id,memberId:t.member_id,oldWallet:t.old_wallet_address,newWallet:t.proposed_wallet_address,reason})]);
+    await client.query('COMMIT');
+    res.json({success:true,message:decision==='APPROVE'?'Approved. The old wallet is restricted; the member must verify the new wallet before migration completes.':decision==='REJECT'?'Wallet-change request rejected.':decision==='START_REVIEW'?'Identity and security review started.':'Additional information requested from the member.'});
+  }catch(e){await client.query('ROLLBACK').catch(()=>{});if(e.code==='23505')return res.status(409).json({success:false,message:'Wallet mapping conflict. Refresh the request and investigate before retrying.'});next(e);}finally{client.release();}
+});
+admin.post('/wallet-change/:id/security-hold',async(req,res,next)=>{
+  const client=await pool.connect();
+  try{
+    const reason=String(req.body?.reason||'').trim().slice(0,1000);if(reason.length<5)throw fail('A security-hold reason is required.');
+    await client.query('BEGIN');
+    const q=await client.query(`SELECT t.*,m.verified_wallet_address FROM support_tickets t JOIN members m ON m.id=t.member_id WHERE t.id=$1::uuid AND t.category='WALLET_CHANGE' FOR UPDATE OF t,m`,[req.params.id]);
+    const t=q.rows[0];if(!t)throw fail('Wallet-change request not found.',404);
+    if(t.wallet_change_type!=='COMPROMISED')throw fail('Security hold is only available for compromised-wallet requests.',409);
+    if(!t.security_hold_at){
+      await client.query(`UPDATE members SET verified_wallet_address=NULL,peergold_account_address=NULL,updated_at=NOW() WHERE id=$1::uuid`,[t.member_id]);
+      await client.query(`UPDATE support_tickets SET security_hold_at=NOW(),workflow_state='IDENTITY_REVIEW',status='IN_PROGRESS',updated_at=NOW() WHERE id=$1::uuid`,[req.params.id]);
+      await client.query(`INSERT INTO wallet_change_events(ticket_id,actor_type,actor_id,actor_label,event_key,event_note) VALUES($1::uuid,'ADMIN',$2::uuid,$3,'SECURITY_HOLD_APPLIED',$4)`,
+        [req.params.id,UUID_RE.test(String(req.auth.sub||''))?req.auth.sub:null,req.auth.email,reason]);
+    }
+    await client.query('COMMIT');res.json({success:true,message:'Security hold applied. Wallet-based authorization is disabled pending recovery.'});
+  }catch(e){await client.query('ROLLBACK').catch(()=>{});next(e);}finally{client.release();}
+});
+
+admin.get('/attachments/:id/url',async(req,res,next)=>{
+  try {const q=await pool.query('SELECT object_key FROM support_attachments WHERE id=$1::uuid',[req.params.id]);if(!q.rowCount)throw fail('Attachment not found.',404);res.json({success:true,url:storage.presign('GET',q.rows[0].object_key,300)});}catch(e){next(e);}
+});
+module.exports={member,admin};

@@ -18,6 +18,7 @@ const authRoutes = require("./routes/auth");
 const adminRoutes = require("./routes/admin");
 const memberRoutes = require("./routes/member");
 const walletRoutes = require("./routes/wallet");
+const supportRoutes = require("./routes/support");
 const { requireAuth } = require("./auth");
 
 const app = express();
@@ -70,6 +71,8 @@ app.use("/api/auth", authRoutes);
 app.use("/api/admin", adminRoutes);
 // Wallet linking must remain accessible before the member dashboard is unlocked.
 app.use("/api/wallet", walletRoutes);
+app.use("/api/support", supportRoutes.member);
+app.use("/api/admin/support", supportRoutes.admin);
 app.use("/api/member", memberRoutes);
 app.get("/api/member/me", requireAuth, async (req, res, next) => {
   try {

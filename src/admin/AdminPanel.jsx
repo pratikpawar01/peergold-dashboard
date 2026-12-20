@@ -4,6 +4,8 @@ import { Activity, ArrowDownRight, ArrowUpRight, Bell, CheckCircle2, ChevronDown
 import "./AdminPanel.css";
 import "./AdminPanel.system-tools.css";
 import LinkSwapWorkspace from "./LinkSwapWorkspace";
+import SupportWorkspace from "./SupportWorkspace";
+import UserWalletChangeWorkspace from "./UserWalletChangeWorkspace";
 
 const IS_DEV = import.meta.env.DEV;
 const DEMO_EMAIL = "admin@peergold.test";
@@ -33,8 +35,8 @@ export default function AdminPanel() {
       "Overview": "reports", "User Management": "members", "User Income Details": "reports", "Streak Data": "reports",
       "PIN Management": "pin_management", "Pin Wallet Management": "pin_management",
       "System ID & Wallet": "system_wallet", "PH History": "ph_requests",
-      "Link Swap Management": "link_swap", "Treasury": "treasury", "GH Management": "treasury",
-      "Admin Roles Workspace": "admin_roles", "System Settings": "system_settings"
+      "Link Swap Management": "link_swap", "User Wallet Change System": "support", "Treasury": "treasury", "GH Management": "treasury",
+      "Admin Roles Workspace": "admin_roles", "System Settings": "system_settings", "Support Center": "support"
     };
     return Boolean(access[candidate] && (master || currentAdmin.departments?.includes(access[candidate])));
   };
@@ -89,7 +91,7 @@ export default function AdminPanel() {
     if (!adminPageAllowed(page, admin)) {
       const order = [
         ["reports", "Overview"], ["members", "User Management"], ["pin_management", "PIN Management"],
-        ["ph_requests", "PH History"], ["link_swap", "Link Swap Management"],
+        ["ph_requests", "PH History"], ["link_swap", "Link Swap Management"], ["support", "Support Center"],
         ["system_wallet", "System ID & Wallet"], ["treasury", "Treasury"], ["system_settings", "System Settings"]
       ];
       const first = order.find(([key]) => admin.departments?.includes(key));
@@ -196,6 +198,8 @@ export default function AdminPanel() {
     { name: "System ID & Wallet", icon: Wallet, department: "system_wallet" },
     { name: "PH History", icon: Activity, department: "ph_requests" },
     { name: "Link Swap Management", icon: ArrowLeftRight, department: "link_swap" },
+    { name: "Support Center", icon: Bell, department: "support" },
+    { name: "User Wallet Change System", icon: ShieldCheck, department: "support" },
     { name: "Treasury", icon: Landmark, department: "treasury" },
     { name: "GH Management", icon: ArrowLeftRight, department: "treasury" },
     { name: "Admin Roles Workspace", icon: UserPlus, department: "admin_roles", masterOnly: true },
@@ -260,6 +264,8 @@ export default function AdminPanel() {
         {page === "System ID & Wallet" && <SystemWalletWorkspace/>}
         {page === "PH History" && <PHHistoryWorkspace/>}
         {page === "Link Swap Management" && <LinkSwapWorkspace/>}
+        {page === "Support Center" && <SupportWorkspace/>}
+        {page === "User Wallet Change System" && <UserWalletChangeWorkspace/>}
         {page === "Streak Data" && <StreakDataWorkspace/>}
         {page === "Treasury" && <TreasuryWorkspace/>}
         {page === "GH Management" && <GHManagementWorkspace/>}
@@ -681,7 +687,7 @@ function EmptyState({ text }) {
 
 const DEPARTMENT_OPTIONS = [
   ["members", "User Management"], ["pin_management", "PIN Management"], ["ph_requests", "PH History"],
-  ["link_swap", "Link Swap Management"],
+  ["link_swap", "Link Swap Management"], ["support", "Support Center"],
   ["treasury", "Treasury"], ["reports", "Reports & Analytics"], ["system_settings", "System Settings"]
 ];
 

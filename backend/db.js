@@ -243,6 +243,118 @@ const SCHEMA_SQL = `
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
 
+      -- Member Support Center and admin-managed wallet recovery workflow.
+      CREATE TABLE IF NOT EXISTS support_tickets (
+        id UUID PRIMARY KEY,
+        ticket_code VARCHAR(40) NOT NULL UNIQUE,
+        member_id UUID NOT NULL REFERENCES members(id) ON DELETE RESTRICT,
+        category VARCHAR(24) NOT NULL DEFAULT 'GENERAL' CHECK (category IN ('GENERAL','WALLET_CHANGE')),
+        subject VARCHAR(140) NOT NULL,
+        description TEXT NOT NULL,
+        status VARCHAR(32) NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN','IN_PROGRESS','CLOSED','PENDING_WALLET_VERIFICATION')),
+        priority VARCHAR(16) NOT NULL DEFAULT 'NORMAL' CHECK (priority IN ('LOW','NORMAL','HIGH','URGENT')),
+        old_wallet_address VARCHAR(42),
+        proposed_wallet_address VARCHAR(42),
+        wallet_verified_at TIMESTAMPTZ,
+        decision VARCHAR(16) CHECK (decision IN ('APPROVED','REJECTED')),
+        decision_reason TEXT,
+        closed_at TIMESTAMPTZ,
+        closed_by VARCHAR(254),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        CHECK ((category <> 'WALLET_CHANGE') OR (old_wallet_address IS NOT NULL AND proposed_wallet_address IS NOT NULL))
+      );
+      CREATE INDEX IF NOT EXISTS support_tickets_member_created_idx ON support_tickets(member_id,created_at DESC);
+      CREATE INDEX IF NOT EXISTS support_tickets_status_updated_idx ON support_tickets(status,updated_at DESC);
+      CREATE INDEX IF NOT EXISTS support_tickets_category_created_idx ON support_tickets(category,created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS support_messages (
+        id BIGSERIAL PRIMARY KEY,
+        ticket_id UUID NOT NULL REFERENCES support_tickets(id) ON DELETE CASCADE,
+        sender_type VARCHAR(12) NOT NULL CHECK (sender_type IN ('MEMBER','ADMIN','SYSTEM')),
+        sender_id UUID,
+        sender_label VARCHAR(254),
+        message TEXT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      ALTER TABLE support_messages ADD COLUMN IF NOT EXISTS sender_label VARCHAR(254);
+      CREATE INDEX IF NOT EXISTS support_messages_ticket_created_idx ON support_messages(ticket_id,created_at);
+
+      CREATE TABLE IF NOT EXISTS support_upload_intents (
+        id UUID PRIMARY KEY,
+        member_id UUID NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+        object_key TEXT NOT NULL UNIQUE,
+        file_name VARCHAR(180) NOT NULL,
+        content_type VARCHAR(100) NOT NULL,
+        size_bytes BIGINT NOT NULL CHECK (size_bytes > 0 AND size_bytes <= 52428800),
+        expires_at TIMESTAMPTZ NOT NULL,
+        used_at TIMESTAMPTZ,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS support_upload_intents_member_idx ON support_upload_intents(member_id,created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS support_attachments (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        ticket_id UUID NOT NULL REFERENCES support_tickets(id) ON DELETE CASCADE,
+        upload_intent_id UUID NOT NULL UNIQUE REFERENCES support_upload_intents(id) ON DELETE RESTRICT,
+        object_key TEXT NOT NULL UNIQUE,
+        file_name VARCHAR(180) NOT NULL,
+        content_type VARCHAR(100) NOT NULL,
+        size_bytes BIGINT NOT NULL CHECK (size_bytes > 0 AND size_bytes <= 52428800),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS support_attachments_ticket_idx ON support_attachments(ticket_id,created_at);
+
+      CREATE TABLE IF NOT EXISTS support_wallet_change_challenges (
+        id UUID PRIMARY KEY,
+        ticket_id UUID NOT NULL REFERENCES support_tickets(id) ON DELETE CASCADE,
+        member_id UUID NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+        wallet_address VARCHAR(42) NOT NULL,
+        message TEXT NOT NULL,
+        expires_at TIMESTAMPTZ NOT NULL,
+        consumed_at TIMESTAMPTZ,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS support_wallet_challenges_ticket_idx ON support_wallet_change_challenges(ticket_id,created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS wallet_migration_audit (
+        id BIGSERIAL PRIMARY KEY,
+        ticket_id UUID NOT NULL UNIQUE REFERENCES support_tickets(id) ON DELETE RESTRICT,
+        member_id UUID NOT NULL REFERENCES members(id) ON DELETE RESTRICT,
+        old_wallet_address VARCHAR(42) NOT NULL,
+        new_wallet_address VARCHAR(42) NOT NULL,
+        previous_peergold_account_address VARCHAR(42),
+        approved_by VARCHAR(254) NOT NULL,
+        approved_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        details JSONB NOT NULL DEFAULT '{}'::jsonb
+      );
+      CREATE INDEX IF NOT EXISTS wallet_migration_audit_member_idx ON wallet_migration_audit(member_id,approved_at DESC);
+
+      -- Dedicated wallet replacement workflow v2: approval precedes ownership proof.
+      ALTER TABLE support_tickets DROP CONSTRAINT IF EXISTS support_tickets_status_check;
+      ALTER TABLE support_tickets ADD CONSTRAINT support_tickets_status_check CHECK (status IN
+        ('OPEN','IN_PROGRESS','CLOSED','PENDING_WALLET_VERIFICATION','AWAITING_NEW_WALLET_VERIFICATION','WALLET_VERIFICATION_FAILED','AWAITING_MEMBER_INFORMATION'));
+      ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS wallet_change_type VARCHAR(24) NOT NULL DEFAULT 'NORMAL'
+        CHECK (wallet_change_type IN ('NORMAL','COMPROMISED'));
+      ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS approved_by VARCHAR(254);
+      ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS approved_at TIMESTAMPTZ;
+      ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS security_hold_at TIMESTAMPTZ;
+      ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS new_wallet_verified_at TIMESTAMPTZ;
+      ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS workflow_state VARCHAR(48) NOT NULL DEFAULT 'REQUEST_SUBMITTED';
+      CREATE INDEX IF NOT EXISTS support_wallet_workflow_idx ON support_tickets(category,workflow_state,updated_at DESC);
+      CREATE TABLE IF NOT EXISTS wallet_change_events (
+        id BIGSERIAL PRIMARY KEY,
+        ticket_id UUID NOT NULL REFERENCES support_tickets(id) ON DELETE CASCADE,
+        actor_type VARCHAR(12) NOT NULL CHECK (actor_type IN ('MEMBER','ADMIN','SYSTEM')),
+        actor_id UUID,
+        actor_label VARCHAR(254),
+        event_key VARCHAR(48) NOT NULL,
+        event_note TEXT,
+        metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS wallet_change_events_ticket_idx ON wallet_change_events(ticket_id,created_at);
+
       -- PH confirmation, payment-sent timestamp and typed GH queue migration.
       ALTER TABLE ph_requests ADD COLUMN IF NOT EXISTS payment_sent_at TIMESTAMPTZ;
       ALTER TABLE gh_requests ADD COLUMN IF NOT EXISTS gh_type VARCHAR(24) NOT NULL DEFAULT 'PH_USER';

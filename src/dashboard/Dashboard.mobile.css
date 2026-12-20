@@ -1,3 +1,11 @@
+/* ============================================================================
+   PEERGOLD MOBILE CSS COMPATIBILITY MERGE
+   Restores original PH, My Team, working-income, history and streak responsive
+   layout rules omitted from the Gemini replacement. The Gemini Royal Neon
+   compact rules below are intentionally later in the cascade and take priority.
+   Legacy Midnight Violet / Electric Cyan theme overrides are intentionally excluded.
+   ============================================================================ */
+
 /* PEERGOLD responsive refinement — mobile-first layout and restrained touch states.
    Imported after Dashboard.css so these rules override legacy mobile declarations. */
 
@@ -15,7 +23,7 @@
 .pg-shell button:focus-visible,
 .pg-shell a:focus-visible,
 .pg-shell [role="button"]:focus-visible {
-  outline: 2px solid #67E8F9;
+  outline: 2px solid #FFBA2B;
   outline-offset: 3px;
 }
 .pg-shell button:active {
@@ -23,7 +31,7 @@
 }
 /* Large information panels should not look like selected buttons when touched. */
 .pg-shell .pg-halo-surface:active {
-  border-color: rgba(139, 92, 246, .58);
+  border-color: rgba(114, 91, 255, .58);
   box-shadow: none;
 }
 .pg-shell .pg-halo-surface:not(button):not(a) { cursor: default; }
@@ -358,153 +366,550 @@
   .pg-gh-metric strong { font-size:20px!important; }
 }
 
-
-/* PEERGOLD mobile refinement — Midnight Violet / Electric Cyan */
-.pg-shell {
-  --pg-mobile-bg: #070914;
-  --pg-mobile-surface: #111629;
-  --pg-mobile-raised: #171D34;
-  --pg-mobile-violet: #A78BFA;
-  --pg-mobile-cyan: #67E8F9;
-  --pg-mobile-border: rgba(167,139,250,.24);
-  font-family: 'Manrope', system-ui, sans-serif;
-}
-.pg-shell :where(h1,h2,h3,h4,p,span,small,label,button,input,select,textarea) {
-  font-family: 'Manrope', system-ui, sans-serif;
-}
-.pg-shell :where(p,small,.pg-subheading,.pg-eyebrow) { line-height: 1.5; }
-.pg-shell :where(button,a,[role="button"]) { min-height: 44px; }
-.pg-shell :where(input,select,textarea) { min-height: 46px; font-size: 15px; }
-.pg-shell .pg-ph-streak-card {
-  background:
-    radial-gradient(ellipse at 8% 0%, rgba(139,92,246,.18), transparent 48%),
-    radial-gradient(ellipse at 100% 100%, rgba(34,211,238,.09), transparent 44%),
-    linear-gradient(150deg,#111629 0%,#090D1B 100%);
-  border: 1px solid rgba(167,139,250,.38);
-  border-radius: 20px;
-  box-shadow: 0 16px 38px rgba(0,0,0,.28), inset 0 1px 0 rgba(255,255,255,.045);
-  gap: 15px;
-}
-.pg-shell .pg-ph-streak-head,
-.pg-shell .pg-ph-streak-timers > div,
-.pg-shell .pg-ph-streak-commit,
-.pg-shell .pg-ph-streak-metrics > *,
-.pg-shell .pg-ph-streak-qualification,
+/* Preserve narrow-screen text flow for the existing streak restoration/lock states. */
 .pg-shell .pg-ph-streak-restoration,
-.pg-shell .pg-ph-streak-history,
 .pg-shell .pg-ph-streak-lock-note,
-.pg-shell .pg-ph-streak-message {
+.pg-shell .pg-ph-streak-message { min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 700px) {
+  .pg-shell .pg-ph-streak-lock-note,
+  .pg-shell .pg-ph-streak-message { font-size: 0.76rem; line-height: 1.45; }
+}
+
+/* ============================================================================
+   GEMINI ROYAL NEON MOBILE REFINEMENTS — PRESERVED
+   ============================================================================ */
+
+/* ============================================================================
+   PEERGOLD · ROYAL NEON MOBILE PATCH (Dashboard.mobile.css)
+   Clean replacement eliminating legacy Manrope / cyan / violet / nuclear white
+   overrides & oversized min-heights. Harmonized with Dashboard.royal-neon.css
+   (even when imported BEFORE it in Dashboard.jsx).
+   Locked config preserved:
+     - Stage: Velvet Dark          (#060414 / #0E0B26 / #09061A)
+     - Power: Crisp                (spread 21px, blur 60px, alpha via --halo-alpha)
+     - Crown Aura / Backlight Halo / Diamond Bevel: ON
+     - Neon Rim / Gold Sweep: OFF by default (respects data-rim / data-sweep)
+     - ALL buttons keep the continuous sweeping light-sheen animation on mobile!
+   ============================================================================ */
+
+/* Touch ergonomics & Molten Saffron keyboard focus */
+.pg-shell.pg-shell,
+.pg-shell.pg-shell * {
+  -webkit-tap-highlight-color: transparent;
+}
+.pg-shell.pg-shell button,
+.pg-shell.pg-shell a,
+.pg-shell.pg-shell [role="button"] {
+  touch-action: manipulation;
+}
+.pg-shell.pg-shell button:focus {
+  outline: none;
+}
+.pg-shell.pg-shell button:focus-visible,
+.pg-shell.pg-shell a:focus-visible,
+.pg-shell.pg-shell [role="button"]:focus-visible {
+  outline: 2px solid #FFBA2B;
+  outline-offset: 2px;
+}
+
+/* Prevent horizontal shrink bugs & allow safe wrapping inside flex/grid items */
+.pg-shell.pg-shell,
+.pg-shell.pg-shell .pg-main,
+.pg-shell.pg-shell .bl-section,
+.pg-shell.pg-shell .bl-inner,
+.pg-shell.pg-shell .pg-stats-grid,
+.pg-shell.pg-shell .pg-topbar,
+.pg-shell.pg-shell .pg-top-actions {
   min-width: 0;
 }
-.pg-shell .pg-ph-streak-timers > div,
-.pg-shell .pg-ph-streak-commit,
-.pg-shell .pg-ph-streak-metrics > article,
-.pg-shell .pg-ph-streak-qualification,
-.pg-shell .pg-ph-streak-restoration,
-.pg-shell .pg-ph-streak-history,
-.pg-shell .pg-ph-streak-lock-note,
-.pg-shell .pg-ph-streak-message {
-  background: linear-gradient(145deg,rgba(24,30,53,.96),rgba(12,17,33,.98));
-  border: 1px solid rgba(139,92,246,.25);
-  border-radius: 14px;
-  padding: 14px;
+.pg-shell.pg-shell .pg-main :where(input, select, textarea) {
+  min-width: 0;
+  max-width: 100%;
 }
-.pg-shell .pg-ph-streak-timers > div:nth-child(2),
-.pg-shell .pg-ph-streak-metrics > *:nth-child(3) {
-  border-color: rgba(34,211,238,.25);
+.pg-shell.pg-shell .pg-main :where(h1, h2, h3, p, strong, small) {
+  overflow-wrap: anywhere;
 }
-.pg-shell .pg-ph-streak-card :where(h2,h3,strong) { color: #F4F6FF; }
-.pg-shell .pg-ph-streak-card :where(p,small,span) { color: #B8C2D8; }
-.pg-shell .pg-ph-streak-card :where(strong) { overflow-wrap: anywhere; }
-.pg-shell .pg-ph-streak-card .pg-ph-streak-count,
-.pg-shell .pg-ph-streak-card .pg-ph-streak-metrics strong {
-  color: #EDE9FE;
-}
-.pg-shell .pg-gold-button,
-.pg-shell .pg-ph-request-button {
-  min-height: 48px;
-  border: 1px solid rgba(207,195,255,.62);
-  border-radius: 13px;
-  color: #090B18;
-  background: linear-gradient(115deg,#C4B5FD 0%,#8B5CF6 48%,#22D3EE 100%);
-  box-shadow: 0 8px 22px rgba(139,92,246,.24), inset 0 1px 0 rgba(255,255,255,.52);
-  font-weight: 800;
-}
-.pg-shell .pg-ph-streak-table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
-.pg-shell .pg-ph-streak-table { min-width: 720px; }
-.pg-shell .pg-ph-streak-table th,
-.pg-shell .pg-ph-streak-table td { font-size: 13px; padding: 11px 12px; }
 
+/* Avoid repainting huge fixed gradient backgrounds during mobile momentum scroll */
+@media (hover: none) and (pointer: coarse) {
+  .pg-shell.pg-shell {
+    background-attachment: scroll !important;
+  }
+  .pg-shell.pg-shell .sov-tilt:active {
+    transform: none !important;
+  }
+  /* Keep button light-sheen animation active on touch screens! */
+}
+
+/* Respect accessibility reduced-motion strictly */
+@media (prefers-reduced-motion: reduce) {
+  .pg-shell.pg-shell *,
+  .pg-shell.pg-shell *::before,
+  .pg-shell.pg-shell *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}
+
+/* Smooth horizontal touch scrolling for all data tables */
+.pg-shell.pg-shell .table-scroll,
+.pg-shell.pg-shell .pg-ph-streak-table-wrap,
+.pg-shell.pg-shell .pg-ph-history-table-wrap,
+.pg-shell.pg-shell .pg-team-chart-scroll,
+.pg-shell.pg-shell .pg-working-history-wrap,
+.pg-shell.pg-shell .pg-team-report-table-wrap,
+.pg-shell.pg-shell .pg-pin-transfer-history-wrap,
+.pg-shell.pg-shell .pg-pin-wallet-table-wrap {
+  max-width: 100%;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+}
+
+/* Ensure mobile footer safely clears floating bottom nav + iOS/Android safe area */
+.pg-shell.pg-shell .pg-footer-note {
+  padding-bottom: calc(76px + env(safe-area-inset-bottom, 0px)) !important;
+}
+
+/* ============================================================================
+   TABLET & COMPACT MOBILE (<= 760px)
+   Higher specificity (.pg-shell.pg-shell) ensures these always win even when
+   Dashboard.mobile.css is imported before Dashboard.royal-neon.css.
+   ============================================================================ */
 @media (max-width: 760px) {
-  .pg-main { width: calc(100% - 28px); margin: 16px auto 24px; }
-  .pg-shell { padding-bottom: calc(104px + env(safe-area-inset-bottom, 0px)); }
-  .pg-topbar { min-height: 62px; padding: 9px 14px; }
-  .pg-brand b { font-size: 16px; }
-  .pg-welcome-row h1 { font-size: clamp(23px,6vw,29px); line-height: 1.2; }
-  .pg-stat { padding: 13px; }
-  .pg-stat strong { font-size: clamp(17px,4.5vw,21px); }
-  .pg-stat small { font-size: 12px; }
-  .pg-section-block,.pg-page-panel { padding: 15px; border-radius: 16px; }
-  .pg-ph-streak-card { padding: 15px; gap: 13px; }
-  .pg-ph-streak-head { display:grid; grid-template-columns: 42px minmax(0,1fr) auto; align-items:center; gap:10px; }
-  .pg-ph-streak-head > div:nth-child(2) { min-width:0; }
-  .pg-ph-streak-head h2 { font-size: 20px; line-height:1.2; }
-  .pg-ph-streak-head p:not(.pg-eyebrow) { font-size: 13px; margin-top:4px; }
-  .pg-ph-streak-count { font-size: 18px; white-space:nowrap; }
-  .pg-ph-streak-timers { grid-template-columns: repeat(2,minmax(0,1fr)); gap:9px; }
-  .pg-ph-streak-timers > div { padding:12px 10px; }
-  .pg-ph-streak-timers span { display:block; font-size:11px; line-height:1.4; }
-  .pg-ph-streak-timers strong { display:block; font-size:clamp(17px,4.5vw,21px); line-height:1.3; margin:5px 0; }
-  .pg-ph-streak-timers small { font-size:12px; }
-  .pg-ph-streak-commit { align-items:stretch; flex-direction:column; gap:12px; padding:14px; }
-  .pg-ph-streak-commit > div:first-child { min-width:0; }
-  .pg-ph-streak-commit-controls { width:100%; display:grid; grid-template-columns:minmax(0,1fr) minmax(110px,.8fr); gap:9px; align-items:center; }
-  .pg-ph-streak-commit-controls select { width:100%; min-width:0; }
-  .pg-ph-streak-commit-controls button { grid-column:1/-1; width:100%; }
-  .pg-ph-streak-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px; }
-  .pg-ph-streak-metrics > * { padding:12px; }
-  .pg-ph-streak-metrics strong { font-size:19px; line-height:1.3; }
-  .pg-ph-streak-qualification { display:grid; gap:12px; }
-  .pg-ph-streak-qualification > div { min-width:0; }
-  .pg-ph-streak-history-head { align-items:flex-start; gap:8px; flex-wrap:wrap; }
-  .pg-ph-streak-history-head h3 { font-size:16px; }
-  .pg-ph-streak-history-head p { font-size:13px; }
-  .pg-ph-streak-lock-note,.pg-ph-streak-message { font-size:13px; line-height:1.5; }
-  .pg-nav-item { font-size:11px; min-height:56px; }
-}
-@media (max-width: 380px) {
-  .pg-main { width:calc(100% - 22px); }
-  .pg-ph-streak-head { grid-template-columns:38px minmax(0,1fr); }
-  .pg-ph-streak-count { grid-column:2; }
-  .pg-ph-streak-timers { grid-template-columns:1fr; }
-  .pg-ph-streak-metrics { grid-template-columns:1fr 1fr; }
-  .pg-ph-streak-commit-controls { grid-template-columns:1fr; }
-  .pg-ph-streak-commit-controls button { grid-column:auto; }
-  .pg-nav-item { font-size:10px; }
+  .pg-shell.pg-shell .pg-topbar {
+    padding: 7px 12px !important;
+    gap: 8px !important;
+  }
+  .pg-shell.pg-shell .pg-brand {
+    gap: 8px !important;
+  }
+  .pg-shell.pg-shell .pg-brand .crown-badge {
+    width: 34px !important;
+    height: 34px !important;
+    border-radius: 10px !important;
+  }
+  .pg-shell.pg-shell .pg-brand .crown-badge .font-display {
+    font-size: 1.05rem !important;
+  }
+  .pg-shell.pg-shell .pg-brand-text b {
+    font-size: 0.98rem !important;
+  }
+  .pg-shell.pg-shell .pg-brand-text small {
+    font-size: 0.5rem !important;
+    letter-spacing: 0.1em !important;
+  }
+  .pg-shell.pg-shell .pg-top-actions {
+    gap: 6px !important;
+  }
+  .pg-shell.pg-shell .pg-icon-button {
+    width: 32px !important;
+    height: 32px !important;
+    min-height: 32px !important;
+    border-radius: 8px !important;
+  }
+
+  /* Main workspace tight vertical rhythm */
+  .pg-shell.pg-shell .pg-main {
+    width: 100% !important;
+    margin: 0 auto !important;
+    padding: 12px 11px calc(76px + env(safe-area-inset-bottom, 0px)) !important;
+    gap: 12px !important;
+  }
+  .pg-shell.pg-shell .pg-team-page {
+    gap: 12px !important;
+  }
+
+  /* Tighter card & inset shells */
+  .pg-shell.pg-shell .bl-inner {
+    padding: 12px 12px !important;
+    border-radius: 14px !important;
+  }
+  .pg-shell.pg-shell .bl-section {
+    border-radius: 16px !important;
+  }
+  .pg-shell.pg-shell .pg-rn-stack {
+    gap: 8px !important;
+  }
+  .pg-shell.pg-shell .pg-rn-stack-lg {
+    gap: 10px !important;
+  }
+  .pg-shell.pg-shell .inset-panel {
+    padding: 8px 10px !important;
+    border-radius: 10px !important;
+  }
+  .pg-shell.pg-shell .inset-panel > .mono {
+    font-size: 1.02rem !important;
+  }
+  .pg-shell.pg-shell .inset-panel > small {
+    font-size: 0.64rem !important;
+  }
+
+  /* Typography */
+  .pg-shell.pg-shell .pg-welcome-row h1 {
+    font-size: 1.18rem !important;
+  }
+  .pg-shell.pg-shell .pg-rn-h1 {
+    font-size: 1.14rem !important;
+  }
+  .pg-shell.pg-shell .pg-rn-h2 {
+    font-size: 0.98rem !important;
+  }
+  .pg-shell.pg-shell .pg-rn-h3 {
+    font-size: 0.88rem !important;
+  }
+  .pg-shell.pg-shell .pg-eyebrow {
+    font-size: 0.56rem !important;
+    letter-spacing: 0.1em !important;
+  }
+  .pg-shell.pg-shell .pg-subheading {
+    font-size: 0.72rem !important;
+    line-height: 1.35 !important;
+  }
+
+  /* Member Identity & Invite Card — remove forced minWidth: 210 bloat */
+  .pg-shell.pg-shell .pg-member-identity .bl-inner,
+  .pg-shell.pg-shell .pg-home-invite-card .bl-inner {
+    padding: 11px 12px !important;
+    gap: 8px !important;
+  }
+  .pg-shell.pg-shell .pg-member-identity .inset-panel {
+    width: 100% !important;
+    min-width: 0 !important;
+    text-align: left !important;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 10px !important;
+  }
+  .pg-shell.pg-shell .pg-member-identity .inset-panel .pg-eyebrow {
+    margin: 0 !important;
+  }
+  .pg-shell.pg-shell .crown-badge-lg {
+    width: 40px !important;
+    height: 40px !important;
+    border-radius: 11px !important;
+  }
+  .pg-shell.pg-shell .crown-badge-lg .font-display {
+    font-size: 1.15rem !important;
+  }
+  .pg-shell.pg-shell .crown-badge-xl {
+    width: 44px !important;
+    height: 44px !important;
+    border-radius: 12px !important;
+  }
+  .pg-shell.pg-shell .crown-badge-xl .font-display {
+    font-size: 1.28rem !important;
+  }
+  .pg-shell.pg-shell .crown-badge-flame {
+    width: 36px !important;
+    height: 36px !important;
+    border-radius: 10px !important;
+  }
+  .pg-shell.pg-shell .crown-badge-flame .flame-svg {
+    width: 20px !important;
+    height: 20px !important;
+  }
+  .pg-shell.pg-shell .pg-rn-invite-box {
+    width: 100% !important;
+    padding: 4px 4px 4px 10px !important;
+    justify-content: space-between;
+  }
+  .pg-shell.pg-shell .pg-rn-invite-url {
+    flex: 1;
+    min-width: 0;
+    max-width: none !important;
+    font-size: 0.69rem !important;
+  }
+
+  /* 4-Card Stats Grid — snug 2x2 on mobile */
+  .pg-shell.pg-shell .pg-stats-grid,
+  .pg-shell.pg-shell .pg-rn-grid-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 8px !important;
+  }
+  .pg-shell.pg-shell .pg-rn-stat-inner {
+    padding: 9px 10px !important;
+    gap: 3px !important;
+  }
+  .pg-shell.pg-shell .pg-rn-stat-inner > svg {
+    height: 17px !important;
+  }
+  .pg-shell.pg-shell .pg-rn-stat-val {
+    font-size: 1.05rem !important;
+  }
+  .pg-shell.pg-shell .pg-rn-stat-note {
+    font-size: 0.62rem !important;
+  }
+
+  /* PH Streak Track & Dual Timers */
+  .pg-shell.pg-shell .pg-streak-seven-track {
+    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+    gap: 5px !important;
+  }
+  .pg-shell.pg-shell .pg-streak-day {
+    padding: 6px 3px !important;
+    border-radius: 9px !important;
+  }
+  .pg-shell.pg-shell .pg-streak-day-icon {
+    width: 20px !important;
+    height: 20px !important;
+  }
+  .pg-shell.pg-shell .pg-streak-day b {
+    font-size: 0.68rem !important;
+  }
+  .pg-shell.pg-shell .pg-streak-day small {
+    font-size: 0.58rem !important;
+  }
+  .pg-shell.pg-shell .pg-rn-timer-card {
+    padding: 8px 10px !important;
+  }
+  .pg-shell.pg-shell .pg-rn-timer-clock {
+    font-size: 1.08rem !important;
+  }
+  .pg-shell.pg-shell .pg-rn-timer-svg {
+    width: 46px !important;
+    height: 46px !important;
+  }
+  .pg-shell.pg-shell .pg-ph-streak-commit-controls {
+    width: 100%;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 7px;
+  }
+  .pg-shell.pg-shell .pg-ph-streak-commit-controls button {
+    grid-column: 1 / -1;
+    width: 100%;
+  }
+
+  /* Compact 2-column KPIs for GH Activity, My Team & Pin Wallet */
+  .pg-shell.pg-shell .pg-gh-activity-page .pg-rn-grid-3,
+  .pg-shell.pg-shell .pg-team-page .pg-rn-grid-3,
+  .pg-shell.pg-shell .pg-ph-streak-card .pg-rn-grid-3 {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 7px !important;
+  }
+  .pg-shell.pg-shell .pg-ph-streak-card .pg-rn-grid-3 > .inset-panel:last-child,
+  .pg-shell.pg-shell .pg-gh-activity-page .pg-rn-grid-3 > .inset-panel:last-child {
+    grid-column: 1 / -1;
+  }
+
+  /* Compact chart & empty states */
+  .pg-shell.pg-shell .pg-rn-chart-box {
+    height: 142px !important;
+  }
+  .pg-shell.pg-shell .pg-rn-chart-box:has(.pg-empty-state) {
+    height: auto !important;
+  }
+  .pg-shell.pg-shell .pg-empty-state,
+  .pg-shell.pg-shell .pg-gh-empty-state {
+    padding: 12px 10px !important;
+  }
+
+  /* Compact mobile buttons & tabs — NO bloated 44-48px heights */
+  .pg-shell.pg-shell .btn-saffron,
+  .pg-shell.pg-shell .pg-gold-button,
+  .pg-shell.pg-shell .pg-transfer-success-button,
+  .pg-shell.pg-shell .btn-indigo,
+  .pg-shell.pg-shell .pg-ph-request-button,
+  .pg-shell.pg-shell .pg-pin-verify-button {
+    padding: 6px 11px !important;
+    font-size: 0.71rem !important;
+    border-radius: 9px !important;
+  }
+  .pg-shell.pg-shell .btn-outline,
+  .pg-shell.pg-shell .pg-secondary-button,
+  .pg-shell.pg-shell .pg-admin-outline {
+    padding: 5px 10px !important;
+    font-size: 0.69rem !important;
+    border-radius: 8px !important;
+  }
+  .pg-shell.pg-shell .seg button,
+  .pg-shell.pg-shell .pg-ph-tabs button,
+  .pg-shell.pg-shell .pg-gh-tabs button,
+  .pg-shell.pg-shell .pg-ph-filter {
+    padding: 4px 9px !important;
+    font-size: 0.65rem !important;
+  }
+
+  /* Compact mobile inputs & selects */
+  .pg-shell.pg-shell input[type="text"],
+  .pg-shell.pg-shell input[type="number"],
+  .pg-shell.pg-shell input[type="search"],
+  .pg-shell.pg-shell input:not([type]),
+  .pg-shell.pg-shell select {
+    padding: 6px 9px !important;
+    min-height: 32px !important;
+    font-size: 0.76rem !important;
+  }
+
+  /* Compact mobile tables */
+  .pg-shell.pg-shell table.pg-table {
+    font-size: 0.71rem !important;
+  }
+  .pg-shell.pg-shell table.pg-table th,
+  .pg-shell.pg-shell table.pg-table td {
+    padding: 6px 8px !important;
+  }
+  .pg-shell.pg-shell table.pg-table th {
+    font-size: 0.56rem !important;
+  }
+
+  /* Bottom Navigation — sleek floating dock */
+  .pg-shell.pg-shell .pg-bottom-nav {
+    left: 7px !important;
+    right: 7px !important;
+    bottom: max(7px, env(safe-area-inset-bottom, 0px)) !important;
+    transform: none !important;
+    width: auto !important;
+    padding: 4px !important;
+    gap: 2px !important;
+    border-radius: 14px !important;
+  }
+  .pg-shell.pg-shell .pg-nav-item {
+    min-width: 0 !important;
+    min-height: 0 !important;
+    padding: 5px 2px !important;
+    gap: 2px !important;
+    border-radius: 10px !important;
+    font-size: 0.58rem !important;
+  }
+  .pg-shell.pg-shell .pg-nav-item svg {
+    width: 17px !important;
+    height: 17px !important;
+  }
+
+  /* Modals fit phone cleanly without vertical bloat */
+  .pg-shell.pg-shell .pg-modal-backdrop,
+  .pg-shell.pg-shell .pg-transfer-success-backdrop,
+  .pg-shell.pg-shell .pg-streak-modal-backdrop,
+  .pg-shell.pg-shell .pg-team-report-overlay {
+    padding: 10px !important;
+  }
+  .pg-shell.pg-shell .pg-rn-modal-inner {
+    gap: 8px !important;
+  }
+  .pg-shell.pg-shell .pg-ph-payment-action-stack {
+    width: 100%;
+    align-items: stretch !important;
+    text-align: left !important;
+  }
+  .pg-shell.pg-shell .pg-ph-payment-action-stack .pg-gold-button {
+    width: 100%;
+  }
 }
 
-@media (max-width:760px) {
-  .pg-shell :where(.pg-eyebrow,.pg-subheading,.pg-stat small,.pg-member-meta,.pg-ph-status,.pg-gh-cycle-tag) { font-size:12px; }
-  .pg-shell :where(.pg-section-heading p,.pg-section-block p) { font-size:13px; }
-  .pg-shell :where(.pg-nav-item) { font-size:11px; }
+/* ============================================================================
+   SMALL PHONES (<= 420px)
+   ============================================================================ */
+@media (max-width: 420px) {
+  .pg-shell.pg-shell .pg-main {
+    padding: 10px 8px calc(72px + env(safe-area-inset-bottom, 0px)) !important;
+    gap: 10px !important;
+  }
+  .pg-shell.pg-shell .bl-inner {
+    padding: 10px 10px !important;
+  }
+  .pg-shell.pg-shell .pg-rn-stat-inner {
+    padding: 8px 9px !important;
+  }
+  .pg-shell.pg-shell .pg-rn-stat-val {
+    font-size: 0.96rem !important;
+  }
+  .pg-shell.pg-shell .inset-panel > .mono {
+    font-size: 0.94rem !important;
+  }
+  .pg-shell.pg-shell .pg-rn-timer-card {
+    gap: 7px !important;
+  }
+  .pg-shell.pg-shell .pg-rn-timer-svg {
+    width: 42px !important;
+    height: 42px !important;
+  }
+  .pg-shell.pg-shell .pg-nav-item {
+    font-size: 0.54rem !important;
+  }
+  .pg-shell.pg-shell .pg-nav-item svg {
+    width: 16px !important;
+    height: 16px !important;
+  }
 }
 
-
-/* Keep member-panel text and numbers readable on narrow screens. */
-.pg-shell,
-.pg-shell * {
-  color: #FFFFFF !important;
+/* ============================================================================
+   ULTRA-NARROW PHONES (<= 355px)
+   ============================================================================ */
+@media (max-width: 355px) {
+  .pg-shell.pg-shell .pg-brand-text small {
+    display: none !important;
+  }
+  .pg-shell.pg-shell .pg-brand .crown-badge {
+    width: 30px !important;
+    height: 30px !important;
+  }
+  .pg-shell.pg-shell .pg-nav-item {
+    font-size: 0.5rem !important;
+    padding: 5px 1px !important;
+  }
+  .pg-shell.pg-shell .pg-rn-grid-4,
+  .pg-shell.pg-shell .pg-stats-grid,
+  .pg-shell.pg-shell .pg-gh-activity-page .pg-rn-grid-3,
+  .pg-shell.pg-shell .pg-team-page .pg-rn-grid-3 {
+    gap: 6px !important;
+  }
 }
 
-.pg-shell :is(h1, h2, h3, h4, h5, h6,
-  .pg-eyebrow, .pg-section-title, .pg-section-heading,
-  .pg-card-title, .pg-panel-title, .pg-workspace-title) {
-  color: #A78BFA !important;
-  -webkit-text-fill-color: #A78BFA !important;
-  opacity: 1 !important;
-}
+/* ============================================================================
+   HOME MEMBER IDENTITY — FIX LEGACY MOBILE GRID COLLISION
+   The current JSX renders .pg-member-identity as a HaloShell (.bl-section)
+   containing one .bl-inner. Older mobile rules treated .pg-member-identity
+   itself as a two-column member-profile grid, forcing its .bl-inner into the
+   first 42px grid track. Reset only that obsolete outer-shell layout.
+   Royal Neon visuals and all button animations remain untouched.
+   ============================================================================ */
+@media (max-width: 760px) {
+  .pg-shell .pg-main > .pg-member-identity {
+    display: block !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
+    padding: 0 !important;
+    grid-template-columns: none !important;
+    grid-template-rows: none !important;
+    box-sizing: border-box !important;
+  }
 
-.pg-shell :is(input, textarea, select)::placeholder {
-  color: #FFFFFF !important;
-  opacity: 0.82 !important;
+  .pg-shell .pg-main > .pg-member-identity > .bl-inner {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
+    padding: 11px 12px !important;
+    box-sizing: border-box !important;
+  }
+
+  .pg-shell .pg-main > .pg-member-identity > .bl-inner > .row,
+  .pg-shell .pg-main > .pg-member-identity > .bl-inner > .inset-panel {
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
+    box-sizing: border-box !important;
+  }
+
+  .pg-shell .pg-main > .pg-member-identity > .bl-inner > .row {
+    align-items: flex-start !important;
+    flex-wrap: wrap !important;
+  }
+
+  .pg-shell .pg-main > .pg-member-identity > .bl-inner > .row > div {
+    min-width: 0 !important;
+    max-width: 100% !important;
+  }
+
+  .pg-shell .pg-main > .pg-member-identity > .bl-inner > .inset-panel {
+    text-align: left !important;
+    overflow-wrap: anywhere !important;
+  }
 }

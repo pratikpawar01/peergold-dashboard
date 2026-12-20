@@ -60,12 +60,14 @@
 /* Primary Wallet Pill Button (matches .pg-wallet-pill from preview) */
 .pg-wallet-control .pg-wallet-connect {
   position: relative;
+  overflow: hidden;
+  isolation: isolate;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  min-height: 36px;
-  padding: 6px 13px;
+  gap: 7px;
+  min-height: 32px;
+  padding: 5px 11px;
   border-radius: var(--r-pill, 999px);
   background: var(--surface-inset, #09061A);
   color: var(--text-main, #F6F4FF);
@@ -99,6 +101,42 @@
 .pg-wallet-control .pg-wallet-connect:disabled {
   opacity: 0.62;
   cursor: wait;
+}
+
+/* Sweeping light sheen animation on primary wallet pill button */
+.pg-wallet-control .pg-wallet-connect::after {
+  content: "";
+  position: absolute;
+  inset: -45% auto -45% -40%;
+  width: 38%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.16) 35%,
+    rgba(255, 255, 255, 0.44) 50%,
+    rgba(255, 186, 43, 0.28) 65%,
+    transparent 100%
+  );
+  transform: translateX(-160%) skewX(-24deg);
+  pointer-events: none;
+  z-index: 2;
+  animation: pg-wc-btn-sheen 4.8s ease-in-out infinite 0.6s;
+}
+
+.pg-wallet-control .pg-wallet-connect.is-connected::after {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 186, 43, 0.20) 35%,
+    rgba(255, 255, 255, 0.48) 50%,
+    rgba(255, 186, 43, 0.26) 65%,
+    transparent 100%
+  );
+}
+
+.pg-wallet-control .pg-wallet-connect:disabled::after {
+  animation: none;
+  opacity: 0;
 }
 
 /* Connected State — exact Saffron-bordered mono pill from preview */
@@ -239,6 +277,11 @@
   filter: grayscale(0.25);
 }
 
+.pg-wallet-verify-compact:disabled::after {
+  animation: none;
+  opacity: 0;
+}
+
 /* Error / Notice Popover */
 .pg-wallet-control-message {
   position: absolute;
@@ -322,7 +365,7 @@
   z-index: 2;
   overflow: hidden;
   width: 100%;
-  padding: 28px 24px 24px;
+  padding: 20px 18px 18px;
   text-align: center;
   border-radius: var(--r-inner, 20px);
   border: 1px solid rgba(114, 91, 255, 0.28);
@@ -396,8 +439,8 @@
   z-index: 1;
   display: grid;
   place-items: center;
-  width: 56px;
-  height: 56px;
+  width: 48px;
+  height: 48px;
   border-radius: 50%;
   background: linear-gradient(135deg, #34D399, #059669);
   border: 1px solid rgba(255, 255, 255, 0.42);
@@ -527,8 +570,8 @@
     max-width: min(210px, 56vw);
   }
   .pg-wallet-control .pg-wallet-connect {
-    min-height: 32px;
-    padding: 5px 10px;
+    min-height: 29px;
+    padding: 4px 9px;
     font-size: 0.69rem;
     gap: 6px;
   }
@@ -542,4 +585,119 @@
     font-size: 8.5px;
     padding: 4px 8px;
   }
+}
+
+/* Mobile alert containment: keep wallet status errors inside the viewport. */
+@media (max-width: 520px) {
+  .pg-wallet-control {
+    min-width: 0;
+    max-width: min(210px, 56vw);
+  }
+
+  .pg-wallet-control-message {
+    right: 0;
+    width: min(290px, calc(100vw - 24px));
+    max-width: calc(100vw - 24px);
+    overflow-wrap: anywhere;
+    box-sizing: border-box;
+  }
+}
+
+/* One-time wallet ownership prompt — compact translucent Royal Neon glass. */
+.pg-wallet-control-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 5px;
+}
+
+.pg-wallet-verify-backdrop {
+  background: rgba(5, 3, 18, 0.48);
+  backdrop-filter: blur(15px) saturate(125%);
+  -webkit-backdrop-filter: blur(15px) saturate(125%);
+}
+
+.pg-wallet-verify-host {
+  width: min(340px, calc(100vw - 44px));
+}
+
+.pg-wallet-verify-glass {
+  padding: 21px 20px 17px;
+  border-color: rgba(255, 186, 43, 0.34);
+  background:
+    radial-gradient(75% 65% at 0% 0%, rgba(114, 91, 255, 0.20), transparent 72%),
+    radial-gradient(70% 60% at 100% 100%, rgba(255, 186, 43, 0.13), transparent 72%),
+    rgba(15, 11, 35, 0.76);
+  backdrop-filter: blur(24px) saturate(145%);
+  -webkit-backdrop-filter: blur(24px) saturate(145%);
+  box-shadow: 0 18px 55px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.pg-wallet-verify-close {
+  position: absolute;
+  z-index: 8;
+  top: 8px;
+  right: 9px;
+  width: 27px;
+  height: 27px;
+  min-width: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  border-radius: 50% !important;
+  background: rgba(255, 255, 255, 0.07) !important;
+  color: rgba(246, 244, 255, 0.78) !important;
+  font-size: 19px !important;
+  line-height: 1 !important;
+  box-shadow: none !important;
+}
+
+.pg-wallet-verify-close::after { display: none !important; }
+.pg-wallet-verify-close:hover { background: rgba(255, 255, 255, 0.14) !important; }
+
+.pg-wallet-verify-mark {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 43px;
+  height: 43px;
+  border: 1px solid rgba(255, 186, 43, 0.58);
+  border-radius: 15px;
+  background: linear-gradient(145deg, rgba(114, 91, 255, 0.30), rgba(255, 186, 43, 0.13));
+  color: #FFCE69;
+  font-size: 27px;
+  font-weight: 800;
+  box-shadow: 0 0 22px rgba(255, 186, 43, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+.pg-wallet-verify-glass .pg-wc-aura-wrap { margin-bottom: 11px; }
+.pg-wallet-verify-glass h3 { margin-bottom: 5px; font-size: 1.12rem; }
+.pg-wallet-verify-glass > p:not(.pg-wc-eyebrow) { margin-bottom: 11px; font-size: 0.78rem; }
+.pg-wallet-verify-glass strong { padding: 8px 11px; font-size: 0.78rem; }
+.pg-wallet-verify-glass > button:not(.pg-wallet-verify-close) {
+  width: 100%;
+  min-height: 40px;
+  margin-top: 14px;
+}
+.pg-wallet-verify-glass > button:disabled { opacity: 0.58; cursor: wait; }
+.pg-wallet-verify-glass .pg-wallet-verify-error {
+  margin: 10px 0 0 !important;
+  padding: 8px 10px;
+  border: 1px solid rgba(244, 63, 94, 0.35);
+  border-radius: 9px;
+  background: rgba(244, 63, 94, 0.09);
+  color: #FDA4AF;
+  font-size: 0.72rem !important;
+  overflow-wrap: anywhere;
+}
+.pg-wallet-verify-glass .pg-wallet-verify-footnote {
+  margin: 10px 0 0 !important;
+  color: rgba(198, 190, 240, 0.72);
+  font-size: 0.64rem !important;
+  line-height: 1.4;
+}
+
+@media (max-width: 520px) {
+  .pg-wallet-verify-host { width: min(330px, calc(100vw - 36px)); }
+  .pg-wallet-verify-glass { padding: 19px 16px 15px; }
 }
