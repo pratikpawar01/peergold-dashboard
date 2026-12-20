@@ -92,13 +92,25 @@ app.use("/api", (req, res) => {
 
 
 app.use((err, req, res, _next) => {
-  console.error("PEERGOLD API ERROR:", {
-    path: req.originalUrl,
+  // Correlate the browser's failed API request with its Vercel Runtime Log.
+  // Never return stack traces, SQL text, or secrets to the client.
+  const errorId = require("crypto").randomUUID();
+  const safePath = String(req.originalUrl || "").split("?")[0];
+  console.error("PEERGOLD_API_ERROR", JSON.stringify({
+    errorId,
+    method: req.method,
+    path: safePath,
     message: err.message,
+    name: err.name,
     code: err.code,
     status: err.status,
-    responseCode: err.responseCode
-  });
+    responseCode: err.responseCode,
+    constraint: err.constraint,
+    table: err.table,
+    column: err.column,
+    stack: err.stack
+  }));
+  res.setHeader("X-PEERGOLD-ERROR-ID", errorId);
 
   // Gmail authentication failure
   if (
@@ -139,7 +151,8 @@ app.use((err, req, res, _next) => {
     success: false,
     message: err.status
       ? err.message
-      : "Internal server error. Please contact support."
+      : "Internal server error. Please contact support.",
+    ...(!err.status ? { errorId } : {})
   });
 });
 
