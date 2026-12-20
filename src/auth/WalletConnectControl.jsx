@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { useAppKit } from "@reown/appkit/react";
 import { useAccount, useChainId, useSignMessage, useSwitchChain } from "wagmi";
 import { apiRequest } from "../lib/api";
@@ -41,6 +42,15 @@ export default function WalletConnectControl({ onLinked }) {
     else sessionStorage.removeItem(CONNECTED_WALLET_KEY);
   }, [address, isConnected]);
 
+  useEffect(() => {
+    if (!success) return undefined;
+    const onKeyDown = (event) => {
+      if (event.key === "Escape") setSuccess(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [success]);
+
   const linked = Boolean(verifiedAddress);
   const sameWallet = Boolean(linked && address && verifiedAddress.toLowerCase() === address.toLowerCase());
   const wrongWallet = Boolean(isConnected && linked && !sameWallet);
@@ -78,14 +88,65 @@ export default function WalletConnectControl({ onLinked }) {
 
   const openWallet = () => { setMessage(""); open({ view: wrongWallet ? "Connect" : sameWallet ? "Account" : "Connect", namespace: "eip155" }); };
   const pending = busy || signing || switching || statusLoading;
-  return <div className="pg-wallet-control">
-    <button type="button" className={`pg-wallet-connect ${sameWallet ? "is-connected" : "is-disconnected"}`} onClick={openWallet} disabled={statusLoading} title={sameWallet ? verifiedAddress : "Connect your PEERGOLD wallet"}>
-      <span className="pg-connection-dot" />{sameWallet ? short(verifiedAddress) : "Connect Wallet"}
-    </button>
-    <span className={`pg-wallet-control-status ${sameWallet ? "is-online" : "is-offline"}`}>{sameWallet ? "Wallet linked" : wrongWallet ? "Wallet mismatch" : "Wallet disconnected"}</span>
-    {wrongWallet && <button type="button" className="pg-wallet-verify-compact" onClick={openWallet}>Switch Wallet</button>}
-    {isConnected && !wrongWallet && (!linked || needsAuthorization) && <button type="button" className="pg-wallet-verify-compact" onClick={verify} disabled={pending}>{pending ? "Verifying…" : linked ? "Authorize wallet" : "Verify ownership"}</button>}
-    {message && <div className="pg-wallet-control-message" role="alert">{message}</div>}
-    {success && <div className="pg-wallet-success-backdrop" role="presentation" onClick={() => setSuccess(false)}><section className="pg-wallet-success-glass" role="dialog" aria-modal="true" aria-labelledby="pg-wallet-success-title" onClick={(event) => event.stopPropagation()}><span className="pg-wallet-success-check">✓</span><h3 id="pg-wallet-success-title">Wallet Linked Successfully</h3><p>Your wallet is now permanently linked to your PEERGOLD ID.</p><strong>{short(verifiedAddress)}</strong><button type="button" onClick={() => setSuccess(false)}>Done</button></section></div>}
-  </div>;
+
+  const portalTarget = typeof document !== "undefined"
+    ? (document.querySelector(".pg-shell") || document.body)
+    : null;
+
+  const successModal = success && (
+    <div className="pg-wallet-success-backdrop" role="presentation" onClick={() => setSuccess(false)}>
+      <div className="pg-wallet-success-host">
+        <section
+          className="pg-wallet-success-glass"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="pg-wallet-success-title"
+          onClick={(event) => event.stopPropagation()}
+        >
+          <div className="pg-wc-bevel-line" aria-hidden="true" />
+          <div className="pg-wc-aura-wrap">
+            <div className="pg-wc-aura" aria-hidden="true" />
+            <span className="pg-wallet-success-check" aria-hidden="true">✓</span>
+          </div>
+          <p className="pg-wc-eyebrow">WEB3 BEP-20</p>
+          <h3 id="pg-wallet-success-title">Wallet Linked Successfully</h3>
+          <p>Your wallet is now permanently linked to your PEERGOLD ID.</p>
+          <strong>{short(verifiedAddress)}</strong>
+          <button type="button" onClick={() => setSuccess(false)}>Done</button>
+        </section>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="pg-wallet-control">
+      <button
+        type="button"
+        className={`pg-wallet-connect ${sameWallet ? "is-connected" : wrongWallet ? "is-disconnected is-mismatch" : "is-disconnected"}`}
+        onClick={openWallet}
+        disabled={statusLoading}
+        title={sameWallet ? verifiedAddress : "Connect your PEERGOLD wallet"}
+      >
+        <span className="pg-connection-dot" aria-hidden="true" />
+        <span>{sameWallet ? short(verifiedAddress) : "Connect Wallet"}</span>
+      </button>
+      <div className="pg-wallet-control-meta">
+        <span className={`pg-wallet-control-status ${sameWallet ? "is-online" : "is-offline"}`}>
+          {sameWallet ? "Wallet linked" : wrongWallet ? "Wallet mismatch" : "Wallet disconnected"}
+        </span>
+        {wrongWallet && (
+          <button type="button" className="pg-wallet-verify-compact" onClick={openWallet}>
+            Switch Wallet
+          </button>
+        )}
+        {isConnected && !wrongWallet && (!linked || needsAuthorization) && (
+          <button type="button" className="pg-wallet-verify-compact" onClick={verify} disabled={pending}>
+            {pending ? "Verifying…" : linked ? "Authorize wallet" : "Verify ownership"}
+          </button>
+        )}
+      </div>
+      {message && <div className="pg-wallet-control-message" role="alert">{message}</div>}
+      {successModal && (portalTarget ? createPortal(successModal, portalTarget) : successModal)}
+    </div>
+  );
 }

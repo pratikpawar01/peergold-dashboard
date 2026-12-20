@@ -1,11 +1,545 @@
-.pg-wallet-control{display:flex;flex-direction:column;align-items:flex-end;gap:3px;position:relative;max-width:min(240px,58vw)}
-.pg-wallet-control .pg-wallet-connect{min-height:34px;padding:0 11px;border:1px solid rgba(248,113,113,.78);border-radius:999px;color:#fca5a5;background:rgba(244,63,94,.035);font-size:10px;font-weight:800;letter-spacing:.15px;gap:7px;white-space:nowrap;backdrop-filter:blur(12px)}
-.pg-wallet-control .pg-wallet-connect.is-connected{color:#6ee7b7;border-color:rgba(52,211,153,.75);background:rgba(16,185,129,.045)}
-.pg-wallet-control .pg-connection-dot{width:7px;height:7px;flex:0 0 7px;border-radius:50%;background:#f87171;box-shadow:0 0 8px rgba(248,113,113,.35)}
-.pg-wallet-control .pg-wallet-connect.is-connected .pg-connection-dot{background:#34d399;box-shadow:0 0 8px rgba(52,211,153,.5)}
-.pg-wallet-control-status{font-size:8px;line-height:1.25;font-weight:700;letter-spacing:.25px;padding-right:5px}.pg-wallet-control-status.is-online{color:#34d399}.pg-wallet-control-status.is-offline{color:#f87171}
-.pg-wallet-verify-compact{border:1px solid rgba(201,166,74,.65);background:rgba(201,166,74,.08);color:#f5d98a;border-radius:8px;padding:6px 9px;font-size:9px;font-weight:800;cursor:pointer}.pg-wallet-verify-compact:disabled{opacity:.55;cursor:wait}
-.pg-wallet-control-message{position:absolute;z-index:30;right:0;top:calc(100% + 8px);width:min(290px,82vw);padding:10px 12px;border:1px solid rgba(248,113,113,.4);border-radius:10px;background:rgba(25,12,24,.94);color:#fca5a5;font-size:11px;line-height:1.45;box-shadow:0 12px 32px rgba(0,0,0,.3)}
-.pg-wallet-success-backdrop{position:fixed;inset:0;z-index:9999;display:grid;place-items:center;padding:20px;background:rgba(5,4,16,.42);backdrop-filter:blur(7px)}.pg-wallet-success-glass{width:min(360px,100%);padding:27px 24px 22px;text-align:center;border:1px solid rgba(196,181,253,.3);border-radius:22px;background:linear-gradient(145deg,rgba(49,35,79,.78),rgba(13,10,31,.76));box-shadow:0 24px 80px rgba(0,0,0,.42),inset 0 1px rgba(255,255,255,.12);backdrop-filter:blur(24px);color:#fff}
-.pg-wallet-success-check{display:grid;place-items:center;width:48px;height:48px;margin:0 auto 14px;border-radius:50%;background:rgba(52,211,153,.14);border:1px solid rgba(52,211,153,.55);color:#6ee7b7;font-size:27px}.pg-wallet-success-glass h3{margin:0 0 8px;font-size:17px}.pg-wallet-success-glass p{margin:0 0 12px;color:#c9c3df;font-size:12px;line-height:1.5}.pg-wallet-success-glass strong{display:block;color:#6ee7b7;font-family:monospace;font-size:12px}.pg-wallet-success-glass button{margin-top:20px;min-width:110px;padding:9px 18px;border:1px solid rgba(201,166,74,.65);border-radius:9px;background:rgba(201,166,74,.12);color:#f5d98a;font-weight:800;cursor:pointer}
-@media(max-width:520px){.pg-wallet-control .pg-wallet-connect{min-height:31px;padding:0 9px;font-size:9px}.pg-wallet-control-status{font-size:7px}}
+/* ============================================================================
+   PEERGOLD · ROYAL NEON WALLET CONNECT CONTROL (WalletConnectControl.css)
+   Matches: peergold_royal_neon_member_dashboard_2.html & Dashboard.royal-neon.css
+   Locked configuration:
+     - Stage: Velvet Dark          (#060414 / #0E0B26 / #09061A)
+     - Power: Crisp                (scale 0.98, rim-op 0.72)
+     - Crown Aura: ON              (conic indigo/saffron halo on modal check)
+     - Backlight Halo: ON          (spread 21px, blur 60px, alpha via --halo-alpha)
+     - Diamond Bevel: ON           (1.5px top highlight bevel on modal)
+     - Neon Rim & Gold Sweep: OFF  (crisp 1px indigo rim fallback)
+   Note: Inherits :root / .pg-shell CSS variables when inside Dashboard, with
+         built-in Velvet Dark fallbacks so it stays styled on standalone pages.
+   ============================================================================ */
+
+/* Keyframes */
+@keyframes pg-wc-dot-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50%      { opacity: 0.45; transform: scale(1.3); }
+}
+
+@keyframes pg-wc-btn-sheen {
+  0%        { transform: translateX(-140%) skewX(-24deg); opacity: 0; }
+  10%       { opacity: 0.9; }
+  45%, 100% { transform: translateX(260%) skewX(-24deg); opacity: 0; }
+}
+
+@keyframes pg-wc-aura-spin {
+  from { transform: rotate(0deg); }
+  to   { transform: rotate(360deg); }
+}
+
+@keyframes pg-wc-halo-breathe {
+  0%, 100% {
+    transform: scale(var(--halo-scale, 0.98));
+    opacity: min(1, var(--halo-alpha, 0.56));
+  }
+  50% {
+    transform: scale(calc(var(--halo-scale, 0.98) * 1.035));
+    opacity: calc(var(--halo-alpha, 0.56) * 0.80);
+  }
+}
+
+@keyframes pg-wc-pop {
+  from { opacity: 0; transform: translateY(10px) scale(0.97); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* Container */
+.pg-wallet-control {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 3px;
+  position: relative;
+  max-width: min(260px, 58vw);
+  z-index: 65;
+  font-family: var(--font-sans, 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif);
+}
+
+/* Primary Wallet Pill Button (matches .pg-wallet-pill from preview) */
+.pg-wallet-control .pg-wallet-connect {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 6px 13px;
+  border-radius: var(--r-pill, 999px);
+  background: var(--surface-inset, #09061A);
+  color: var(--text-main, #F6F4FF);
+  border: 1.5px solid rgba(114, 91, 255, 0.58);
+  font-family: var(--font-sans, 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif);
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  line-height: 1.1;
+  white-space: nowrap;
+  cursor: pointer;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 0 14px rgba(114, 91, 255, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+              box-shadow 0.22s ease,
+              border-color 0.2s ease,
+              color 0.2s ease;
+}
+
+.pg-wallet-control .pg-wallet-connect:hover:not(:disabled) {
+  transform: translateY(-1px);
+  border-color: #FFBA2B;
+  box-shadow: 0 0 18px rgba(255, 186, 43, 0.32), 0 0 12px rgba(114, 91, 255, 0.32);
+}
+
+.pg-wallet-control .pg-wallet-connect:active:not(:disabled) {
+  transform: translateY(0) scale(0.985);
+}
+
+.pg-wallet-control .pg-wallet-connect:disabled {
+  opacity: 0.62;
+  cursor: wait;
+}
+
+/* Connected State — exact Saffron-bordered mono pill from preview */
+.pg-wallet-control .pg-wallet-connect.is-connected {
+  font-family: var(--font-mono, 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--text-main, #F6F4FF);
+  background: var(--surface-inset, #09061A);
+  border: 1.5px solid rgba(255, 186, 43, 0.58);
+  box-shadow: 0 0 14px rgba(255, 186, 43, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.10);
+}
+
+.pg-wallet-control .pg-wallet-connect.is-connected:hover:not(:disabled) {
+  transform: translateY(-1px);
+  border-color: #FFBA2B;
+  box-shadow: 0 0 18px rgba(255, 186, 43, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+/* Mismatch State (wrong wallet connected) */
+.pg-wallet-control .pg-wallet-connect.is-mismatch {
+  color: #FDA4AF;
+  border-color: rgba(244, 63, 94, 0.72);
+  background: rgba(244, 63, 94, 0.08);
+  box-shadow: 0 0 14px rgba(244, 63, 94, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.pg-wallet-control .pg-wallet-connect.is-mismatch:hover:not(:disabled) {
+  border-color: #FB7185;
+  box-shadow: 0 0 18px rgba(244, 63, 94, 0.40);
+}
+
+/* Status Dot (exact .vip-dot pulse when connected) */
+.pg-wallet-control .pg-connection-dot {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 7px;
+  border-radius: 50%;
+  background: #F87171;
+  box-shadow: 0 0 8px rgba(248, 113, 113, 0.55);
+}
+
+.pg-wallet-control .pg-wallet-connect.is-connected .pg-connection-dot {
+  background: #FFBA2B;
+  box-shadow: 0 0 8px #FFBA2B;
+  animation: pg-wc-dot-pulse 1.5s infinite;
+}
+
+.pg-wallet-control .pg-wallet-connect.is-mismatch .pg-connection-dot {
+  background: #F43F5E;
+  box-shadow: 0 0 8px rgba(244, 63, 94, 0.7);
+  animation: pg-wc-dot-pulse 1.2s infinite;
+}
+
+/* Meta Row (status caption + compact action button) */
+.pg-wallet-control-meta {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+/* Status Micro-Label */
+.pg-wallet-control-status {
+  font-family: var(--font-mono, 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace);
+  font-size: 9px;
+  line-height: 1.2;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding-right: 2px;
+  white-space: nowrap;
+}
+
+.pg-wallet-control-status.is-online {
+  color: #34D399;
+}
+
+.pg-wallet-control-status.is-offline {
+  color: #FDA4AF;
+}
+
+/* Compact Verify / Authorize / Switch Action Button (metallic Molten Saffron sheen) */
+.pg-wallet-verify-compact {
+  position: relative;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 240, 190, 0.88);
+  background: linear-gradient(135deg, #FFE29B 0%, #FFBA2B 32%, #D95C00 80%, #B34800 100%);
+  color: #120E36;
+  font-family: var(--font-sans, 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif);
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  line-height: 1.15;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: 0 0 14px rgba(255, 186, 43, 0.36),
+              inset 0 1px 0 rgba(255, 255, 255, 0.82),
+              inset 0 -1.5px 0 rgba(59, 21, 84, 0.28);
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+              box-shadow 0.22s ease,
+              filter 0.18s ease;
+}
+
+.pg-wallet-verify-compact::after {
+  content: "";
+  position: absolute;
+  inset: -40% auto -40% -35%;
+  width: 40%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.52), transparent);
+  transform: translateX(-140%) skewX(-24deg);
+  pointer-events: none;
+  animation: pg-wc-btn-sheen 5.2s ease-in-out infinite;
+}
+
+.pg-wallet-verify-compact:hover:not(:disabled) {
+  transform: translateY(-1px) scale(1.02);
+  filter: brightness(1.06);
+  box-shadow: 0 0 20px rgba(255, 186, 43, 0.58),
+              0 4px 12px rgba(217, 92, 0, 0.38),
+              inset 0 1px 0 rgba(255, 255, 255, 0.92);
+}
+
+.pg-wallet-verify-compact:active:not(:disabled) {
+  transform: translateY(0) scale(0.985);
+}
+
+.pg-wallet-verify-compact:disabled {
+  opacity: 0.48;
+  cursor: wait;
+  filter: grayscale(0.25);
+}
+
+/* Error / Notice Popover */
+.pg-wallet-control-message {
+  position: absolute;
+  z-index: 90;
+  right: 0;
+  top: calc(100% + 8px);
+  width: min(290px, 82vw);
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(14, 11, 38, 0.96);
+  border: 1.5px solid rgba(244, 63, 94, 0.55);
+  border-left: 3px solid #F43F5E;
+  color: #FFE4E6;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.45;
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.72), 0 0 18px rgba(244, 63, 94, 0.22);
+  animation: pg-wc-pop 0.18s ease;
+}
+
+/* ============================================================================
+   WALLET LINKED SUCCESS MODAL (Portaled above .pg-topbar backdrop-filter)
+   Exact 3-Layer Unclipped Backlight Halo + Diamond Bevel + Crown Aura
+   ============================================================================ */
+.pg-wallet-success-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  overflow-y: auto;
+  background: var(--overlay-bg, rgba(4, 2, 14, 0.80));
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+/* Outer 3-Layer Backlight Halo Host (imperial-dual) */
+.pg-wallet-success-host {
+  position: relative;
+  isolation: isolate;
+  overflow: visible;
+  width: min(400px, 100%);
+  border-radius: var(--r-card, 22px);
+  animation: pg-wc-pop 0.22s ease;
+}
+
+.pg-wallet-success-host::before {
+  content: "";
+  position: absolute;
+  inset: calc(-1 * var(--halo-spread, 21px));
+  border-radius: calc(var(--r-card, 22px) + 14px);
+  background:
+    radial-gradient(62% 72% at 12% 14%, rgba(114, 91, 255, 0.95) 0%, transparent 72%),
+    radial-gradient(62% 72% at 88% 86%, rgba(255, 186, 43, 0.95) 0%, transparent 72%);
+  filter: blur(var(--halo-blur, 60px));
+  opacity: min(1, var(--halo-alpha, 0.56));
+  z-index: -2;
+  pointer-events: none;
+  transform: scale(var(--halo-scale, 0.98));
+  animation: pg-wc-halo-breathe 4.6s ease-in-out infinite;
+}
+
+.pg-wallet-success-host::after {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border-radius: calc(var(--r-card, 22px) + 3px);
+  background: linear-gradient(135deg, #725BFF 0%, #FFBA2B 35%, #725BFF 70%, #FFBA2B 100%);
+  filter: blur(8px);
+  opacity: calc(var(--rim-op, 0.72) * 0.72);
+  z-index: -1;
+  pointer-events: none;
+}
+
+/* Inner Velvet Dark Card Surface */
+.pg-wallet-success-glass {
+  position: relative;
+  z-index: 2;
+  overflow: hidden;
+  width: 100%;
+  padding: 28px 24px 24px;
+  text-align: center;
+  border-radius: var(--r-inner, 20px);
+  border: 1px solid rgba(114, 91, 255, 0.28);
+  background:
+    radial-gradient(60% 55% at 0% 0%, var(--wash-indigo, rgba(114, 91, 255, 0.16)), transparent 65%),
+    radial-gradient(60% 55% at 100% 100%, var(--wash-saffron, rgba(255, 186, 43, 0.11)), transparent 65%),
+    var(--surface-card, #0E0B26);
+  box-shadow: var(--card-elev, 0 18px 42px -14px rgba(0, 0, 0, 0.82));
+  color: var(--text-main, #F6F4FF);
+  font-family: var(--font-sans, 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif);
+}
+
+/* Neon Rim opt-in compatibility if parent .pg-shell flips data-rim="on" */
+.pg-shell[data-rim="on"] .pg-wallet-success-glass {
+  border-color: transparent;
+}
+.pg-shell[data-rim="on"] .pg-wallet-success-glass::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  padding: 1.75px;
+  border-radius: inherit;
+  background: linear-gradient(135deg, #725BFF 0%, #C7BCFF 30%, #FFBA2B 68%, #D95C00 100%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+  z-index: 5;
+  opacity: var(--rim-op, 0.72);
+}
+
+/* Diamond Bevel top edge */
+.pg-wc-bevel-line {
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 1.5px;
+  background: linear-gradient(
+    90deg,
+    transparent 5%,
+    rgba(255, 255, 255, 0.65) 35%,
+    rgba(255, 186, 43, 0.90) 55%,
+    rgba(114, 91, 255, 0.65) 75%,
+    transparent 95%
+  );
+  pointer-events: none;
+  z-index: 6;
+}
+
+/* Crown Aura Check Badge */
+.pg-wc-aura-wrap {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  margin: 0 auto 14px;
+}
+
+.pg-wc-aura {
+  position: absolute;
+  inset: -6px;
+  border-radius: 50%;
+  background: conic-gradient(from 0deg, #725BFF, #FFBA2B, #3B1554, #FFBA2B, #725BFF);
+  filter: blur(9px);
+  opacity: 0.85;
+  z-index: 0;
+  pointer-events: none;
+  animation: pg-wc-aura-spin 5.5s linear infinite;
+}
+
+.pg-wallet-success-check {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #34D399, #059669);
+  border: 1px solid rgba(255, 255, 255, 0.42);
+  color: #FFFFFF;
+  font-size: 27px;
+  font-weight: 800;
+  box-shadow: 0 0 24px rgba(52, 211, 153, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.48);
+}
+
+.pg-wc-eyebrow {
+  margin: 0 0 4px;
+  font-family: var(--font-mono, 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace);
+  font-size: 0.64rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--eyebrow-ink, #FFBA2B);
+}
+
+.pg-wallet-success-glass h3 {
+  margin: 0 0 8px;
+  font-family: var(--font-display, 'Cinzel', Georgia, serif);
+  font-size: 1.2rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  color: var(--text-main, #F6F4FF);
+}
+
+.pg-wallet-success-glass p {
+  margin: 0 0 14px;
+  color: var(--text-sub, #C6BEF0);
+  font-size: 0.82rem;
+  line-height: 1.5;
+}
+
+.pg-wallet-success-glass strong {
+  display: block;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--surface-inset, #09061A);
+  border: 1px solid rgba(255, 186, 43, 0.44);
+  color: #FFBA2B;
+  font-family: var(--font-mono, 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.86rem;
+  font-weight: 700;
+  word-break: break-all;
+}
+
+.pg-wallet-success-glass button {
+  position: relative;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 20px;
+  min-width: 132px;
+  padding: 9px 20px;
+  border-radius: 11px;
+  border: 1px solid rgba(255, 240, 190, 0.88);
+  background: linear-gradient(135deg, #FFE29B 0%, #FFBA2B 32%, #D95C00 80%, #B34800 100%);
+  color: #120E36;
+  font-family: var(--font-sans, 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif);
+  font-size: 0.8rem;
+  font-weight: 800;
+  cursor: pointer;
+  box-shadow: 0 0 20px rgba(255, 186, 43, 0.44),
+              inset 0 1px 0 rgba(255, 255, 255, 0.82),
+              inset 0 -2px 0 rgba(59, 21, 84, 0.28);
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+              box-shadow 0.22s ease,
+              filter 0.18s ease;
+}
+
+.pg-wallet-success-glass button::after {
+  content: "";
+  position: absolute;
+  inset: -40% auto -40% -35%;
+  width: 40%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.52), transparent);
+  transform: translateX(-140%) skewX(-24deg);
+  pointer-events: none;
+  animation: pg-wc-btn-sheen 5.2s ease-in-out infinite;
+}
+
+.pg-wallet-success-glass button:hover {
+  transform: translateY(-2px) scale(1.01);
+  filter: brightness(1.06);
+  box-shadow: 0 0 28px rgba(255, 186, 43, 0.65),
+              0 6px 18px rgba(217, 92, 0, 0.42),
+              inset 0 1px 0 rgba(255, 255, 255, 0.92);
+}
+
+.pg-wallet-success-glass button:active {
+  transform: translateY(0) scale(0.985);
+}
+
+/* Optional Royal Light Compatibility */
+[data-stage="light"] .pg-wallet-control-message {
+  background: rgba(255, 255, 255, 0.96);
+  color: #9F1239;
+  box-shadow: 0 12px 28px rgba(18, 14, 54, 0.16);
+}
+
+[data-stage="light"] .pg-wallet-success-glass strong {
+  color: #A64600;
+  border-color: rgba(217, 92, 0, 0.45);
+}
+
+/* Reduced Motion */
+@media (prefers-reduced-motion: reduce) {
+  .pg-wallet-control *,
+  .pg-wallet-control *::before,
+  .pg-wallet-control *::after,
+  .pg-wallet-success-backdrop *,
+  .pg-wallet-success-backdrop *::before,
+  .pg-wallet-success-backdrop *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Mobile */
+@media (max-width: 520px) {
+  .pg-wallet-control {
+    max-width: min(210px, 56vw);
+  }
+  .pg-wallet-control .pg-wallet-connect {
+    min-height: 32px;
+    padding: 5px 10px;
+    font-size: 0.69rem;
+    gap: 6px;
+  }
+  .pg-wallet-control .pg-wallet-connect.is-connected {
+    font-size: 0.68rem;
+  }
+  .pg-wallet-control-status {
+    font-size: 7.5px;
+  }
+  .pg-wallet-verify-compact {
+    font-size: 8.5px;
+    padding: 4px 8px;
+  }
+}

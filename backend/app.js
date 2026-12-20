@@ -56,8 +56,10 @@ app.get("/api/cron/link-swap-expiry", async (req, res) => {
   }
   try {
     const linkSwap = require("./services/linkSwap");
-    const result = await linkSwap.sweepExpiredLinks({ limit: 500, adminEmail: "vercel-cron" });
-    res.json({ success: true, ...result });
+    const linkAssignment = require("./services/linkAssignment");
+    const expiry = await linkSwap.sweepExpiredLinks({ limit: 500, adminEmail: "vercel-cron" });
+    const assignment = await linkAssignment.processAutomaticAssignments({ limit: 100, actor: "vercel-cron" });
+    res.json({ success: true, expiry, assignment });
   } catch (error) {
     console.error("Scheduled link expiry failed:", error.message);
     res.status(500).json({ success: false, message: "Scheduled link expiry failed." });
@@ -92,25 +94,13 @@ app.use("/api", (req, res) => {
 
 
 app.use((err, req, res, _next) => {
-  // Correlate the browser's failed API request with its Vercel Runtime Log.
-  // Never return stack traces, SQL text, or secrets to the client.
-  const errorId = require("crypto").randomUUID();
-  const safePath = String(req.originalUrl || "").split("?")[0];
-  console.error("PEERGOLD_API_ERROR", JSON.stringify({
-    errorId,
-    method: req.method,
-    path: safePath,
+  console.error("PEERGOLD API ERROR:", {
+    path: req.originalUrl,
     message: err.message,
-    name: err.name,
     code: err.code,
     status: err.status,
-    responseCode: err.responseCode,
-    constraint: err.constraint,
-    table: err.table,
-    column: err.column,
-    stack: err.stack
-  }));
-  res.setHeader("X-PEERGOLD-ERROR-ID", errorId);
+    responseCode: err.responseCode
+  });
 
   // Gmail authentication failure
   if (
@@ -151,8 +141,7 @@ app.use((err, req, res, _next) => {
     success: false,
     message: err.status
       ? err.message
-      : "Internal server error. Please contact support.",
-    ...(!err.status ? { errorId } : {})
+      : "Internal server error. Please contact support."
   });
 });
 

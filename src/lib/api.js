@@ -32,9 +32,25 @@ export async function apiRequest(path, options = {}) {
   const walletSession = sessionStorage.getItem("peergold-wallet-session");
   if (walletSession && !headers["X-Wallet-Session"]) headers["X-Wallet-Session"] = walletSession;
   const response = await fetch(`${API}${path}`, { ...options, headers });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    const error = new Error(data.message || `Request failed (${response.status}).`);
+  const contentType = response.headers.get("content-type") || "";
+  const raw = await response.text();
+  let data = {};
+  if (contentType.includes("application/json")) {
+    try { data = raw ? JSON.parse(raw) : {}; }
+    catch { throw new Error("The server returned invalid JSON. Please refresh and try again."); }
+  } else if (raw.trim()) {
+    throw new Error("The API returned a non-JSON response. Check the API deployment and route configuration.");
+  }
+  if (!response.ok || data.success === false) {
+    const statusMessages = {
+      401: "Your session has expired. Please sign in again.",
+      403: "You do not have permission to perform this action.",
+      404: "The requested API route was not found. Please refresh after the latest deployment.",
+      422: "Some submitted values are invalid. Review them and try again.",
+      429: "Too many requests. Wait a moment and try again.",
+      500: "The server could not complete the request. Please try again later."
+    };
+    const error = new Error(data.message || statusMessages[response.status] || `Request failed (${response.status}).`);
     error.status = response.status;
     error.code = data.code;
     throw error;

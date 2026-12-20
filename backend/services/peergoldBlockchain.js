@@ -18,6 +18,7 @@ const FACTORY_ABI = [
 ];
 const TOKEN_ABI = [
   "function allowance(address owner,address spender) view returns (uint256)",
+  "function balanceOf(address account) view returns (uint256)",
   "function decimals() view returns (uint8)",
   "event Transfer(address indexed from,address indexed to,uint256 value)",
 ];
@@ -64,6 +65,30 @@ function getFactory(provider = getProvider()) {
 }
 function getToken(provider = getProvider()) {
   return new Contract(config().tokenAddress, TOKEN_ABI, provider);
+}
+
+async function getWalletIntelligence(walletAddress) {
+  const provider = getProvider();
+  await assertNetwork(provider);
+  const cfg = config();
+  const wallet = getAddress(walletAddress);
+  const token = getToken(provider);
+  const [rawToken, decimals, rawGas, blockNumber] = await Promise.all([
+    token.balanceOf(wallet),
+    token.decimals(),
+    provider.getBalance(wallet),
+    provider.getBlockNumber(),
+  ]);
+  const { formatUnits } = require("ethers");
+  return {
+    walletAddress: wallet,
+    chainId: 97,
+    tokenAddress: cfg.tokenAddress,
+    tokenBalance: Number(formatUnits(rawToken, decimals)),
+    nativeBnbBalance: Number(formatUnits(rawGas, 18)),
+    blockNumber,
+    observedAt: new Date().toISOString(),
+  };
 }
 
 async function getAccountForWallet(walletAddress) {
@@ -205,6 +230,7 @@ module.exports = {
   getFactory,
   getToken,
   getAccountForWallet,
+  getWalletIntelligence,
   verifyAccountCreation,
   signPHAuthorization,
   verifyPHTransaction,

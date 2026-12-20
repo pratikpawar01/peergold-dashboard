@@ -50,6 +50,9 @@ export default function LinkSwapWorkspace() {
   const [linkHistoryTab, setLinkHistoryTab] = useState("active");
   const [data, setData] = useState({ phRequests: [], ghRequests: [], links: [] });
   const [logs, setLogs] = useState([]);
+  const [walletChecks, setWalletChecks] = useState([]);
+  const [reconciliationQueue, setReconciliationQueue] = useState([]);
+  const [automation, setAutomation] = useState({ enabled: false, changedBy: null, changedAt: null, reason: "Initial safe default" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -82,9 +85,23 @@ export default function LinkSwapWorkspace() {
         ...(options.headers || {})
       }
     });
-    const body = await response.json().catch(() => ({}));
+    const contentType = response.headers.get("content-type") || "";
+    const raw = await response.text();
+    let body = {};
+    if (contentType.includes("application/json")) {
+      try { body = raw ? JSON.parse(raw) : {}; } catch { throw new Error("The server returned invalid JSON. Refresh and try again."); }
+    } else if (raw.trim()) {
+      throw new Error("The API returned a non-JSON response. Check the Vercel API deployment and route configuration.");
+    }
     if (!response.ok || body.success === false) {
-      throw new Error(body.message || `Request failed (${response.status})`);
+      const messages = {
+        401: "Your admin session has expired. Sign in again.",
+        403: "Your admin account does not have Link Swap permission.",
+        404: "The Link Assignment API route was not found. Verify the latest Vercel deployment.",
+        422: "Some submitted values are invalid. Review the form and try again.",
+        429: "Too many requests. Wait a moment and try again."
+      };
+      throw new Error(body.message || messages[response.status] || `Request failed (${response.status}).`);
     }
     return body;
   }, []);
@@ -93,18 +110,22 @@ export default function LinkSwapWorkspace() {
     setBusy(true);
     setError("");
     try {
-      const [queues, audit] = await Promise.all([
+      const [queues, audit, automationResult] = await Promise.all([
         request("/admin/link-swap/queues?phLimit=200&ghLimit=200"),
-        request("/admin/link-swap/audit")
+        request("/admin/link-swap/audit"),
+        request("/admin/link-swap/automation")
       ]);
       const nextPh = queues.phRequests || [];
       const nextGh = queues.ghRequests || [];
       const nextPhIds = new Set(nextPh.map(x => x.id));
       const nextGhIds = new Set(nextGh.map(x => x.id));
       setData({ phRequests: nextPh, ghRequests: nextGh, links: queues.links || [] });
+      setWalletChecks(queues.walletChecks || []);
+      setReconciliationQueue(queues.reconciliationQueue || []);
       setSelectedPh(prev => prev.filter(id => nextPhIds.has(id)));
       setSelectedGh(prev => prev.filter(id => nextGhIds.has(id)));
       setLogs(audit.events || []);
+      setAutomation(automationResult.automation || { enabled: false });
     } catch (e) {
       setError(e.message || "Unable to load Link Swap data.");
     } finally {
@@ -217,7 +238,7 @@ export default function LinkSwapWorkspace() {
       let body;
       if (modal.kind === "intercept") {
         path = "/admin/link-swap/intercept";
-        body = { phId: form.phId, ghId: form.ghId, amount: form.amount, extendHours: Number(form.extendHours) };
+        body = { phId: form.phId, ghId: form.ghId, amount: form.amount, reason: form.reason, extendHours: 24 };
       }
       if (modal.kind === "receiver") {
         path = `/admin/link-swap/${encodeURIComponent(modal.link.id)}/swap-receiver`;
@@ -247,13 +268,16 @@ export default function LinkSwapWorkspace() {
   }
 
   async function assignSelected() {
+    const reason = window.prompt("Reason for this manual PH/GH assignment:");
+    if (reason === null) return;
+    if (!reason.trim()) { setError("A reason is required for manual link assignment."); return; }
     setBusy(true);
     setError("");
     setNotice("");
     try {
       const result = await request("/admin/link-swap/assign-batch", {
         method: "POST",
-        body: JSON.stringify({ phIds: selectedPh, ghIds: selectedGh })
+        body: JSON.stringify({ phIds: selectedPh, ghIds: selectedGh, reason: reason.trim() })
       });
       setNotice(result.message || "Selected PH and GH users linked.");
       setSelectedPh([]);
@@ -353,6 +377,41 @@ export default function LinkSwapWorkspace() {
     } finally {
       setBusy(false);
     }
+  }
+
+  async function toggleAutomation() {
+    const reason = window.prompt(
+      automation.enabled
+        ? "Reason for pausing automatic link assignment:"
+        : "Reason for enabling automatic link assignment:"
+    );
+    if (reason === null) return;
+    if (!reason.trim()) { setError("A reason is required to change automation state."); return; }
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const result = await request("/admin/link-swap/automation", {
+        method: "PUT",
+        body: JSON.stringify({ enabled: !automation.enabled, reason: reason.trim() })
+      });
+      setAutomation(result.automation || { enabled: !automation.enabled });
+      setNotice(result.message || "Automation setting updated.");
+      await load();
+    } catch (e) {
+      setError(e.message || "Unable to update automation.");
+    } finally { setBusy(false); }
+  }
+
+  async function runAutomationNow() {
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const result = await request("/admin/link-swap/automation/run", {
+        method: "POST",
+        body: JSON.stringify({ limit: 40 })
+      });
+      setNotice(`Automatic assignment check completed. ${result.assignedLinks || 0} link(s) assigned.`);
+      await load();
+    } catch (e) { setError(e.message || "Automatic assignment could not run."); }
+    finally { setBusy(false); }
   }
 
   const tabs = [
@@ -487,8 +546,7 @@ export default function LinkSwapWorkspace() {
           </>
         )}
 
-        {modal.kind !== "intercept" && (
-          <Field label="Reason for change">
+        <Field label={modal.kind === "intercept" ? "Reason for manual assignment" : "Reason for change"}>
             <textarea
               required
               rows="3"
@@ -496,18 +554,10 @@ export default function LinkSwapWorkspace() {
               onChange={e => setForm({ ...form, reason: e.target.value })}
               placeholder="Document why this swap is required"
             />
-          </Field>
-        )}
+        </Field>
 
-        <Field label="Link timer extension (hours)">
-          <input
-            required
-            type="number"
-            min="1"
-            max="168"
-            value={form.extendHours}
-            onChange={e => setForm({ ...form, extendHours: e.target.value })}
-          />
+        <Field label="Assignment expiry (fixed)">
+          <input type="text" value="24 hours from activation" readOnly aria-readonly="true" />
         </Field>
 
         <div className="pg-ls-modal-note">
@@ -584,6 +634,82 @@ export default function LinkSwapWorkspace() {
           </button>
         </div>
       </div>
+
+      <div className="pg-ls-automation-panel">
+        <div>
+          <b>Automatic Link Assignment</b>
+          <span className={`pg-ls-status ${automation.enabled ? "green" : "amber"}`}>
+            {automation.enabled ? "ENABLED" : "PAUSED"}
+          </span>
+          <p>
+            {automation.changedAt
+              ? `Last changed by ${automation.changedBy || "admin"} · ${date(automation.changedAt)}`
+              : "Automatic assignment is safely paused until an admin enables it."}
+            {automation.reason ? ` · ${automation.reason}` : ""}
+          </p>
+        </div>
+        <div className="pg-ls-automation-actions">
+          <button type="button" className={`pg-ls-btn ${automation.enabled ? "secondary" : "gold"}`} onClick={toggleAutomation} disabled={busy}>
+            {automation.enabled ? "Pause Automation" : "Enable Automation"}
+          </button>
+          <button type="button" className="pg-ls-btn secondary" onClick={runAutomationNow} disabled={busy || !automation.enabled}>
+            <RefreshCw size={14}/> Run Matching Now
+          </button>
+        </div>
+      </div>
+
+      <details className="pg-ls-wallet-intel" open={reconciliationQueue.length > 0}>
+        <summary>
+          <span>Payment Reconciliation Queue</span>
+          <small>{reconciliationQueue.length} submitted transaction(s) awaiting backend confirmation</small>
+        </summary>
+        <div className="pg-ls-wallet-intel-table">
+          <table>
+            <thead><tr><th>PH Request</th><th>Member</th><th>Amount</th><th>Submitted Tx</th><th>PH Deadline</th><th>State</th></tr></thead>
+            <tbody>
+              {reconciliationQueue.slice(0, 20).map(row => (
+                <tr key={row.id}>
+                  <td><b>{row.id}</b></td>
+                  <td>{row.full_name || "Member"}<small>{row.user_id || short(row.member_id)}</small></td>
+                  <td className="amount">{money(row.amount)}</td>
+                  <td className="pg-ls-wallet-cell">{short(row.payment_tx_hash)}</td>
+                  <td>{date(row.ph_payment_deadline_at)}</td>
+                  <td><span className="pg-ls-status amber">RECONCILIATION HOLD</span></td>
+                </tr>
+              ))}
+              {!reconciliationQueue.length && <tr><td colSpan="6">No submitted PH transactions are awaiting reconciliation.</td></tr>}
+            </tbody>
+          </table>
+        </div>
+        <p className="pg-ls-wallet-intel-note">These assignments are held out of expiry recycling while a transaction hash is unresolved. Do not ask the member to pay again; reconcile the recorded hash first.</p>
+      </details>
+
+      <details className="pg-ls-wallet-intel">
+        <summary>
+          <span>Wallet Intelligence</span>
+          <small>Latest on-chain PH sender balance checks · {walletChecks.length} records</small>
+        </summary>
+        <div className="pg-ls-wallet-intel-table">
+          <table>
+            <thead><tr><th>Member</th><th>Verified wallet</th><th>USDT</th><th>BNB gas</th><th>Chain block</th><th>Result</th><th>Observed</th></tr></thead>
+            <tbody>
+              {walletChecks.slice(0, 12).map(row => (
+                <tr key={`${row.member_id}-${row.observed_at}`}>
+                  <td><b>{row.full_name || "Member"}</b><small>{row.user_id || short(row.member_id)}</small></td>
+                  <td className="pg-ls-wallet-cell">{short(row.wallet_address)}</td>
+                  <td className="amount">{row.token_balance == null ? "Unknown" : money(row.token_balance)}</td>
+                  <td>{row.native_balance == null ? "Unknown" : `${Number(row.native_balance).toFixed(5)} BNB`}</td>
+                  <td>{row.block_number || "—"}</td>
+                  <td><span className={`pg-ls-status ${row.result === "SUFFICIENT" ? "green" : row.result === "INSUFFICIENT" ? "red" : "amber"}`}>{row.result}</span></td>
+                  <td>{date(row.observed_at)}</td>
+                </tr>
+              ))}
+              {!walletChecks.length && <tr><td colSpan="7">No on-chain wallet checks have been recorded yet.</td></tr>}
+            </tbody>
+          </table>
+        </div>
+        <p className="pg-ls-wallet-intel-note">Wallet balances are point-in-time observations, not reserved funds. Unknown or stale RPC results are not treated as sufficient.</p>
+      </details>
 
       {error && (
         <div className="pg-ls-alert error" role="alert">
@@ -872,6 +998,7 @@ export default function LinkSwapWorkspace() {
                     </td>
                     <td>
                       <GHTypeBadge type={row.gh_type} />
+                      {row.gh_type === "WORKING_INCOME" && row.metadata?.splitPart && <small className="pg-ls-gh-wait-tag">MEMBER REQUEST {short(row.metadata.memberRequestId)} · PART {row.metadata.splitPart}/2</small>}
                     </td>
                     <td className="amount">{money(row.requested_amount)}</td>
                     <td className="amount">{money(row.unmatched_balance)}</td>
@@ -946,7 +1073,7 @@ function AssignmentQueueTable({rows,kind,selected,onToggle}) {
         <td><b>{row.member_name||row.system_id||(isPh?"PH Member":"GH Receiver")}</b><small>{short(row.id)}</small></td>
         <td>{row.system_id||row.user_code||row.referral_code||short(row.member_id)}</td>
         <td className="wallet-col">{row.wallet_address||"Wallet not registered"}</td>
-        {!isPh&&<td><GHTypeBadge type={row.gh_type}/>{row.metadata?.requeuedAfter24h&&<small className="pg-ls-gh-wait-tag">24H WAIT</small>}</td>}
+        {!isPh&&<td><GHTypeBadge type={row.gh_type}/>{row.metadata?.splitPart&&<small className="pg-ls-gh-wait-tag">REQUEST {short(row.metadata.memberRequestId)} · PART {row.metadata.splitPart}/2</small>}{row.metadata?.requeuedAfter24h&&<small className="pg-ls-gh-wait-tag">24H WAIT</small>}</td>}
         <td className="amount">{money(isPh?row.amount:row.requested_amount)}</td>
         <td className="amount">{money(row.unmatched_balance)}</td>
         <td>{dateOnly(row.created_at)}<small>{time(row.created_at)}</small></td>
@@ -1041,7 +1168,7 @@ function QueueTable({ title, description, rows, kind }) {
                 <td>
                   <b>{x.member_name || "Member"}</b>
                   <small>{x.system_id || x.user_code || x.referral_code || short(x.member_id)}</small>
-                  {kind === "gh" && <GHTypeBadge type={x.gh_type} />}
+                  {kind === "gh" && <><GHTypeBadge type={x.gh_type}/>{x.metadata?.splitPart&&<small className="pg-ls-gh-wait-tag">REQUEST {short(x.metadata.memberRequestId)} · PART {x.metadata.splitPart}/2</small>}</>}
                 </td>
                 <td className="gold-text">{short(x.id)}</td>
                 <td>{dateOnly(x.created_at)}</td>

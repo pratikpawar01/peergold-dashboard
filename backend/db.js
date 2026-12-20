@@ -258,6 +258,7 @@ const SCHEMA_SQL = `
       CREATE UNIQUE INDEX IF NOT EXISTS gh_requests_ph_installment_uidx ON gh_requests(source_ph_id,source_installment) WHERE source_ph_id IS NOT NULL;
       CREATE INDEX IF NOT EXISTS gh_requests_due_queue_idx ON gh_requests(status,eligible_at,priority DESC,created_at ASC);
       ALTER TABLE help_links ALTER COLUMN receiver_id DROP NOT NULL;
+      ALTER TABLE help_links ALTER COLUMN expires_at DROP NOT NULL;
       ALTER TABLE help_links ADD COLUMN IF NOT EXISTS system_wallet_profile_id BIGINT REFERENCES system_wallet_profiles(id) ON DELETE SET NULL;
       ALTER TABLE ph_requests ADD COLUMN IF NOT EXISTS recipient_details_visible_at TIMESTAMPTZ;
       ALTER TABLE ph_requests ADD COLUMN IF NOT EXISTS ph_payment_deadline_at TIMESTAMPTZ;
@@ -396,6 +397,39 @@ const SCHEMA_SQL = `
       );
       CREATE INDEX IF NOT EXISTS member_ph_streak_history_member_created_idx
         ON member_ph_streak_history(member_id, created_at DESC);
+
+      -- Link assignment intelligence: additive tables; legacy PH/GH/link rows remain untouched.
+      CREATE TABLE IF NOT EXISTS gh_assignment_exclusions (
+        id BIGSERIAL PRIMARY KEY,
+        gh_id VARCHAR(80) NOT NULL REFERENCES gh_requests(id) ON DELETE CASCADE,
+        ph_member_id UUID NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+        ph_cycle_key VARCHAR(120) NOT NULL,
+        failed_ph_id VARCHAR(80) REFERENCES ph_requests(id) ON DELETE SET NULL,
+        reason VARCHAR(80) NOT NULL DEFAULT 'ASSIGNMENT_EXPIRED',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        UNIQUE (gh_id, ph_member_id, ph_cycle_key)
+      );
+      CREATE INDEX IF NOT EXISTS gh_assignment_exclusions_member_idx
+        ON gh_assignment_exclusions(ph_member_id, ph_cycle_key);
+
+      CREATE TABLE IF NOT EXISTS link_assignment_wallet_snapshots (
+        id BIGSERIAL PRIMARY KEY,
+        member_id UUID NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+        wallet_address VARCHAR(42) NOT NULL,
+        chain_id INTEGER NOT NULL,
+        token_address VARCHAR(42) NOT NULL,
+        token_balance NUMERIC(30, 8),
+        native_balance NUMERIC(30, 18),
+        block_number BIGINT,
+        observed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        result VARCHAR(20) NOT NULL CHECK (result IN ('SUFFICIENT','INSUFFICIENT','UNKNOWN')),
+        details JSONB NOT NULL DEFAULT '{}'::jsonb
+      );
+      CREATE INDEX IF NOT EXISTS link_assignment_wallet_snapshot_latest_idx
+        ON link_assignment_wallet_snapshots(member_id, observed_at DESC);
+      INSERT INTO app_settings(key,value)
+        VALUES ('link_assignment_automation','{"enabled":false,"changedBy":null,"changedAt":null,"reason":"Initial safe default"}'::jsonb)
+        ON CONFLICT(key) DO NOTHING;
 `;
 
 // Schema changes are deployment operations, never part of an HTTP request.

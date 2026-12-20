@@ -378,6 +378,11 @@ router.post('/ph-requests/:id/confirm', requireDepartment('ph_requests'), async 
     const updated = await client.query(`UPDATE ph_requests SET status='Approved', approved_at=NOW(), address='', recipient_member_id=NULL, recipient_name=NULL, unmatched_balance=amount, metadata=metadata || jsonb_build_object('adminConfirmedBy',$2::text,'queueReleasedAt',NOW()) WHERE id=$1 RETURNING id,status,amount,created_at,approved_at,unmatched_balance`, [ph.id, req.auth.email]);
     await client.query(`INSERT INTO admin_audit_log(actor_email,action,target_email,details) SELECT $1,'PH_CONFIRMED_LINK_SWAP_QUEUE',m.email,jsonb_build_object('phId',$2::text,'amount',$3::numeric) FROM members m WHERE m.id=$4`, [req.auth.email,ph.id,ph.amount,ph.member_id]);
     await client.query('COMMIT');
+    try {
+      await require('../services/linkAssignment').processAutomaticAssignments({ limit: 40, actor: 'post-ph-approval' });
+    } catch (assignmentError) {
+      console.error('[LINK ASSIGNMENT] Post-approval matching deferred:', assignmentError.message);
+    }
     res.json({success:true,request:updated.rows[0],message:'PH confirmed. The sender is now available in Link Swap Management.'});
   } catch(error) { try{await client.query('ROLLBACK');}catch(_){} next(error); } finally { client.release(); }
 });
@@ -452,6 +457,27 @@ router.get('/streak-data', requireDepartment('reports'), async(req,res,next)=>{
 
 // LINK SWAP MANAGEMENT — all financial queue changes run inside PostgreSQL transactions.
 const linkSwap = require('../services/linkSwap');
+const linkAssignment = require('../services/linkAssignment');
+router.get('/link-swap/automation', requireDepartment('link_swap'), async (_req,res,next) => {
+  try { res.json({success:true,automation:await linkAssignment.getAutomationSettings()}); }
+  catch(error) { next(error); }
+});
+router.put('/link-swap/automation', requireDepartment('link_swap'), async (req,res,next) => {
+  try {
+    const automation = await linkAssignment.setAutomationSettings({
+      enabled: req.body?.enabled,
+      actor: req.auth.email,
+      reason: req.body?.reason
+    });
+    res.json({success:true,automation,message:automation.enabled?'Automatic link assignment enabled.':'Automatic link assignment paused.'});
+  } catch(error) { next(error); }
+});
+router.post('/link-swap/automation/run', requireDepartment('link_swap'), async (req,res,next) => {
+  try {
+    const result = await linkAssignment.processAutomaticAssignments({limit:req.body?.limit,actor:req.auth.email});
+    res.json({success:true,...result});
+  } catch(error) { next(error); }
+});
 router.get('/link-swap/queues', requireDepartment('link_swap'), async (req, res, next) => {
   try {
     const data = await linkSwap.getQueues({ phLimit: req.query.phLimit, ghLimit: req.query.ghLimit });
@@ -460,7 +486,7 @@ router.get('/link-swap/queues', requireDepartment('link_swap'), async (req, res,
 });
 router.post('/link-swap/assign-batch', requireDepartment('link_swap'), async (req,res,next)=>{
   try {
-    const result=await linkSwap.assignBatch({phIds:req.body?.phIds,ghIds:req.body?.ghIds,adminEmail:req.auth.email});
+    const result=await linkSwap.assignBatch({phIds:req.body?.phIds,ghIds:req.body?.ghIds,adminEmail:req.auth.email,reason:req.body?.reason});
     res.status(201).json({...result,message:`${result.assignedCount} link(s) assigned for ${Number(result.totalAmount || 0).toFixed(6).replace(/\.?0+$/, "")} USDT total.`});
   } catch(error){next(error);}
 });
@@ -468,7 +494,7 @@ router.post('/link-swap/intercept', requireDepartment('link_swap'), async (req, 
   try {
     const result = await linkSwap.interceptLink({
       phId: req.body?.phId, ghId: req.body?.ghId, amount: req.body?.amount,
-      adminEmail: req.auth.email, extendHours: req.body?.extendHours
+      adminEmail: req.auth.email, reason: req.body?.reason, extendHours: req.body?.extendHours
     });
     res.status(201).json(result);
   } catch (error) { next(error); }

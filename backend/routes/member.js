@@ -50,10 +50,14 @@ router.get('/ph-streak', async (req,res,next) => {
       restoration_started_at,restoration_deadline_at,restoration_fee_paid_at,post_restore_ph_deadline_at
       FROM member_ph_streaks WHERE member_id=$1 AND status IN ('ACTIVE','RESTORATION')
       ORDER BY started_at DESC LIMIT 1`,[req.auth.sub]);
-    const history = await pool.query(`SELECT id,event_type,streak_number,ph_quantity,ph_value,status,
-      transaction_hash,details,created_at
-      FROM member_ph_streak_history WHERE member_id=$1
-      ORDER BY created_at DESC,id DESC LIMIT 100`,[req.auth.sub]);
+    // Member-facing streak progress is PH-completion based, not lifecycle-event based.
+    // One PH request is one row even if its completion callback was replayed.
+    const history = await pool.query(`SELECT DISTINCT ON (COALESCE(NULLIF(transaction_hash,''), details->>'phRequestId', event_key))
+      id,event_type,streak_number,ph_quantity,ph_value,status,transaction_hash,details,created_at
+      FROM member_ph_streak_history
+      WHERE member_id=$1 AND event_type='PH_COMPLETED'
+      ORDER BY COALESCE(NULLIF(transaction_hash,''), details->>'phRequestId', event_key),created_at DESC,id DESC`,[req.auth.sub]);
+    const orderedHistory = history.rows.sort((a,b)=>new Date(b.created_at)-new Date(a.created_at));
     const started = await pool.query(`SELECT EXISTS(
       SELECT 1 FROM member_ph_streak_history
       WHERE member_id=$1 AND event_type IN ('STREAK_STARTED','PH_COMPLETED','STREAK_COMPLETED')
@@ -74,7 +78,7 @@ router.get('/ph-streak', async (req,res,next) => {
         AT TIME ZONE 'Asia/Kolkata' AS buffer_deadline_at`);
     res.json({success:true,streak:current.rows[0]||null,streakStarted:Boolean(started.rows[0]?.locked),
       lockedDailyPhCommitment:started.rows[0]?.locked_commitment ? Number(started.rows[0].locked_commitment) : null,
-      history:history.rows,timer:timer.rows[0]||null});
+      history:orderedHistory,timer:timer.rows[0]||null});
   } catch(error) { next(error); }
 });
 
@@ -259,12 +263,24 @@ router.get('/team-overview', async (req,res,next)=>{
       COALESCE((SELECT SUM(amount) FROM member_income_ledger WHERE member_id=$1 AND source_type='WORKING_INCOME' AND status='unclaimed'),0)::numeric AS earned,
       COALESCE((SELECT SUM(requested_amount) FROM gh_requests WHERE member_id=$1 AND gh_type='WORKING_INCOME' AND status<>'CANCELLED'),0)::numeric AS requested`,[memberId]);
     const workingIncome={earned:Number(working.rows[0].earned),used:Number(working.rows[0].requested),available:Math.max(0,Number(working.rows[0].earned)-Number(working.rows[0].requested))};
-    workingIncome.eligibleRequests=Math.floor((workingIncome.available+0.000001)/100);
-    const workingHistory = await pool.query(`SELECT id,requested_amount,status,created_at,
+    workingIncome.eligibleRequests=Math.floor((workingIncome.available+0.000001)/20);
+    const workingHistory = await pool.query(`SELECT id,requested_amount,status,created_at,metadata,
       NULLIF(metadata->>'receiverConfirmedAt','') AS received_at,
       COALESCE(NULLIF(metadata->>'transactionHash',''),NULLIF(metadata->>'txHash',''),NULLIF(metadata->>'tx_hash','')) AS tx_hash
       FROM gh_requests WHERE member_id=$1 AND gh_type='WORKING_INCOME' ORDER BY created_at DESC,id DESC LIMIT 500`,[memberId]);
-    workingIncome.history = workingHistory.rows.map(row=>({...row,requested_amount:Number(row.requested_amount)}));
+    const workingGroups = new Map();
+    for (const row of workingHistory.rows) {
+      const groupId = String(row.metadata?.memberRequestId || row.id);
+      const group = workingGroups.get(groupId) || {id:groupId,requested_amount:0,status:'COMPLETED',created_at:row.created_at,received_at:null,tx_hash:row.tx_hash||null,childGhIds:[]};
+      group.requested_amount += Number(row.requested_amount||0);
+      group.childGhIds.push(row.id);
+      if (row.status !== 'COMPLETED') group.status = row.status;
+      if (row.received_at && (!group.received_at || new Date(row.received_at)>new Date(group.received_at))) group.received_at=row.received_at;
+      if (!group.tx_hash && row.tx_hash) group.tx_hash=row.tx_hash;
+      if (new Date(row.created_at)<new Date(group.created_at)) group.created_at=row.created_at;
+      workingGroups.set(groupId,group);
+    }
+    workingIncome.history = [...workingGroups.values()].sort((a,b)=>new Date(b.created_at)-new Date(a.created_at));
     res.json({success:true,workingIncome,team:{members,levels,totalMembers:members.length,directMembers:members.filter(m=>m.level===1).length,activeDirectMembers:members.filter(m=>m.level===1 && m.status==='active' && Number(m.total_ph)>0).length,activeMembers:members.filter(m=>m.status==='active').length,unlockedLevels:levels.filter(l=>l.unlocked).length},income:Object.fromEntries(Object.entries(totals).map(([k,v])=>[k,Number(v||0)])),levelUnlockDirects:Array(10).fill(1)});
   } catch(error){next(error);}
 });
@@ -354,8 +370,23 @@ router.get('/activity', async (req, res, next) => {
       pool.query(`SELECT COUNT(*)::int AS available FROM pin_purchases WHERE member_id=$1 AND status='AVAILABLE'`,[memberId])
     ]);
     // Keep PH_USER streak-linked GH separate from WORKING_INCOME GH requests.
-    const timeBasedGhRows = gh.rows.filter(row => row.gh_type === 'PH_USER');
-    const workingIncomeGhRows = gh.rows.filter(row => row.gh_type === 'WORKING_INCOME');
+    const timeBasedGhRows = gh.rows.filter(row => row.gh_type === 'PH_USER' && row.metadata?.source === 'PH_STREAK');
+    const workingIncomeGhRowsRaw = gh.rows.filter(row => row.gh_type === 'WORKING_INCOME');
+    // Members see one logical 20 USDT request; Admin/Link Swap still receives
+    // the two underlying 10 USDT gh_requests as independent matchable rows.
+    const workingIncomeGroups = new Map();
+    for (const row of workingIncomeGhRowsRaw) {
+      const groupId=String(row.metadata?.memberRequestId||row.id);
+      const group=workingIncomeGroups.get(groupId)||{id:groupId,requested_amount:0,unmatched_balance:0,status:'OPEN',created_at:row.created_at,gh_type:'WORKING_INCOME',childGhIds:[]};
+      group.requested_amount+=Number(row.requested_amount||0);
+      group.unmatched_balance+=Number(row.unmatched_balance||0);
+      group.childGhIds.push(row.id);
+      if(row.status==='COMPLETED') group.status='COMPLETED';
+      else if(row.status==='MATCHED' && group.status!=='COMPLETED') group.status='MATCHED';
+      else if(row.status!=='OPEN' && group.status==='OPEN') group.status=row.status;
+      workingIncomeGroups.set(groupId,group);
+    }
+    const workingIncomeGhRows=[...workingIncomeGroups.values()];
     const ghActivity = timeBasedGhRows.filter(row => row.status !== 'COMPLETED' && row.status !== 'CANCELLED').map(row => ({
       id: row.id, phId: row.source_ph_id || '—', sequence: Number(row.source_installment || 0),
       streakBased: row.metadata?.source === 'PH_STREAK',
@@ -384,13 +415,13 @@ router.get('/activity', async (req, res, next) => {
         WHERE pp.member_id=$1 AND pp.status IN ('REQUESTED','CONSUMED','BURNED')
         ORDER BY COALESCE(pl.created_at,pr.payment_sent_at,pr.expired_at,pr.approved_at,pr.created_at,pp.created_at) ${historySort} LIMIT $2 OFFSET $3`,[memberId,historyPageSize,historyOffset]),
       pool.query(`SELECT p.id AS ph_id,p.amount,p.payment_sent_at,p.payment_tx_hash,p.created_at,p.metadata,
-          COALESCE(jsonb_agg(jsonb_build_object(
+          COALESCE(jsonb_agg(DISTINCT jsonb_build_object(
             'ghUserId',COALESCE(NULLIF(gm.user_code,''),NULLIF(gm.referral_code,''),NULLIF(sw.public_uid,''),g.system_id,'—'),
             'ghFullName',CASE WHEN sw.id IS NOT NULL THEN CASE WHEN COALESCE(sw.full_name,'') ~* '^System ID:' THEN 'PEERGOLD Receiver' ELSE COALESCE(NULLIF(sw.full_name,''),'PEERGOLD Receiver') END ELSE COALESCE(NULLIF(gm.full_name,''),NULLIF(g.member_name,''),'Member') END,
             'walletAddress',COALESCE(NULLIF(gm.wallet_address,''),gm.verified_wallet_address,NULLIF(g.wallet_address,''),sw.wallet_address,'')
           )) FILTER (WHERE l.id IS NOT NULL),'[]'::jsonb) AS gh_recipients
         FROM ph_requests p
-        LEFT JOIN help_links l ON l.ph_id=p.id AND l.status IN ('PENDING','SLIP_UPLOADED','CONFIRMED')
+        LEFT JOIN help_links l ON l.ph_id=p.id
         LEFT JOIN gh_requests g ON g.id=l.gh_id
         LEFT JOIN members gm ON gm.id=l.receiver_id
         LEFT JOIN system_wallet_profiles sw ON sw.id=l.system_wallet_profile_id
@@ -614,6 +645,62 @@ router.post('/ph-requests/:id/prepare-payment', async (req,res,next)=>{
   } catch(error) { next(error); }
 });
 
+// Persist the submitted transaction hash before waiting for mining. Expiry
+// processing must never recycle this assignment while chain reconciliation is pending.
+router.post('/ph-requests/:id/submit-tx', async (req,res,next)=>{
+  const client = await pool.connect();
+  try {
+    const txHash = String(req.body?.txHash || '').trim();
+    if (!/^0x[0-9a-fA-F]{64}$/.test(txHash)) throw fail('A valid BNB Testnet transaction hash is required.');
+    await client.query('BEGIN');
+    const locked = await client.query(
+      `SELECT id,member_id,amount,status,payment_sent_at,payment_tx_hash
+       FROM ph_requests WHERE id=$1 AND member_id=$2 FOR UPDATE`,
+      [req.params.id,req.auth.sub]
+    );
+    const ph = locked.rows[0];
+    if (!ph) throw fail('PH request not found.',404);
+    if (ph.payment_sent_at) throw fail('This PH request has already been completed.',409);
+    if (Math.abs(Number(ph.amount)-20)>0.000001) throw fail('Only 20 USDT PH requests can be submitted through this flow.',409);
+    const member = await client.query(
+      `SELECT verified_wallet_address,peergold_account_address FROM members
+       WHERE id=$1 AND status='active'`,
+      [req.auth.sub]
+    );
+    const owner = String(member.rows[0]?.verified_wallet_address || '');
+    const account = String(member.rows[0]?.peergold_account_address || '');
+    if (!owner || owner.toLowerCase() !== String(req.verifiedWalletAddress).toLowerCase() || !account) {
+      throw fail('Verified wallet or individual smart account is missing.',403);
+    }
+    const provider = blockchain.getProvider();
+    const transaction = await provider.getTransaction(txHash);
+    if (!transaction) throw fail('The transaction is not visible on BNB Testnet yet. Wait briefly and submit the same hash again.',409);
+    const submittedReceipt = await provider.getTransactionReceipt(txHash);
+    if (submittedReceipt && submittedReceipt.status === 0) throw fail('This PH transaction reverted. Submit a new transaction hash after correcting the issue.',409);
+    if (String(transaction.from||'').toLowerCase() !== owner.toLowerCase() ||
+        String(transaction.to||'').toLowerCase() !== account.toLowerCase()) {
+      throw fail('Transaction sender or destination does not match this PH request.',400);
+    }
+    const previousHash = String(ph.payment_tx_hash || '');
+    if (previousHash && previousHash.toLowerCase() !== txHash.toLowerCase()) {
+      const previousReceipt = await provider.getTransactionReceipt(previousHash);
+      if (!previousReceipt || previousReceipt.status === 1) {
+        throw fail('A previous PH transaction is still pending or succeeded. Reconcile that same transaction; do not send another payment.',409);
+      }
+    }
+    await client.query(
+      `UPDATE ph_requests SET payment_tx_hash=$2
+       WHERE id=$1 AND payment_sent_at IS NULL`,
+      [ph.id,txHash]
+    );
+    await client.query('COMMIT');
+    res.json({success:true,txHash,recorded:true,message:'Submitted PH transaction recorded. The assignment will be held until blockchain reconciliation.'});
+  } catch(error) {
+    await client.query('ROLLBACK').catch(()=>{});
+    next(error);
+  } finally { client.release(); }
+});
+
 // Verify the actual transaction on-chain before updating PEERGOLD's PH ledger.
 router.post('/ph-requests/:id/confirm-payment', async (req,res,next)=>{
   const client = await pool.connect();
@@ -621,7 +708,7 @@ router.post('/ph-requests/:id/confirm-payment', async (req,res,next)=>{
     const txHash = String(req.body?.txHash || '').trim();
     if (!/^0x[0-9a-fA-F]{64}$/.test(txHash)) throw fail('A valid BNB Testnet transaction hash is required.');
     await client.query('BEGIN');
-    const locked = await client.query(`SELECT id,member_id,member_name,amount,status,metadata,created_at,ph_payment_deadline_at,payment_sent_at
+    const locked = await client.query(`SELECT id,member_id,member_name,amount,status,metadata,created_at,ph_payment_deadline_at,payment_sent_at,payment_tx_hash
       FROM ph_requests WHERE id=$1::varchar(80) AND member_id=$2::uuid FOR UPDATE`, [req.params.id,req.auth.sub]);
     const ph = locked.rows[0];
     if (!ph) throw fail('PH request not found.',404);
@@ -631,6 +718,9 @@ router.post('/ph-requests/:id/confirm-payment', async (req,res,next)=>{
         return res.json({success:true,alreadyConfirmed:true,txHash,message:'This PH transaction was already verified.'});
       }
       throw fail('This PH request has already been completed with another transaction.',409);
+    }
+    if (ph.payment_tx_hash && String(ph.payment_tx_hash).toLowerCase() !== txHash.toLowerCase()) {
+      throw fail('This PH request has a different submitted transaction awaiting reconciliation. Do not send again.',409);
     }
     const allocatedPin = await assertPhPinAllocated(client, { phId: ph.id, memberId: req.auth.sub, pinId: ph.metadata?.pinId, lock: true });
     if (Math.abs(Number(ph.amount)-20)>0.000001) throw fail('Only 20 USDT PH requests can be confirmed through this flow.',409);
@@ -667,7 +757,15 @@ router.post('/ph-requests/:id/confirm-payment', async (req,res,next)=>{
       SELECT $1::varchar(80),$2::uuid,'USED',$3::varchar(80)
       WHERE NOT EXISTS(SELECT 1 FROM pin_wallet_ledger WHERE pin_id=$1::varchar(80) AND event_type='USED' AND reference_id=$3::varchar(80))`,[allocatedPin.id,req.auth.sub,ph.id]);
     const streakId=String(ph.metadata?.streakId||'');
-    if(streakId){
+    // A transaction hash can complete only one PH streak event for this member.
+    // This protects the streak counter when a callback is replayed against a
+    // second/duplicate PH row carrying the same on-chain transaction.
+    const priorStreakPayment = verified.transactionHash ? await client.query(
+      `SELECT id FROM member_ph_streak_history
+       WHERE member_id=$1 AND event_type='PH_COMPLETED' AND transaction_hash=$2 LIMIT 1 FOR UPDATE`,
+      [req.auth.sub,verified.transactionHash]
+    ) : {rowCount:0};
+    if(streakId && !priorStreakPayment.rowCount){
       const streak=await client.query(`SELECT id,daily_ph_commitment,successful_streak_count
         FROM member_ph_streaks WHERE id=$1::uuid AND member_id=$2::uuid AND status IN ('ACTIVE','RESTORATION') FOR UPDATE`,
         [streakId,req.auth.sub]);
@@ -681,11 +779,15 @@ router.post('/ph-requests/:id/confirm-payment', async (req,res,next)=>{
           [streakId,req.auth.sub,`ph:${ph.id}`,Number(streak.rows[0].successful_streak_count)+1,sent.rows[0].amount,verified.transactionHash,
            ph.metadata?.streakCycleStart || ph.created_at,JSON.stringify({phRequestId:ph.id,cycleStart:ph.metadata?.streakCycleStart || ph.created_at})]);
         const completed=await client.query(`SELECT COUNT(*)::int AS qty,COALESCE(SUM(ph_value),0)::numeric AS total
-          FROM member_ph_streak_history
-          WHERE streak_id=$1::uuid AND event_type='PH_COMPLETED'
-            AND details->>'cycleStart'=$2::text
-            AND created_at >= COALESCE((SELECT MAX(created_at) FROM member_ph_streak_history
-              WHERE streak_id=$1::uuid AND event_type='STREAK_COMPLETED'),'epoch'::timestamptz)`,
+          FROM (
+            SELECT DISTINCT ON (COALESCE(NULLIF(transaction_hash,''),details->>'phRequestId',event_key)) ph_value
+            FROM member_ph_streak_history
+            WHERE streak_id=$1::uuid AND event_type='PH_COMPLETED'
+              AND details->>'cycleStart'=$2::text
+              AND created_at >= COALESCE((SELECT MAX(created_at) FROM member_ph_streak_history
+                WHERE streak_id=$1::uuid AND event_type='STREAK_COMPLETED'),'epoch'::timestamptz)
+            ORDER BY COALESCE(NULLIF(transaction_hash,''),details->>'phRequestId',event_key),created_at DESC,id DESC
+          ) unique_ph_payments`,
           [streakId,String(ph.metadata?.streakCycleStart || ph.created_at)]);
         const completedQty=Number(completed.rows[0]?.qty||0);
         const cycleStart=ph.metadata?.streakCycleStart || ph.created_at;
@@ -712,21 +814,30 @@ router.post('/ph-requests/:id/confirm-payment', async (req,res,next)=>{
               const sourceQty=Number(sourceStreak.rows[0].ph_quantity||0);
               const sourcePhId=String(sourceStreak.rows[0].details?.phRequestId||'');
               if(sourceQty>0 && sourcePhId){
-                const streakGhAmount=Number((sourceQty*30).toFixed(6));
-                const ghId=generateId('GH');
-                await client.query(`INSERT INTO gh_requests
-                  (id,member_id,member_name,requested_amount,unmatched_balance,status,metadata,gh_type,eligible_at,source_ph_id,source_installment)
-                  VALUES($1,$2,$3,$4,$4,'OPEN',$5::jsonb,'PH_USER',NOW()+INTERVAL '12 hours',$6,$7)
-                  ON CONFLICT (source_ph_id,source_installment) WHERE source_ph_id IS NOT NULL DO NOTHING`,
-                  [ghId,req.auth.sub,ph.member_name||'Member',streakGhAmount,
-                   JSON.stringify({source:'PH_STREAK',streakId,sourceStreakNumber:nextStreak-6,releasedAtStreak:nextStreak,
-                     phQuantity:sourceQty,receivingWindowHours:'12-24'}),sourcePhId,nextStreak]);
-                await client.query(`INSERT INTO member_ph_streak_history
-                  (streak_id,member_id,event_key,event_type,streak_number,ph_quantity,ph_value,status,transaction_hash,details)
-                  VALUES($1::uuid,$2::uuid,$3,'GH_ELIGIBLE',$4,$5,$6,'ELIGIBLE',$7,$8::jsonb)
-                  ON CONFLICT(event_key) DO NOTHING`,
-                  [streakId,req.auth.sub,`gh:${streakId}:${nextStreak}`,nextStreak,sourceQty,streakGhAmount,verified.transactionHash,
-                   JSON.stringify({ghRequestId:ghId,sourceStreakNumber:nextStreak-6,eligibleAtHours:12,receivingWindowHours:24})]);
+                // Each successful daily PH unlocks three independently traceable
+                // 10 USDT GH requests. They become eligible immediately so same-day
+                // assignment is possible; the existing 24h assignment timer starts
+                // only when an actual PH/GH link is created.
+                for (let installment = 1; installment <= 3; installment++) {
+                  const streakGhAmount = 10;
+                  const ghId = generateId('GH');
+                  const ghInsert = await client.query(`INSERT INTO gh_requests
+                    (id,member_id,member_name,requested_amount,unmatched_balance,status,metadata,gh_type,eligible_at,source_ph_id,source_installment)
+                    VALUES($1,$2,$3,$4,$4,'OPEN',$5::jsonb,'PH_USER',NOW(),$6,$7)
+                    ON CONFLICT (source_ph_id,source_installment) WHERE source_ph_id IS NOT NULL DO NOTHING
+                    RETURNING id`,
+                    [ghId,req.auth.sub,ph.member_name||'Member',streakGhAmount,
+                     JSON.stringify({source:'PH_STREAK',streakId,sourceStreakNumber:nextStreak-6,releasedAtStreak:nextStreak,
+                       phQuantity:sourceQty,installment,installments:3,receivingWindowHours:24}),sourcePhId,installment]);
+                  if (ghInsert.rowCount) {
+                    await client.query(`INSERT INTO member_ph_streak_history
+                      (streak_id,member_id,event_key,event_type,streak_number,ph_quantity,ph_value,status,transaction_hash,details)
+                      VALUES($1::uuid,$2::uuid,$3,'GH_ELIGIBLE',$4,$5,$6,'ELIGIBLE',$7,$8::jsonb)
+                      ON CONFLICT(event_key) DO NOTHING`,
+                      [streakId,req.auth.sub,`gh:${streakId}:${nextStreak}:${installment}`,nextStreak,sourceQty,streakGhAmount,verified.transactionHash,
+                       JSON.stringify({ghRequestId:ghId,installment,installments:3,sourceStreakNumber:nextStreak-6,eligibleAtHours:0,receivingWindowHours:24})]);
+                  }
+                }
               }
             }
           }
@@ -749,6 +860,13 @@ router.post('/ph-requests/:id/confirm-payment', async (req,res,next)=>{
     // New PH-linked GH entitlement is created once per successful streak above.
     // The former Day 8 / Day 16 installment schedule is intentionally not created for new PHs.
     await client.query('COMMIT');
+    // Matching runs after the verified PH transaction commits. A matching/RPC
+    // failure must never roll back or misreport the already verified PH payment.
+    try {
+      await require('../services/linkAssignment').processAutomaticAssignments({ limit: 40, actor: 'post-ph-confirmation' });
+    } catch (assignmentError) {
+      console.error('[LINK ASSIGNMENT] Post-PH matching deferred:', assignmentError.message);
+    }
     res.json({success:true,blockchainVerified:true,txHash:verified.transactionHash,blockNumber:verified.blockNumber,amount:20,message:'Two 10 mUSDT transfers were verified on BNB Testnet. PH is completed.'});
   } catch(error) { try{await client.query('ROLLBACK');}catch(_){} next(error); }
   finally { client.release(); }
@@ -845,19 +963,24 @@ router.post('/gh-requests', async (req,res,next) => {
     const earned=await client.query(`SELECT COALESCE(SUM(amount),0)::numeric AS total FROM member_income_ledger WHERE member_id=$1 AND source_type='WORKING_INCOME' AND status='unclaimed'`,[req.auth.sub]);
     const reserved=await client.query(`SELECT COALESCE(SUM(requested_amount),0)::numeric AS total FROM gh_requests WHERE member_id=$1 AND gh_type='WORKING_INCOME' AND status<>'CANCELLED'`,[req.auth.sub]);
     const available=Number(earned.rows[0].total)-Number(reserved.rows[0].total);
-    const eligible=Math.floor((available+0.000001)/100);
-    if(quantity>eligible) throw fail(`You can currently request ${eligible} GH request(s). Available Working Income: ${Math.max(0,available).toFixed(2)} USDT.`,409);
+    const eligible=Math.floor((available+0.000001)/20);
+    if(quantity>eligible) throw fail(`You can currently request ${eligible} Working Income GH request(s). Available Working Income: ${Math.max(0,available).toFixed(2)} USDT. Each request requires 20 USDT.`,409);
     const created=[];
     for(let i=0;i<quantity;i++){
-      const requestId=id('GH');
-      const result=await client.query(`INSERT INTO gh_requests(id,member_id,member_name,requested_amount,unmatched_balance,status,metadata,gh_type,eligible_at)
-        VALUES($1,$2,$3,100,100,'OPEN',$4::jsonb,'WORKING_INCOME',NOW())
-        RETURNING id,requested_amount,unmatched_balance,status,created_at,eligible_at,gh_type`,
-        [requestId,req.auth.sub,member.rows[0].full_name,JSON.stringify({practiceMode:true,memberSubmitted:true,source:'WORKING_INCOME'})]);
-      created.push(result.rows[0]);
+      const memberRequestId=id('GH');
+      const childRows=[];
+      for(let part=1;part<=2;part++){
+        const requestId=id('GH');
+        const result=await client.query(`INSERT INTO gh_requests(id,member_id,member_name,requested_amount,unmatched_balance,status,metadata,gh_type,eligible_at)
+          VALUES($1,$2,$3,10,10,'OPEN',$4::jsonb,'WORKING_INCOME',NOW())
+          RETURNING id,requested_amount,unmatched_balance,status,created_at,eligible_at,gh_type`,
+          [requestId,req.auth.sub,member.rows[0].full_name,JSON.stringify({practiceMode:true,memberSubmitted:true,source:'WORKING_INCOME',memberRequestId,memberRequestAmount:20,splitPart:part,splitTotal:2})]);
+        childRows.push(result.rows[0]);
+      }
+      created.push({id:memberRequestId,requested_amount:20,parts:childRows});
     }
     await client.query('COMMIT');
-    res.status(201).json({success:true,requests:created,requestCount:created.length,message:`${created.length} Working Income GH request(s) created at 100 USDT each.`});
+    res.status(201).json({success:true,requests:created,requestCount:created.length,adminGhRecordCount:created.length*2,message:`${created.length} Working Income GH request(s) created. Each member request is represented by two separate 10 USDT GH records in Admin Link Swap.`});
   } catch(error){try{await client.query('ROLLBACK');}catch(_){} next(error);} finally{client.release();}
 });
 
