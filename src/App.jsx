@@ -1,8 +1,9 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Dashboard from "./dashboard/Dashboard";
 import AdminPanel from "./admin/AdminPanel";
 import EmailOtpVerification from "./auth/EmailOtpVerification";
 import { API, readMemberSession, saveMemberSession, clearMemberSession } from "./lib/api";
+import "./App.royal-neon.css";
 import {
   ArrowRight,
   Eye,
@@ -11,11 +12,23 @@ import {
   LockKeyhole,
   UserRoundPlus,
   ShieldCheck,
-  Zap,
-  UsersRound,
   Sparkles,
+  CheckCircle2,
+  X,
+  KeyRound,
 } from "lucide-react";
 
+async function readAuthResponse(response) {
+  const contentType = response.headers.get("content-type") || "";
+  if (!contentType.includes("application/json")) {
+    throw new Error("The API returned a non-JSON response. Check the API deployment and route configuration.");
+  }
+  try {
+    return await response.json();
+  } catch {
+    throw new Error("The server returned invalid JSON. Please refresh and try again.");
+  }
+}
 
 export default function App() {
   const [mode, setMode] = useState("signup");
@@ -36,6 +49,19 @@ export default function App() {
   const [otpChallenge, setOtpChallenge] = useState(null);
   const [otpCode, setOtpCode] = useState("");
   const [otpSecondsLeft, setOtpSecondsLeft] = useState(600);
+  const [referralStatus, setReferralStatus] = useState({ state: "", name: "", message: "" });
+  const referralLookupRef = useRef(0);
+  const [forgotOpen, setForgotOpen] = useState(false);
+  const [forgotStep, setForgotStep] = useState("email");
+  const [forgotEmail, setForgotEmail] = useState("");
+  const [forgotChallengeId, setForgotChallengeId] = useState("");
+  const [forgotOtp, setForgotOtp] = useState("");
+  const [forgotResetToken, setForgotResetToken] = useState("");
+  const [forgotPassword, setForgotPassword] = useState("");
+  const [forgotConfirmPassword, setForgotConfirmPassword] = useState("");
+  const [forgotBusy, setForgotBusy] = useState(false);
+  const [forgotMessage, setForgotMessage] = useState("");
+  const [forgotMessageType, setForgotMessageType] = useState("error");
   const isLoggedIn = Boolean(session?.token && session?.user);
   const handleWalletVerified = useCallback((nextSession) => { saveMemberSession(nextSession); setSession(nextSession); }, []);
 
@@ -51,6 +77,33 @@ export default function App() {
 
     return () => window.clearInterval(timer);
   }, [otpChallenge?.id]);
+
+  useEffect(() => {
+    const code = String(form.referral || "").trim().toUpperCase();
+    const lookupId = ++referralLookupRef.current;
+    if (!isSignup || !code) {
+      setReferralStatus({ state: "", name: "", message: "" });
+      return undefined;
+    }
+    setReferralStatus({ state: "checking", name: "", message: "Checking referral code..." });
+    const timer = window.setTimeout(async () => {
+      try {
+        const response = await fetch(`${API}/auth/referral/${encodeURIComponent(code)}`);
+        const data = await readAuthResponse(response);
+        if (lookupId !== referralLookupRef.current) return;
+        if (!response.ok || !data.success || !data.referral?.fullName) {
+          setReferralStatus({ state: "error", name: "", message: data.message || "Referral code not found or inactive." });
+          return;
+        }
+        setReferralStatus({ state: "valid", name: data.referral.fullName, message: "Verified referral" });
+      } catch {
+        if (lookupId === referralLookupRef.current) {
+          setReferralStatus({ state: "error", name: "", message: "Could not verify referral code. Try again." });
+        }
+      }
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [form.referral, isSignup]);
 
   const update = (key, value) => {
     setForm((current) => ({ ...current, [key]: value }));
@@ -82,6 +135,9 @@ export default function App() {
       if (password !== form.confirmPassword) return showFeedback("The passwords do not match.");
       if (password.length < 8) return showFeedback("Password must contain at least 8 characters.");
       if (!form.terms) return showFeedback("Please accept the Terms & Conditions to continue.");
+      if (form.referral.trim() && referralStatus.state !== "valid") {
+        return showFeedback(referralStatus.state === "checking" ? "Please wait while we verify the referral code." : "Enter a valid active referral code.");
+      }
     }
 
     setIsSubmitting(true);
@@ -93,7 +149,7 @@ export default function App() {
           ? { fullName: form.fullName.trim(), email, password, referralCode: form.referral.trim() }
           : { email, password }),
       });
-      const data = await response.json().catch(() => ({}));
+      const data = await readAuthResponse(response);
       if (isSignup && response.ok && data.success && data.pendingVerification && data.challengeId) {
         setOtpChallenge({ id: data.challengeId, email, message: data.message });
         setOtpSecondsLeft(600);
@@ -116,40 +172,149 @@ export default function App() {
     }
   }
 
-  
-async function handleVerifyRegistration(code) {
-  if (!otpChallenge || !/^\d{6}$/.test(String(code || "").trim())) {
-    showFeedback("Enter the six-digit verification code.");
-    return { success: false, message: "Enter the six-digit verification code." };
-  }
+  async function handleVerifyRegistration(code) {
+    if (!otpChallenge || !/^\d{6}$/.test(String(code || "").trim())) {
+      showFeedback("Enter the six-digit verification code.");
+      return { success: false, message: "Enter the six-digit verification code." };
+    }
 
-  try {
-    const response = await fetch(`${API}/auth/verify-registration`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ challengeId: otpChallenge.id, code: String(code).trim() }),
-    });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok || !data.success || !data.token || !data.user) {
-      const errorMessage = data.message || `Verification failed (${response.status}).`;
+    try {
+      const verificationStartedAt = Date.now();
+      const response = await fetch(`${API}/auth/verify-registration`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ challengeId: otpChallenge.id, code: String(code).trim() }),
+      });
+      const data = await readAuthResponse(response);
+      const remainingDelay = Math.max(0, 2300 - (Date.now() - verificationStartedAt));
+      if (remainingDelay) await new Promise((resolve) => window.setTimeout(resolve, remainingDelay));
+      if (!response.ok || !data.success || !data.token || !data.user) {
+        const errorMessage = data.message || `Verification failed (${response.status}).`;
+        showFeedback(errorMessage);
+        return { success: false, message: errorMessage };
+      }
+      return { success: true, session: { token: data.token, user: data.user } };
+    } catch (error) {
+      const errorMessage = error?.message || "Could not verify the code. Please try again.";
       showFeedback(errorMessage);
       return { success: false, message: errorMessage };
     }
-    return { success: true, session: { token: data.token, user: data.user } };
-  } catch (error) {
-    const errorMessage = error?.message || "Could not verify the code. Please try again.";
-    showFeedback(errorMessage);
-    return { success: false, message: errorMessage };
   }
-}
 
-function completeRegistrationVerification(nextSession) {
-  saveMemberSession(nextSession);
-  setSession(nextSession);
-  setOtpChallenge(null);
-  setOtpCode("");
-  showFeedback("Email verified. Your account is active.", "success");
-}
+  function completeRegistrationVerification(nextSession) {
+    saveMemberSession(nextSession);
+    setSession(nextSession);
+    setOtpChallenge(null);
+    setOtpCode("");
+    showFeedback("Email verified. Your account is active.", "success");
+  }
+
+  function openForgotPassword() {
+    setForgotOpen(true);
+    setForgotStep("email");
+    setForgotEmail(form.email.trim().toLowerCase());
+    setForgotChallengeId("");
+    setForgotOtp("");
+    setForgotResetToken("");
+    setForgotPassword("");
+    setForgotConfirmPassword("");
+    setForgotMessage("");
+    setForgotMessageType("error");
+  }
+
+  function closeForgotPassword() {
+    if (forgotBusy) return;
+    setForgotOpen(false);
+    setForgotMessage("");
+  }
+
+  async function handleForgotRequest(event) {
+    event.preventDefault();
+    setForgotMessage("");
+    setForgotBusy(true);
+    try {
+      const response = await fetch(`${API}/auth/password-reset/request`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: forgotEmail.trim().toLowerCase() }),
+      });
+      const data = await readAuthResponse(response);
+      if (!response.ok || !data.success) throw new Error(data.message || `Request failed (${response.status}).`);
+      if (data.challengeId) setForgotChallengeId(data.challengeId);
+      setForgotStep("otp");
+      setForgotMessage(data.message || "If an active account exists, a verification code has been sent.");
+      setForgotMessageType("success");
+    } catch (error) {
+      setForgotMessage(error.message || "Could not request a password reset.");
+      setForgotMessageType("error");
+    } finally { setForgotBusy(false); }
+  }
+
+  async function handleForgotVerify(event) {
+    event.preventDefault();
+    if (!forgotChallengeId) {
+      setForgotMessage("No reset code was issued for this email. Request a new code.");
+      setForgotMessageType("error");
+      return;
+    }
+    if (!/^\d{6}$/.test(forgotOtp.trim())) {
+      setForgotMessage("Enter the six-digit verification code.");
+      setForgotMessageType("error");
+      return;
+    }
+    setForgotBusy(true);
+    setForgotMessage("Verifying your code...");
+    setForgotMessageType("success");
+    const startedAt = Date.now();
+    try {
+      const response = await fetch(`${API}/auth/password-reset/verify`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ challengeId: forgotChallengeId, code: forgotOtp.trim() }),
+      });
+      const data = await readAuthResponse(response);
+      const remaining = Math.max(0, 2300 - (Date.now() - startedAt));
+      if (remaining) await new Promise((resolve) => window.setTimeout(resolve, remaining));
+      if (!response.ok || !data.success || !data.resetToken) throw new Error(data.message || `Verification failed (${response.status}).`);
+      setForgotResetToken(data.resetToken);
+      setForgotStep("password");
+      setForgotMessage("Email verified. Create your new password.");
+      setForgotMessageType("success");
+    } catch (error) {
+      const remaining = Math.max(0, 2300 - (Date.now() - startedAt));
+      if (remaining) await new Promise((resolve) => window.setTimeout(resolve, remaining));
+      setForgotMessage(error.message || "Could not verify the code.");
+      setForgotMessageType("error");
+    } finally { setForgotBusy(false); }
+  }
+
+  async function handleForgotComplete(event) {
+    event.preventDefault();
+    if (forgotPassword.length < 8 || forgotPassword.length > 72) {
+      setForgotMessage("Password must be between 8 and 72 characters.");
+      setForgotMessageType("error");
+      return;
+    }
+    if (forgotPassword !== forgotConfirmPassword) {
+      setForgotMessage("The passwords do not match.");
+      setForgotMessageType("error");
+      return;
+    }
+    setForgotBusy(true);
+    setForgotMessage("");
+    try {
+      const response = await fetch(`${API}/auth/password-reset/complete`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ challengeId: forgotChallengeId, resetToken: forgotResetToken, password: forgotPassword }),
+      });
+      const data = await readAuthResponse(response);
+      if (!response.ok || !data.success) throw new Error(data.message || `Password reset failed (${response.status}).`);
+      setForgotStep("success");
+      setForgotMessage(data.message || "Password changed successfully.");
+      setForgotMessageType("success");
+    } catch (error) {
+      setForgotMessage(error.message || "Could not change your password.");
+      setForgotMessageType("error");
+    } finally { setForgotBusy(false); }
+  }
 
   function handleLogout() {
     clearMemberSession();
@@ -167,225 +332,270 @@ function completeRegistrationVerification(nextSession) {
   }
 
   // Admin route
-if (window.location.pathname.startsWith("/admin")) {
-  return <AdminPanel />;
-}
+  if (window.location.pathname.startsWith("/admin")) {
+    return <AdminPanel />;
+  }
 
-if (isLoggedIn) {
-  // Wallet linking is optional at sign-in. Transaction APIs enforce the
-  // permanently linked wallet separately; dashboard reads remain available.
-  return <Dashboard user={session.user} onLogout={handleLogout} />;
-}
+  if (isLoggedIn) {
+    // Wallet linking is optional at sign-in. Transaction APIs enforce the
+    // permanently linked wallet separately; dashboard reads remain available.
+    return <Dashboard user={session.user} onLogout={handleLogout} />;
+  }
 
   return (
-    <main className={`page-shell${otpChallenge ? " otp-active" : ""}`}>
-      <section className="intro-panel">
-        <div className="brand">
-          <div className="brand-mark"><Sparkles size={25} /></div>
-          <span>PEERGOLD</span>
-        </div>
-
-        <div className="intro-copy">
-          <p className="eyebrow">A better way to get started</p>
-          <h1>{isSignup ? <>Join our <em>platform.</em></> : <>Welcome <em>back.</em></>}</h1>
-          <p className="intro-description">
-            {isSignup
-              ? "Create your PEERGOLD member account."
-              : "Sign in with the email and password registered to your account."}
-          </p>
-        </div>
-
-        <div className="benefits">
-          <div className="benefit">
-            <span><Zap size={19} /></span>
-            <div><b>Quick and simple</b><small>Register your member account</small></div>
-          </div>
-          <div className="benefit">
-            <span><UsersRound size={19} /></span>
-            <div><b>Explore your community</b><small>Access your member dashboard</small></div>
-          </div>
-          <div className="benefit">
-            <span><ShieldCheck size={19} /></span>
-            <div><b>Connected member account</b><small>Account details are stored securely</small></div>
-          </div>
-        </div>
-
-        <div className="decor decor-one" />
-        <div className="decor decor-two" />
-        <p className="panel-foot">A fresh start begins here.</p>
-      </section>
-
+    <main
+      className={`pg-auth-shell page-shell${otpChallenge ? " otp-active" : ""}`}
+      data-stage="dark"
+      data-power="crisp"
+      data-focus="all"
+      data-rim="off"
+      data-sweep="off"
+      data-aura="on"
+      data-halo="on"
+      data-bevel="on"
+    >
       <section className="form-panel">
-        <div className="form-card">
-          {!otpChallenge && (
-            <>
-              <div className="mode-switch" role="tablist" aria-label="Authentication mode">
-                <button
-                  type="button"
-                  className={isSignup ? "mode active" : "mode"}
-                  onClick={() => switchMode("signup")}
-                  role="tab"
-                  aria-selected={isSignup}
-                >
-                  <UserRoundPlus size={18} /> Sign Up
-                </button>
-                <button
-                  type="button"
-                  className={!isSignup ? "mode active" : "mode"}
-                  onClick={() => switchMode("signin")}
-                  role="tab"
-                  aria-selected={!isSignup}
-                >
-                  <LockKeyhole size={17} /> Sign In
-                </button>
-              </div>
+        <div className="form-card bl-section" data-halo="imperial-dual">
+          <div className="bl-inner form-inner">
+            <div className="bevel-line" aria-hidden="true" />
+            <div className="sweep-bar" aria-hidden="true" />
 
-              <div className="form-heading">
-                <p className="eyebrow">{isSignup ? "MEMBER REGISTRATION" : "MEMBER ACCESS"}</p>
-                <h2>{isSignup ? "Get started" : "Sign in"}</h2>
-                <p>
-                  {isSignup
-                    ? "Create an account using your details. We will send a verification code to your email before activating your account."
-                    : "Use your registered email and password to sign in."}
-                </p>
-              </div>
-            </>
-          )}
-
-          {otpChallenge ? (
-            <EmailOtpVerification
-              email={otpChallenge.email}
-              challengeId={otpChallenge.id}
-              onVerify={handleVerifyRegistration}
-              onVerified={completeRegistrationVerification}
-              onBack={() => { setOtpChallenge(null); setOtpCode(""); setMessage(""); }}
-            />
-          ) : <form onSubmit={handleSubmit} noValidate>
-            {isSignup && (
+            {!otpChallenge && (
               <>
-                <label className="field-label" htmlFor="fullName">Full name</label>
-                <div className="input-wrap">
-                  <UserRoundPlus size={18} />
-                  <input
-                    id="fullName"
-                    type="text"
-                    placeholder="Enter your full name"
-                    autoComplete="name"
-                    value={form.fullName}
-                    onChange={(e) => update("fullName", e.target.value)}
-                  />
+                <div className="auth-brand">
+                  <div className="crown-wrap">
+                    <div className="crown-aura" aria-hidden="true" />
+                    <div className="brand-mark"><Sparkles size={21} /></div>
+                  </div>
+                  <div className="brand-text-wrap">
+                    <span className="brand-name">PEER<em>GOLD</em></span>
+                    <span className="brand-sub">HELPING NETWORK</span>
+                  </div>
+                </div>
+
+                <div className="mode-switch" role="tablist" aria-label="Authentication mode">
+                  <button
+                    type="button"
+                    className={isSignup ? "mode active" : "mode"}
+                    onClick={() => switchMode("signup")}
+                    role="tab"
+                    aria-selected={isSignup}
+                  >
+                    <UserRoundPlus size={18} /> Sign Up
+                  </button>
+                  <button
+                    type="button"
+                    className={!isSignup ? "mode active" : "mode"}
+                    onClick={() => switchMode("signin")}
+                    role="tab"
+                    aria-selected={!isSignup}
+                  >
+                    <LockKeyhole size={17} /> Sign In
+                  </button>
+                </div>
+
+                <div className="form-heading">
+                  <h2>{isSignup ? "Get started" : "Sign in"}</h2>
+                  <p>
+                    {isSignup
+                      ? "Create an account using your details."
+                      : "Use your registered email and password to sign in."}
+                  </p>
                 </div>
               </>
             )}
 
-            <label className="field-label" htmlFor="email">Email address</label>
-            <div className="input-wrap">
-              <Mail size={18} />
-              <input
-                id="email"
-                type="text"
-                placeholder="name@example.com"
-                autoComplete="email"
-                value={form.email}
-                onChange={(e) => update("email", e.target.value)}
+            {otpChallenge ? (
+              <EmailOtpVerification
+                email={otpChallenge.email}
+                challengeId={otpChallenge.id}
+                onVerify={handleVerifyRegistration}
+                onVerified={completeRegistrationVerification}
+                onBack={() => { setOtpChallenge(null); setOtpCode(""); setMessage(""); }}
               />
-            </div>
+            ) : (
+              <form onSubmit={handleSubmit} noValidate>
+                {isSignup && (
+                  <>
+                    <label className="field-label" htmlFor="fullName">Full name</label>
+                    <div className="input-wrap">
+                      <UserRoundPlus size={18} />
+                      <input
+                        id="fullName"
+                        type="text"
+                        placeholder="Enter your full name"
+                        autoComplete="name"
+                        value={form.fullName}
+                        onChange={(e) => update("fullName", e.target.value)}
+                      />
+                    </div>
+                  </>
+                )}
 
-            <label className="field-label" htmlFor="password">Password</label>
-            <div className="input-wrap">
-              <LockKeyhole size={18} />
-              <input
-                id="password"
-                type={showPassword ? "text" : "password"}
-                placeholder="At least 8 characters"
-                autoComplete={isSignup ? "new-password" : "current-password"}
-                value={form.password}
-                onChange={(e) => update("password", e.target.value)}
-              />
-              <button
-                className="visibility"
-                type="button"
-                aria-label="Toggle password visibility"
-                onClick={() => setShowPassword((value) => !value)}
-              >
-                {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
-              </button>
-            </div>
+                <label className="field-label" htmlFor="email">Email address</label>
+                <div className="input-wrap">
+                  <Mail size={18} />
+                  <input
+                    id="email"
+                    type="text"
+                    placeholder="name@example.com"
+                    autoComplete="email"
+                    value={form.email}
+                    onChange={(e) => update("email", e.target.value)}
+                  />
+                </div>
 
-            {isSignup && (
-              <>
-                <label className="field-label" htmlFor="confirmPassword">Confirm password</label>
+                <label className="field-label" htmlFor="password">Password</label>
                 <div className="input-wrap">
                   <LockKeyhole size={18} />
                   <input
-                    id="confirmPassword"
-                    type={showConfirm ? "text" : "password"}
-                    placeholder="Enter the password again"
-                    autoComplete="new-password"
-                    value={form.confirmPassword}
-                    onChange={(e) => update("confirmPassword", e.target.value)}
+                    id="password"
+                    type={showPassword ? "text" : "password"}
+                    placeholder="At least 8 characters"
+                    autoComplete={isSignup ? "new-password" : "current-password"}
+                    value={form.password}
+                    onChange={(e) => update("password", e.target.value)}
                   />
                   <button
                     className="visibility"
                     type="button"
-                    aria-label="Toggle confirm password visibility"
-                    onClick={() => setShowConfirm((value) => !value)}
+                    aria-label="Toggle password visibility"
+                    onClick={() => setShowPassword((value) => !value)}
                   >
-                    {showConfirm ? <EyeOff size={18} /> : <Eye size={18} />}
+                    {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
                   </button>
                 </div>
 
-                <label className="field-label" htmlFor="referral">
-                  Referral code <span className="optional">OPTIONAL</span>
-                </label>
-                <div className="input-wrap">
-                  <UserRoundPlus size={18} />
-                  <input
-                    id="referral"
-                    type="text"
-                    placeholder="Enter sponsor referral code"
-                    value={form.referral}
-                    onChange={(e) => update("referral", e.target.value)}
-                  />
-                </div>
+                {!isSignup && (
+                  <div className="forgot-row"><button type="button" onClick={openForgotPassword}>Forgot password?</button></div>
+                )}
 
-                <label className="terms">
-                  <input
-                    type="checkbox"
-                    checked={form.terms}
-                    onChange={(e) => update("terms", e.target.checked)}
-                  />
-                  <span className="custom-check" />
-                  <span>I agree to the <a href="#terms" onClick={(e) => e.preventDefault()}>Terms &amp; Conditions</a></span>
-                </label>
-              </>
+                {isSignup && (
+                  <>
+                    <label className="field-label" htmlFor="confirmPassword">Confirm password</label>
+                    <div className="input-wrap">
+                      <LockKeyhole size={18} />
+                      <input
+                        id="confirmPassword"
+                        type={showConfirm ? "text" : "password"}
+                        placeholder="Enter the password again"
+                        autoComplete="new-password"
+                        value={form.confirmPassword}
+                        onChange={(e) => update("confirmPassword", e.target.value)}
+                      />
+                      <button
+                        className="visibility"
+                        type="button"
+                        aria-label="Toggle confirm password visibility"
+                        onClick={() => setShowConfirm((value) => !value)}
+                      >
+                        {showConfirm ? <EyeOff size={18} /> : <Eye size={18} />}
+                      </button>
+                    </div>
+
+                    <label className="field-label" htmlFor="referral">
+                      Referral code <span className="optional">OPTIONAL</span>
+                    </label>
+                    <div className={`input-wrap referral-input${referralStatus.state === "valid" ? " referral-valid" : referralStatus.state === "error" ? " referral-invalid" : ""}`}>
+                      <UserRoundPlus size={18} />
+                      <input
+                        id="referral"
+                        type="text"
+                        placeholder="Enter sponsor referral code"
+                        value={form.referral}
+                        autoComplete="off"
+                        onChange={(e) => update("referral", e.target.value.toUpperCase())}
+                      />
+                      {referralStatus.state === "valid" && <CheckCircle2 className="referral-tick" size={19} aria-label="Verified referral" />}
+                      {referralStatus.state === "checking" && <span className="referral-checking" aria-label="Checking referral" />}
+                    </div>
+                    {referralStatus.state === "valid" && (
+                      <div className="referral-owner"><CheckCircle2 size={15} /> Referred by <strong>{referralStatus.name}</strong></div>
+                    )}
+                    {referralStatus.state === "error" && <div className="referral-error">{referralStatus.message}</div>}
+
+                    <label className="terms">
+                      <input
+                        type="checkbox"
+                        checked={form.terms}
+                        onChange={(e) => update("terms", e.target.checked)}
+                      />
+                      <span className="custom-check" />
+                      <span>I agree to the <a href="#terms" onClick={(e) => e.preventDefault()}>Terms &amp; Conditions</a></span>
+                    </label>
+                  </>
+                )}
+
+                {message && (
+                  <div className="form-message" role="status" data-message-type={messageType}>
+                    {message}
+                  </div>
+                )}
+
+                <button className="submit-button" type="submit" disabled={isSubmitting}>
+                  {isSubmitting ? "Please wait..." : isSignup ? "Create account" : "Sign in"}
+                  <ArrowRight size={18} />
+                </button>
+              </form>
             )}
 
-            {message && (
-              <div className="form-message" role="status" data-message-type={messageType}>
-                {message}
+            {!otpChallenge && (
+              <div className="bottom-switch">
+                <span>{isSignup ? "Already have an account?" : "New to PEERGOLD?"}</span>
+                <button type="button" onClick={() => switchMode(isSignup ? "signin" : "signup")}>
+                  {isSignup ? "Sign in" : "Create account"}
+                </button>
               </div>
             )}
 
-            <button className="submit-button" type="submit" disabled={isSubmitting}>
-              {isSubmitting ? "Please wait..." : isSignup ? "Create account" : "Sign in"}
-              <ArrowRight size={18} />
-            </button>
-          </form>}
-
-          {!otpChallenge && <div className="bottom-switch">
-            <span>{isSignup ? "Already have an account?" : "New to PEERGOLD?"}</span>
-            <button type="button" onClick={() => switchMode(isSignup ? "signin" : "signup")}>
-              {isSignup ? "Sign in" : "Create account"}
-            </button>
-          </div>}
-
-          {!otpChallenge && <div className="secure-note">
-            <ShieldCheck size={14} /> Secure API connection · Payments are not enabled
-          </div>}
+            {!otpChallenge && (
+              <div className="secure-note">
+                <ShieldCheck size={14} /> Secure API connection · Payments are not enabled
+              </div>
+            )}
+          </div>
         </div>
         {!otpChallenge && <p className="copyright">© 2026 PEERGOLD. All rights reserved.</p>}
       </section>
+      {forgotOpen && (
+        <div className="pg-forgot-overlay" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) closeForgotPassword(); }}>
+          <section className="pg-forgot-modal" role="dialog" aria-modal="true" aria-labelledby="forgot-title">
+            <button type="button" className="pg-forgot-close" onClick={closeForgotPassword} disabled={forgotBusy} aria-label="Close"><X size={19} /></button>
+            <div className="pg-forgot-icon"><KeyRound size={22} /></div>
+            <p className="eyebrow">ACCOUNT RECOVERY</p>
+            <h2 id="forgot-title">{forgotStep === "email" ? "Forgot password?" : forgotStep === "otp" ? "Verify your email" : forgotStep === "password" ? "Create new password" : "Password updated"}</h2>
+            <p className="pg-forgot-description">
+              {forgotStep === "email" ? "Enter your registered email address to receive a reset code." : forgotStep === "otp" ? `Enter the 6-digit code sent to ${forgotEmail}.` : forgotStep === "password" ? "Choose a strong password you have not used before." : "Your password has been changed successfully. You can now sign in."}
+            </p>
+            {forgotStep === "email" && (
+              <form onSubmit={handleForgotRequest}>
+                <label className="field-label" htmlFor="forgotEmail">Email address</label>
+                <div className="input-wrap"><Mail size={18} /><input id="forgotEmail" type="email" autoComplete="email" required value={forgotEmail} onChange={(e) => setForgotEmail(e.target.value)} placeholder="name@example.com" /></div>
+                <button className="submit-button" type="submit" disabled={forgotBusy}>{forgotBusy ? "Sending code..." : "Send verification code"}<ArrowRight size={18} /></button>
+              </form>
+            )}
+            {forgotStep === "otp" && (
+              <form onSubmit={handleForgotVerify}>
+                <label className="field-label" htmlFor="forgotOtp">6-digit verification code</label>
+                <div className="input-wrap"><KeyRound size={18} /><input id="forgotOtp" inputMode="numeric" autoComplete="one-time-code" maxLength={6} required value={forgotOtp} onChange={(e) => setForgotOtp(e.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="Enter code" /></div>
+                <button className="submit-button" type="submit" disabled={forgotBusy || forgotOtp.length !== 6}>{forgotBusy ? "Verifying code..." : "Verify code"}<ArrowRight size={18} /></button>
+                <button className="pg-forgot-back" type="button" onClick={() => { setForgotStep("email"); setForgotMessage(""); }} disabled={forgotBusy}>Use a different email</button>
+              </form>
+            )}
+            {forgotStep === "password" && (
+              <form onSubmit={handleForgotComplete}>
+                <label className="field-label" htmlFor="forgotNewPassword">New password</label>
+                <div className="input-wrap"><LockKeyhole size={18} /><input id="forgotNewPassword" type="password" autoComplete="new-password" minLength={8} maxLength={72} required value={forgotPassword} onChange={(e) => setForgotPassword(e.target.value)} placeholder="At least 8 characters" /></div>
+                <label className="field-label" htmlFor="forgotConfirmPassword">Confirm new password</label>
+                <div className="input-wrap"><LockKeyhole size={18} /><input id="forgotConfirmPassword" type="password" autoComplete="new-password" minLength={8} maxLength={72} required value={forgotConfirmPassword} onChange={(e) => setForgotConfirmPassword(e.target.value)} placeholder="Enter password again" /></div>
+                <button className="submit-button" type="submit" disabled={forgotBusy}>{forgotBusy ? "Updating password..." : "Change password"}<ArrowRight size={18} /></button>
+              </form>
+            )}
+            {forgotStep === "success" && <button className="submit-button" type="button" onClick={() => { closeForgotPassword(); switchMode("signin"); setForm((current) => ({ ...current, email: forgotEmail, password: "" })); }}>Back to Sign In<ArrowRight size={18} /></button>}
+            {forgotMessage && <div className="form-message" role="status" data-message-type={forgotMessageType}>{forgotMessage}</div>}
+          </section>
+        </div>
+      )}
     </main>
   );
 }

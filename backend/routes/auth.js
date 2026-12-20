@@ -53,6 +53,14 @@ const verifyOtpLimiter = createRateLimiter(
   10,
   "Too many verification attempts. Please try again later."
 );
+const passwordResetRequestLimiter = createRateLimiter(
+  5,
+  "Too many password reset requests. Please try again later."
+);
+const passwordResetVerifyLimiter = createRateLimiter(
+  10,
+  "Too many password reset verification attempts. Please try again later."
+);
 
 const OTP_TTL_MINUTES = 10;
 const MAX_OTP_ATTEMPTS = 5;
@@ -186,10 +194,17 @@ async function sendOtpEmail(to, code, purpose, testAlias = false) {
     }
   });
 
-  const subject =
-    purpose === "registration"
-      ? "PEERGOLD: Confirm your registration"
+  const isRegistration = purpose === "registration";
+  const isPasswordReset = purpose === "password_reset";
+  const subject = isRegistration
+    ? "PEERGOLD: Confirm your registration"
+    : isPasswordReset
+      ? "PEERGOLD: Password reset verification"
       : "PEERGOLD security verification";
+  const emailHeading = isPasswordReset ? "Reset your password" : "Confirm your registration";
+  const emailInstruction = isPasswordReset
+    ? "Use the secure verification code below to confirm your email before creating a new password."
+    : "Use the secure verification code below to confirm your email and activate your PEERGOLD member account.";
 
   const label = testAlias
     ? "TEST ACCOUNT — OTP for the synthetic address shown below"
@@ -208,8 +223,8 @@ async function sendOtpEmail(to, code, purpose, testAlias = false) {
         </td></tr>
         <tr><td style="padding:32px 28px 14px;text-align:center;">
           <div style="font-size:30px;line-height:1;">&#128274;</div>
-          <h2 style="margin:15px 0 10px;color:#fff2c7;font-size:22px;">Confirm your registration</h2>
-          <p style="margin:0 auto;max-width:420px;color:#c4c0b5;font-size:14px;line-height:1.7;">${label}. Use the secure verification code below to confirm your email and activate your PEERGOLD member account.</p>
+          <h2 style="margin:15px 0 10px;color:#fff2c7;font-size:22px;">${emailHeading}</h2>
+          <p style="margin:0 auto;max-width:420px;color:#c4c0b5;font-size:14px;line-height:1.7;">${label}. ${emailInstruction}</p>
           ${testAlias ? `<p style="margin:14px 0 0;color:#d7bd72;font-size:12px;">Test account: <b>${escapeHtml(to)}</b></p>` : ""}
         </td></tr>
         <tr><td style="padding:22px 28px 8px;">
@@ -236,6 +251,34 @@ async function sendOtpEmail(to, code, purpose, testAlias = false) {
     html
   });
 }
+
+// --------------------------------------------------
+// PUBLIC REFERRAL VALIDATION (DISPLAY ONLY)
+// --------------------------------------------------
+router.get("/referral/:code", async (req, res, next) => {
+  try {
+    const code = String(req.params.code || "").trim().toUpperCase();
+    if (!/^[A-Z0-9]{3,32}$/.test(code)) {
+      return res.status(400).json({ success: false, message: "Enter a valid referral code." });
+    }
+    const result = await pool.query(
+      `SELECT full_name, referral_code
+       FROM members
+       WHERE referral_code=$1 AND status='active'
+       LIMIT 1`,
+      [code]
+    );
+    if (!result.rowCount) {
+      return res.status(404).json({ success: false, message: "Referral code not found or inactive." });
+    }
+    return res.json({
+      success: true,
+      referral: { code: result.rows[0].referral_code, fullName: result.rows[0].full_name }
+    });
+  } catch (error) {
+    next(error);
+  }
+});
 
 // --------------------------------------------------
 // REGISTRATION - SEND OTP
@@ -537,6 +580,162 @@ router.post(
     }
   }
 );
+
+// --------------------------------------------------
+// FORGOT PASSWORD - REQUEST EMAIL OTP
+// Always return the same public response to prevent account enumeration.
+// --------------------------------------------------
+router.post("/password-reset/request", passwordResetRequestLimiter, async (req, res, next) => {
+  try {
+    const email = String(req.body.email || "").trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return res.status(400).json({ success: false, message: "Enter a valid email address." });
+    }
+
+    const genericResponse = {
+      success: true,
+      message: "If an active account exists for this email, a password reset code has been sent."
+    };
+    const challengeId = crypto.randomUUID();
+    const member = await pool.query(
+      "SELECT id FROM members WHERE email=$1 AND status='active' LIMIT 1",
+      [email]
+    );
+    if (!member.rowCount) {
+      return res.json({ ...genericResponse, challengeId, expiresIn: OTP_TTL_MINUTES * 60 });
+    }
+
+    const code = String(crypto.randomInt(0, 1000000)).padStart(6, "0");
+    await pool.query(
+      `UPDATE otp_challenges SET consumed_at=NOW()
+       WHERE email=$1 AND purpose='password_reset' AND consumed_at IS NULL`,
+      [email]
+    );
+    await pool.query(
+      `INSERT INTO otp_challenges (id,email,purpose,code_hash,payload,expires_at)
+       VALUES ($1,$2,'password_reset',$3,'{}'::jsonb,NOW()+INTERVAL '${OTP_TTL_MINUTES} minutes')`,
+      [challengeId, email, otpHash(code)]
+    );
+    try {
+      await sendOtpEmail(email, code, "password_reset", false);
+    } catch (mailError) {
+      await pool.query("DELETE FROM otp_challenges WHERE id=$1", [challengeId]);
+      throw mailError;
+    }
+    return res.json({ ...genericResponse, challengeId, expiresIn: OTP_TTL_MINUTES * 60 });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// --------------------------------------------------
+// FORGOT PASSWORD - VERIFY OTP AND ISSUE SHORT-LIVED RESET TOKEN
+// --------------------------------------------------
+router.post("/password-reset/verify", passwordResetVerifyLimiter, async (req, res, next) => {
+  const client = await pool.connect();
+  try {
+    const challengeId = String(req.body.challengeId || "");
+    const code = String(req.body.code || "").trim();
+    if (!challengeId || !/^\d{6}$/.test(code)) {
+      return res.status(400).json({ success: false, message: "Enter the six-digit verification code." });
+    }
+
+    await client.query("BEGIN");
+    const found = await client.query(
+      `SELECT * FROM otp_challenges
+       WHERE id=$1 AND purpose='password_reset' FOR UPDATE`,
+      [challengeId]
+    );
+    const challenge = found.rows[0];
+    if (!challenge || challenge.consumed_at || new Date(challenge.expires_at) < new Date()) {
+      await client.query("ROLLBACK");
+      return res.status(400).json({ success: false, message: "Verification code expired or is invalid. Request a new code." });
+    }
+    if (challenge.attempts >= MAX_OTP_ATTEMPTS) {
+      await client.query("ROLLBACK");
+      return res.status(429).json({ success: false, message: "Too many incorrect attempts. Request a new code." });
+    }
+    if (!safeHashEqual(otpHash(code), challenge.code_hash)) {
+      await client.query("UPDATE otp_challenges SET attempts=attempts+1 WHERE id=$1", [challengeId]);
+      await client.query("COMMIT");
+      return res.status(400).json({ success: false, message: "Incorrect verification code." });
+    }
+
+    const resetToken = crypto.randomBytes(32).toString("hex");
+    const resetTokenHash = crypto.createHash("sha256").update(resetToken).digest("hex");
+    await client.query(
+      `UPDATE otp_challenges
+       SET consumed_at=NOW(),
+           payload = COALESCE(payload,'{}'::jsonb) || $2::jsonb
+       WHERE id=$1`,
+      [challengeId, JSON.stringify({ resetTokenHash, resetExpiresAt: new Date(Date.now() + 10 * 60 * 1000).toISOString(), resetUsed: false })]
+    );
+    await client.query("COMMIT");
+    return res.json({ success: true, resetToken, message: "Email verified. You can now create a new password." });
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    next(error);
+  } finally {
+    client.release();
+  }
+});
+
+// --------------------------------------------------
+// FORGOT PASSWORD - SET NEW PASSWORD
+// --------------------------------------------------
+router.post("/password-reset/complete", passwordResetVerifyLimiter, async (req, res, next) => {
+  const client = await pool.connect();
+  try {
+    const challengeId = String(req.body.challengeId || "");
+    const resetToken = String(req.body.resetToken || "");
+    const password = String(req.body.password || "");
+    if (!challengeId || !/^[a-f0-9]{64}$/i.test(resetToken)) {
+      return res.status(400).json({ success: false, message: "Your password reset session is invalid. Verify your email again." });
+    }
+    if (password.length < 8 || password.length > 72) {
+      return res.status(400).json({ success: false, message: "Password must be between 8 and 72 characters." });
+    }
+
+    const passwordHash = await bcrypt.hash(password, 12);
+    const tokenHash = crypto.createHash("sha256").update(resetToken).digest("hex");
+    await client.query("BEGIN");
+    const found = await client.query(
+      `SELECT * FROM otp_challenges
+       WHERE id=$1 AND purpose='password_reset' AND consumed_at IS NOT NULL
+       FOR UPDATE`,
+      [challengeId]
+    );
+    const challenge = found.rows[0];
+    const payload = challenge?.payload || {};
+    if (!challenge || payload.resetUsed || !payload.resetTokenHash ||
+        !safeHashEqual(payload.resetTokenHash, tokenHash) ||
+        !payload.resetExpiresAt || new Date(payload.resetExpiresAt) < new Date()) {
+      await client.query("ROLLBACK");
+      return res.status(400).json({ success: false, message: "Your password reset session has expired. Verify your email again." });
+    }
+
+    const updated = await client.query(
+      `UPDATE members SET password_hash=$2, updated_at=NOW()
+       WHERE email=$1 AND status='active' RETURNING id`,
+      [challenge.email, passwordHash]
+    );
+    if (!updated.rowCount) {
+      await client.query("ROLLBACK");
+      return res.status(400).json({ success: false, message: "Unable to reset this account's password." });
+    }
+    await client.query(
+      `UPDATE otp_challenges SET payload=payload || '{"resetUsed":true}'::jsonb WHERE id=$1`,
+      [challengeId]
+    );
+    await client.query("COMMIT");
+    return res.json({ success: true, message: "Password changed successfully. Please sign in with your new password." });
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    next(error);
+  } finally {
+    client.release();
+  }
+});
 
 // --------------------------------------------------
 // MEMBER LOGIN

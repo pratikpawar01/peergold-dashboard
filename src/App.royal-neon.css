@@ -1,0 +1,1002 @@
+@import url('https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;800&family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
+
+/* ============================================================================
+   PEERGOLD · ROYAL NEON AUTH SHELL (App.royal-neon.css)
+   Centered single-card auth layout (Welcome back / intro panel removed).
+   Scoped strictly to .pg-auth-shell so Dashboard & AdminPanel never clash.
+   Locked configuration:
+     - Stage: Velvet Dark          (data-stage="dark")
+     - Power: Crisp                (data-power="crisp")
+     - Focus: All Sections         (data-focus="all")
+     - Crown Aura: ON              (data-aura="on")
+     - Backlight Halo: ON          (data-halo="on")
+     - Diamond Bevel: ON           (data-bevel="on")
+     - Neon Rim: OFF by default    (flip data-rim="on" on .pg-auth-shell)
+     - Gold Sweep: OFF by default  (flip data-sweep="on" on .pg-auth-shell)
+     - Tune Halo overrides:
+         --halo-spread: 21px
+         --halo-blur:   60px
+         --halo-alpha:  0.56  <-- Crisp default; swap to your exact 0.xx value
+   ============================================================================ */
+
+/* 1. EXACT 7 :root TOKENS (MIDNIGHT INDIGO × MOLTEN SAFFRON) */
+:root {
+  --c-core: #3B1554;
+  --c-neon: #725BFF;
+  --c-accent: #D95C00;
+  --c-accent-neon: #FFBA2B;
+  --c-tint: #EFEFFF;
+  --c-tint2: #FFF5E6;
+  --c-ink: #120E36;
+
+  --font-display: 'Cinzel', Georgia, serif;
+  --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  --r-card: 22px;
+  --r-inner: 20px;
+  --r-pill: 999px;
+
+  --halo-spread: 21px;
+  --halo-blur: 60px;
+  --halo-alpha: 0.56;
+  --halo-scale: 0.98;
+  --rim-op: 0.72;
+}
+
+/* Auth-only integration: keep the global dashboard/admin canvas untouched. */
+
+/* Power Presets */
+.pg-auth-shell[data-power="crisp"] {
+  --halo-scale: 0.98;
+  --rim-op: 0.72;
+  /* Locked Tune Halo overrides */
+  --halo-spread: 21px;
+  --halo-blur: 60px;
+  /* Intensity (0.20–1.50). Crisp default = 0.56 | Slider initial = 0.90 */
+  --halo-alpha: 0.56;
+}
+.pg-auth-shell[data-power="regal"] {
+  --halo-spread: 18px;
+  --halo-blur: 26px;
+  --halo-alpha: 0.74;
+  --halo-scale: 1.00;
+  --rim-op: 0.88;
+}
+.pg-auth-shell[data-power="imperial"] {
+  --halo-spread: 24px;
+  --halo-blur: 34px;
+  --halo-alpha: 0.90;
+  --halo-scale: 1.02;
+  --rim-op: 1;
+}
+.pg-auth-shell[data-power="hyper"] {
+  --halo-spread: 36px;
+  --halo-blur: 48px;
+  --halo-alpha: 1.15;
+  --halo-scale: 1.06;
+  --rim-op: 1;
+}
+
+/* Stage Tokens — Velvet Dark (Default) */
+.pg-auth-shell,
+.pg-auth-shell[data-stage="dark"] {
+  --canvas-bg: #060414;
+  --canvas-mesh:
+    radial-gradient(ellipse 68% 52% at 8% 6%, rgba(114, 91, 255, 0.20), transparent 62%),
+    radial-gradient(ellipse 62% 48% at 92% 94%, rgba(217, 92, 0, 0.16), transparent 60%),
+    #060414;
+  --surface-card: #0E0B26;
+  --surface-inset: #09061A;
+  --text-main: #F6F4FF;
+  --text-sub: #C6BEF0;
+  --text-muted: #8E84C2;
+  --border-soft: rgba(114, 91, 255, 0.24);
+  --input-bg: #070516;
+  --pill-off-bg: #141033;
+  --pill-off-text: #A99FE0;
+  --pill-off-border: rgba(114, 91, 255, 0.30);
+  --wash-indigo: rgba(114, 91, 255, 0.16);
+  --wash-saffron: rgba(255, 186, 43, 0.11);
+  --card-elev: 0 18px 42px -14px rgba(0, 0, 0, 0.82);
+  --eyebrow-ink: #FFBA2B;
+}
+
+/* Optional Royal Light Stage */
+.pg-auth-shell[data-stage="light"] {
+  --canvas-bg: #F4F3FF;
+  --canvas-mesh:
+    radial-gradient(ellipse 68% 52% at 8% 6%, rgba(114, 91, 255, 0.14), transparent 62%),
+    radial-gradient(ellipse 62% 48% at 92% 94%, rgba(255, 186, 43, 0.22), transparent 60%),
+    #F4F3FF;
+  --surface-card: #FFFFFF;
+  --surface-inset: #EFEFFF;
+  --text-main: #120E36;
+  --text-sub: #3A326E;
+  --text-muted: #5F5696;
+  --border-soft: rgba(59, 21, 84, 0.16);
+  --input-bg: #FFFFFF;
+  --pill-off-bg: #E8E6FF;
+  --pill-off-text: #3B1554;
+  --pill-off-border: rgba(114, 91, 255, 0.28);
+  --wash-indigo: rgba(114, 91, 255, 0.08);
+  --wash-saffron: rgba(255, 186, 43, 0.12);
+  --card-elev: 0 14px 32px -12px rgba(18, 14, 54, 0.16);
+  --eyebrow-ink: #A64600;
+}
+
+/* ============================================================================
+   2. KEYFRAMES
+   ============================================================================ */
+@keyframes pg-auth-halo-breathe {
+  0%, 100% { transform: scale(var(--halo-scale)); opacity: min(1, var(--halo-alpha)); }
+  50%      { transform: scale(calc(var(--halo-scale) * 1.035)); opacity: calc(var(--halo-alpha) * 0.80); }
+}
+@keyframes pg-auth-gold-sweep {
+  0%        { transform: translateX(-160%) skewX(-22deg); }
+  54%, 100% { transform: translateX(270%) skewX(-22deg); }
+}
+@keyframes pg-auth-btn-sheen {
+  0%        { transform: translateX(-140%) skewX(-24deg); opacity: 0; }
+  10%       { opacity: 0.9; }
+  45%, 100% { transform: translateX(260%) skewX(-24deg); opacity: 0; }
+}
+@keyframes pg-auth-aura-spin {
+  from { transform: rotate(0deg); }
+  to   { transform: rotate(360deg); }
+}
+@keyframes pg-auth-fade-up {
+  from { opacity: 0; transform: translateY(12px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pg-auth-shell *,
+  .pg-auth-shell *::before,
+  .pg-auth-shell *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* ============================================================================
+   3. AUTH PAGE SHELL (CENTERED SINGLE-CARD LAYOUT)
+   ============================================================================ */
+.pg-auth-shell.page-shell {
+  min-height: 100vh;
+  width: 100%;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: clamp(28px, 4.5vw, 56px) clamp(16px, 4vw, 32px);
+  background: var(--canvas-mesh);
+  background-attachment: fixed;
+  color: var(--text-main);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  overflow-x: clip;
+  overflow-y: visible;
+  position: relative;
+  animation: pg-auth-fade-up 0.3s ease;
+}
+
+/* Full-bleed dark mesh background */
+.pg-auth-shell.page-shell::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  background: var(--canvas-mesh);
+  z-index: -10;
+  pointer-events: none;
+}
+
+.pg-auth-shell *,
+.pg-auth-shell *::before,
+.pg-auth-shell *::after {
+  box-sizing: border-box;
+}
+
+.pg-auth-shell button,
+.pg-auth-shell input,
+.pg-auth-shell select {
+  font-family: inherit;
+}
+
+/* ============================================================================
+   4. ROBUST 3-LAYER UNCLIPPED BACKLIGHT HALO ENGINE
+   ============================================================================ */
+.pg-auth-shell .bl-section {
+  position: relative;
+  isolation: isolate;
+  overflow: visible;
+  border-radius: var(--r-card);
+  --g-tl: rgba(114, 91, 255, 0.90);
+  --g-br: rgba(255, 186, 43, 0.84);
+  --g-rim: linear-gradient(135deg, #725BFF 0%, #9E8BFF 32%, #D95C00 72%, #FFBA2B 100%);
+  transition: transform 0.22s ease;
+}
+.pg-auth-shell .bl-section[data-halo="imperial-dual"] {
+  --g-tl: rgba(114, 91, 255, 0.95);
+  --g-br: rgba(255, 186, 43, 0.95);
+  --g-rim: linear-gradient(135deg, #725BFF 0%, #FFBA2B 35%, #725BFF 70%, #FFBA2B 100%);
+}
+
+/* Layer 1: Wide Unclipped Radial Backlight Halo */
+.pg-auth-shell .bl-section::before {
+  content: "";
+  position: absolute;
+  inset: calc(-1 * var(--halo-spread));
+  border-radius: calc(var(--r-card) + 14px);
+  background:
+    radial-gradient(62% 72% at 12% 14%, var(--g-tl) 0%, transparent 72%),
+    radial-gradient(62% 72% at 88% 86%, var(--g-br) 0%, transparent 72%);
+  filter: blur(var(--halo-blur));
+  opacity: 0;
+  z-index: -2;
+  pointer-events: none;
+  transform: scale(var(--halo-scale));
+  transition: opacity 0.28s ease, transform 0.28s ease, inset 0.22s ease, filter 0.22s ease;
+}
+
+/* Layer 2: Tight 8px Rim Bloom */
+.pg-auth-shell .bl-section::after {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border-radius: calc(var(--r-card) + 3px);
+  background: var(--g-rim);
+  filter: blur(8px);
+  opacity: 0;
+  z-index: -1;
+  pointer-events: none;
+  transition: opacity 0.25s ease, filter 0.22s ease;
+}
+
+.pg-auth-shell[data-halo="on"] .bl-section::before {
+  opacity: min(1, var(--halo-alpha));
+  animation: pg-auth-halo-breathe 4.6s ease-in-out infinite;
+}
+.pg-auth-shell[data-halo="on"] .bl-section::after {
+  opacity: calc(var(--rim-op) * 0.72);
+}
+
+/* Spotlight mode (optional) */
+.pg-auth-shell[data-focus="spotlight"][data-halo="on"] .bl-section::before { opacity: 0.26; animation: none; }
+.pg-auth-shell[data-focus="spotlight"][data-halo="on"] .bl-section::after  { opacity: 0.22; }
+.pg-auth-shell[data-focus="spotlight"][data-halo="on"] .bl-section:hover::before,
+.pg-auth-shell[data-focus="spotlight"][data-halo="on"] .bl-section:focus-within::before { opacity: 1; transform: scale(1.06); }
+.pg-auth-shell[data-focus="spotlight"][data-halo="on"] .bl-section:hover::after,
+.pg-auth-shell[data-focus="spotlight"][data-halo="on"] .bl-section:focus-within::after  { opacity: 1; }
+
+/* Layer 3: Clipped Inner Card Surface */
+.pg-auth-shell .bl-inner {
+  position: relative;
+  z-index: 2;
+  overflow: hidden;
+  border-radius: var(--r-inner);
+  background:
+    radial-gradient(60% 55% at 0% 0%, var(--wash-indigo), transparent 65%),
+    radial-gradient(60% 55% at 100% 100%, var(--wash-saffron), transparent 65%),
+    var(--surface-card);
+  box-shadow: var(--card-elev);
+  height: 100%;
+  padding: clamp(26px, 3.6vw, 38px);
+  display: flex;
+  flex-direction: column;
+}
+
+/* Crisp subtle border fallback when Neon Rim is OFF */
+.pg-auth-shell[data-rim="off"] .bl-inner {
+  border: 1px solid rgba(114, 91, 255, 0.28);
+}
+
+/* Neon Rim (opt-in via data-rim="on") */
+.pg-auth-shell .bl-inner::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  padding: 1.75px;
+  border-radius: inherit;
+  background: linear-gradient(135deg, #725BFF 0%, #C7BCFF 30%, #FFBA2B 68%, #D95C00 100%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+  z-index: 5;
+  opacity: 0;
+  transition: opacity 0.22s ease;
+}
+.pg-auth-shell[data-rim="on"] .bl-inner::before {
+  opacity: var(--rim-op);
+}
+
+/* Diamond Bevel (ON) */
+.pg-auth-shell .bevel-line {
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 1.5px;
+  background: linear-gradient(
+    90deg,
+    transparent 5%,
+    rgba(255, 255, 255, 0.65) 35%,
+    rgba(255, 186, 43, 0.90) 55%,
+    rgba(114, 91, 255, 0.65) 75%,
+    transparent 95%
+  );
+  pointer-events: none;
+  z-index: 6;
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+.pg-auth-shell[data-bevel="on"] .bevel-line {
+  opacity: 1;
+}
+
+/* Gold Sweep (opt-in via data-sweep="on") */
+.pg-auth-shell .sweep-bar {
+  position: absolute;
+  inset: -30%;
+  width: 44%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 186, 43, 0.14) 38%,
+    rgba(255, 255, 255, 0.28) 50%,
+    rgba(114, 91, 255, 0.10) 62%,
+    transparent 100%
+  );
+  pointer-events: none;
+  z-index: 4;
+  opacity: 0;
+}
+.pg-auth-shell[data-sweep="on"] .sweep-bar {
+  opacity: 1;
+  animation: pg-auth-gold-sweep 6.4s ease-in-out infinite;
+}
+
+/* ============================================================================
+   5. COMPACT BRAND HEADER (WITH SPINNING CROWN AURA)
+   ============================================================================ */
+.pg-auth-shell .auth-brand {
+  position: relative;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  align-self: center;
+  gap: 12px;
+  margin-bottom: 4px;
+}
+.pg-auth-shell .crown-wrap {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+.pg-auth-shell .crown-aura {
+  position: absolute;
+  inset: -6px;
+  border-radius: 15px;
+  background: conic-gradient(from 0deg, #725BFF, #FFBA2B, #3B1554, #FFBA2B, #725BFF);
+  filter: blur(9px);
+  opacity: 0;
+  z-index: 0;
+  pointer-events: none;
+  transition: opacity 0.22s ease;
+}
+.pg-auth-shell[data-aura="on"] .crown-aura {
+  opacity: 0.85;
+  animation: pg-auth-aura-spin 5.5s linear infinite;
+}
+.pg-auth-shell .brand-mark {
+  position: relative;
+  z-index: 1;
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(135deg, #725BFF 0%, #3B1554 68%, #D95C00 100%);
+  color: #FFFFFF;
+  border: 1px solid rgba(255, 186, 43, 0.58);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.48), 0 6px 16px rgba(114, 91, 255, 0.45);
+}
+.pg-auth-shell .brand-text-wrap {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.05;
+}
+.pg-auth-shell .brand-name {
+  font-family: var(--font-display);
+  font-size: 1.28rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: var(--text-main);
+}
+.pg-auth-shell .brand-name em {
+  font-style: normal;
+  color: #FFBA2B;
+  text-shadow: 0 0 14px rgba(255, 186, 43, 0.52);
+}
+.pg-auth-shell[data-stage="light"] .brand-name em {
+  color: #D95C00;
+  text-shadow: none;
+}
+.pg-auth-shell .brand-sub {
+  font-family: var(--font-mono);
+  font-size: 0.58rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+/* ============================================================================
+   6. FORM PANEL & CARD
+   ============================================================================ */
+.pg-auth-shell .form-panel {
+  width: 100%;
+  max-width: 490px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: stretch;
+  gap: 16px;
+}
+.pg-auth-shell.otp-active .form-panel {
+  max-width: 520px;
+}
+
+/* Prevent legacy global .form-panel/.form-card rules from altering this layout. */
+.pg-auth-shell .form-panel {
+  padding: 0;
+}
+.pg-auth-shell .form-card {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-card);
+  background: transparent;
+  box-shadow: none;
+}
+.pg-auth-shell .form-inner {
+  gap: 16px;
+}
+
+/* Eyebrow */
+.pg-auth-shell .eyebrow {
+  margin: 0 0 6px;
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--eyebrow-ink);
+}
+
+/* Mode Switcher (matches Royal Neon .seg) */
+.pg-auth-shell .mode-switch {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding: 4px;
+  border-radius: var(--r-pill);
+  background: var(--pill-off-bg);
+  border: 1px solid var(--pill-off-border);
+  gap: 4px;
+  position: relative;
+  z-index: 4;
+}
+.pg-auth-shell .mode-switch .mode {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border: none;
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--pill-off-text);
+  font-size: 0.84rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.2s ease;
+}
+.pg-auth-shell .mode-switch .mode:hover:not(.active) {
+  color: var(--text-main);
+  background: rgba(114, 91, 255, 0.12);
+}
+.pg-auth-shell .mode-switch .mode.active {
+  background: linear-gradient(135deg, #725BFF 0%, #3B1554 100%);
+  color: #FFFFFF;
+  box-shadow: 0 2px 14px rgba(114, 91, 255, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+/* Form Heading */
+.pg-auth-shell .form-heading {
+  position: relative;
+  z-index: 4;
+  margin-top: 2px;
+}
+.pg-auth-shell .form-heading h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.55rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  color: var(--text-main);
+}
+.pg-auth-shell .form-heading > p:last-child {
+  margin: 6px 0 0;
+  font-size: 0.84rem;
+  line-height: 1.5;
+  color: var(--text-sub);
+}
+
+/* Form Fields */
+.pg-auth-shell form {
+  position: relative;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.pg-auth-shell .field-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-sub);
+}
+.pg-auth-shell .field-label .optional {
+  padding: 2px 8px;
+  border-radius: var(--r-pill);
+  font-size: 0.58rem;
+  font-weight: 700;
+  color: #FFBA2B;
+  background: rgba(255, 186, 43, 0.14);
+  border: 1px solid rgba(255, 186, 43, 0.42);
+}
+
+.pg-auth-shell .input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px;
+  min-height: 46px;
+  border-radius: 12px;
+  background: var(--input-bg);
+  border: 1.5px solid var(--border-soft);
+  color: var(--text-muted);
+  transition: border-color 0.18s ease, box-shadow 0.18s ease, color 0.18s ease;
+}
+.pg-auth-shell .input-wrap:focus-within {
+  border-color: #725BFF;
+  color: #FFBA2B;
+  box-shadow: 0 0 0 3px rgba(114, 91, 255, 0.28), 0 0 14px rgba(114, 91, 255, 0.34);
+}
+.pg-auth-shell .input-wrap svg {
+  flex: 0 0 auto;
+}
+.pg-auth-shell .input-wrap input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text-main);
+  font-size: 0.88rem;
+  font-weight: 500;
+  padding: 11px 0;
+}
+.pg-auth-shell .input-wrap input::placeholder {
+  color: var(--text-muted);
+  opacity: 0.72;
+}
+/* Dark autofill fix */
+.pg-auth-shell .input-wrap input:-webkit-autofill,
+.pg-auth-shell .input-wrap input:-webkit-autofill:hover,
+.pg-auth-shell .input-wrap input:-webkit-autofill:focus {
+  -webkit-text-fill-color: var(--text-main);
+  -webkit-box-shadow: 0 0 0 1000px #070516 inset;
+  caret-color: var(--text-main);
+}
+
+.pg-auth-shell .visibility {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  padding: 6px;
+  margin-right: -6px;
+  border-radius: 8px;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  transition: color 0.16s ease, background 0.16s ease;
+}
+.pg-auth-shell .visibility:hover {
+  color: #FFBA2B;
+  background: rgba(255, 186, 43, 0.12);
+}
+
+/* Custom Terms Checkbox */
+.pg-auth-shell .terms {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+  font-size: 0.8rem;
+  color: var(--text-sub);
+  cursor: pointer;
+  user-select: none;
+  position: relative;
+}
+.pg-auth-shell .terms input[type="checkbox"] {
+  position: absolute;
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+.pg-auth-shell .terms .custom-check {
+  width: 19px;
+  height: 19px;
+  flex: 0 0 19px;
+  border-radius: 6px;
+  background: var(--input-bg);
+  border: 1.5px solid rgba(114, 91, 255, 0.55);
+  display: inline-grid;
+  place-items: center;
+  position: relative;
+  transition: all 0.18s ease;
+}
+.pg-auth-shell .terms input[type="checkbox"]:focus-visible + .custom-check {
+  box-shadow: 0 0 0 3px rgba(114, 91, 255, 0.35);
+}
+.pg-auth-shell .terms input[type="checkbox"]:checked + .custom-check {
+  background: linear-gradient(135deg, #FFE29B 0%, #FFBA2B 45%, #D95C00 100%);
+  border-color: rgba(255, 240, 190, 0.9);
+  box-shadow: 0 0 12px rgba(255, 186, 43, 0.45);
+}
+.pg-auth-shell .terms input[type="checkbox"]:checked + .custom-check::after {
+  content: "";
+  width: 5px;
+  height: 9px;
+  border: solid #120E36;
+  border-width: 0 2.2px 2.2px 0;
+  transform: rotate(45deg) translate(-0.5px, -0.5px);
+}
+.pg-auth-shell .terms a {
+  color: #FFBA2B;
+  font-weight: 700;
+  text-decoration: none;
+}
+.pg-auth-shell .terms a:hover {
+  text-decoration: underline;
+}
+
+/* Status / Validation Message */
+.pg-auth-shell .form-message {
+  margin-top: 6px;
+  padding: 11px 14px;
+  border-radius: 12px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  line-height: 1.45;
+  background: rgba(244, 63, 94, 0.14);
+  border: 1.5px solid rgba(244, 63, 94, 0.50);
+  border-left: 3px solid #F43F5E;
+  color: #FFE4E6;
+}
+.pg-auth-shell .form-message[data-message-type="success"] {
+  background: rgba(16, 185, 129, 0.16);
+  border-color: rgba(52, 211, 153, 0.52);
+  border-left-color: #34D399;
+  color: #D1FAE5;
+}
+
+/* Primary Molten Saffron Metallic Submit Button */
+.pg-auth-shell .submit-button {
+  position: relative;
+  overflow: hidden;
+  width: 100%;
+  margin-top: 10px;
+  min-height: 48px;
+  padding: 12px 20px;
+  border-radius: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+  font-size: 0.9rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  color: #120E36;
+  border: 1px solid rgba(255, 240, 190, 0.88);
+  background: linear-gradient(135deg, #FFE29B 0%, #FFBA2B 32%, #D95C00 80%, #B34800 100%);
+  box-shadow:
+    0 0 20px rgba(255, 186, 43, 0.44),
+    inset 0 1px 0 rgba(255, 255, 255, 0.82),
+    inset 0 -2px 0 rgba(59, 21, 84, 0.28);
+  transition:
+    transform 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.22s ease,
+    filter 0.18s ease;
+}
+.pg-auth-shell .submit-button::after {
+  content: "";
+  position: absolute;
+  inset: -40% auto -40% -35%;
+  width: 40%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.52), transparent);
+  transform: translateX(-140%) skewX(-24deg);
+  pointer-events: none;
+  animation: pg-auth-btn-sheen 5.2s ease-in-out infinite;
+}
+.pg-auth-shell .submit-button:hover:not(:disabled) {
+  transform: translateY(-2px) scale(1.01);
+  filter: brightness(1.06);
+  box-shadow:
+    0 0 28px rgba(255, 186, 43, 0.65),
+    0 6px 18px rgba(217, 92, 0, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+}
+.pg-auth-shell .submit-button:active:not(:disabled) {
+  transform: translateY(0) scale(0.985);
+}
+.pg-auth-shell .submit-button:disabled {
+  opacity: 0.48;
+  cursor: wait;
+  filter: grayscale(0.2);
+}
+
+/* Bottom Mode Switch Row */
+.pg-auth-shell .bottom-switch {
+  position: relative;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-soft);
+  font-size: 0.82rem;
+  color: var(--text-sub);
+}
+.pg-auth-shell .bottom-switch button {
+  border: none;
+  background: transparent;
+  padding: 2px 4px;
+  color: #FFBA2B;
+  font-size: 0.82rem;
+  font-weight: 800;
+  cursor: pointer;
+  transition: opacity 0.16s ease, text-shadow 0.16s ease;
+}
+.pg-auth-shell .bottom-switch button:hover {
+  text-decoration: underline;
+  text-shadow: 0 0 12px rgba(255, 186, 43, 0.48);
+}
+
+/* Secure API Note */
+.pg-auth-shell .secure-note {
+  position: relative;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 9px 14px;
+  border-radius: 12px;
+  background: var(--surface-inset);
+  border: 1px solid var(--border-soft);
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+.pg-auth-shell .secure-note svg {
+  color: #34D399;
+  flex-shrink: 0;
+}
+
+/* Copyright */
+.pg-auth-shell .copyright {
+  margin: 0;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 0.65rem;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  color: var(--text-muted);
+}
+
+/* Optional Light Stage Overrides */
+.pg-auth-shell[data-stage="light"] .terms a,
+.pg-auth-shell[data-stage="light"] .bottom-switch button {
+  color: #D95C00;
+}
+.pg-auth-shell[data-stage="light"] .form-message {
+  color: #9F1239;
+  background: #FFF1F2;
+}
+.pg-auth-shell[data-stage="light"] .form-message[data-message-type="success"] {
+  color: #047857;
+  background: #ECFDF5;
+}
+.pg-auth-shell[data-stage="light"] .input-wrap input:-webkit-autofill {
+  -webkit-box-shadow: 0 0 0 1000px #FFFFFF inset;
+}
+
+/* ============================================================================
+   7. RESPONSIVE BREAKPOINTS
+   ============================================================================ */
+@media (max-width: 480px) {
+  .pg-auth-shell.page-shell {
+    padding: 18px 12px 32px;
+  }
+  .pg-auth-shell .bl-inner {
+    padding: 22px 18px;
+  }
+  .pg-auth-shell .mode-switch .mode {
+    font-size: 0.78rem;
+    padding: 9px 10px;
+    gap: 6px;
+  }
+  .pg-auth-shell .secure-note {
+    font-size: 0.6rem;
+    text-align: center;
+  }
+}
+
+/* ============================================================================
+   ROYAL NEON AUTH — PRIORITY OVERRIDES
+   The application also loads theme-overrides.css, whose legacy auth selectors
+   use !important. These more-specific, auth-scoped rules preserve the exact
+   Royal Neon appearance without changing dashboard/admin pages.
+   ============================================================================ */
+.pg-auth-shell.page-shell .form-card {
+  width: 100% !important;
+  max-width: 490px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: var(--r-card) !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+.pg-auth-shell.page-shell .mode-switch {
+  background: var(--pill-off-bg) !important;
+  border: 1px solid var(--pill-off-border) !important;
+  border-radius: var(--r-pill) !important;
+}
+.pg-auth-shell.page-shell .mode-switch .mode {
+  min-height: 0 !important;
+  width: auto !important;
+  padding: 10px 14px !important;
+  border: 0 !important;
+  border-radius: var(--r-pill) !important;
+  background: transparent !important;
+  color: var(--pill-off-text) !important;
+  box-shadow: none !important;
+}
+.pg-auth-shell.page-shell .mode-switch .mode.active {
+  background: linear-gradient(135deg, #725BFF 0%, #3B1554 100%) !important;
+  color: #FFFFFF !important;
+  box-shadow: 0 2px 14px rgba(114, 91, 255, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.28) !important;
+}
+.pg-auth-shell.page-shell .input-wrap input {
+  width: auto !important;
+  min-height: 0 !important;
+  padding: 11px 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  color: var(--text-main) !important;
+  box-shadow: none !important;
+}
+.pg-auth-shell.page-shell .input-wrap input:focus {
+  border: 0 !important;
+  outline: none !important;
+  box-shadow: none !important;
+}
+.pg-auth-shell.page-shell .terms input[type="checkbox"] {
+  position: absolute !important;
+  width: 0 !important;
+  min-height: 0 !important;
+  height: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  opacity: 0 !important;
+  background: transparent !important;
+}
+.pg-auth-shell.page-shell .submit-button,
+.pg-auth-shell.page-shell button[type="submit"] {
+  min-height: 48px !important;
+  width: 100% !important;
+  margin-top: 10px !important;
+  padding: 12px 20px !important;
+  border: 1px solid rgba(255, 240, 190, 0.88) !important;
+  border-radius: 12px !important;
+  background: linear-gradient(135deg, #FFE29B 0%, #FFBA2B 32%, #D95C00 80%, #B34800 100%) !important;
+  color: #120E36 !important;
+  box-shadow: 0 0 20px rgba(255, 186, 43, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.82), inset 0 -2px 0 rgba(59, 21, 84, 0.28) !important;
+}
+.pg-auth-shell.page-shell .submit-button:hover:not(:disabled),
+.pg-auth-shell.page-shell button[type="submit"]:hover:not(:disabled) {
+  background: linear-gradient(135deg, #FFE29B 0%, #FFBA2B 32%, #D95C00 80%, #B34800 100%) !important;
+  color: #120E36 !important;
+  box-shadow: 0 0 28px rgba(255, 186, 43, 0.65), 0 6px 18px rgba(217, 92, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.92) !important;
+}
+
+
+/* Referral validation and password recovery — same Royal Neon visual system */
+.pg-auth-shell .referral-input.referral-valid {
+  border-color: rgba(52, 211, 153, 0.82);
+  box-shadow: 0 0 0 2px rgba(52, 211, 153, 0.12), 0 0 16px rgba(52, 211, 153, 0.12);
+}
+.pg-auth-shell .referral-input.referral-valid:focus-within {
+  border-color: #34D399;
+  box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.18), 0 0 16px rgba(52, 211, 153, 0.2);
+}
+.pg-auth-shell .referral-input.referral-invalid { border-color: rgba(244, 63, 94, 0.75); }
+.pg-auth-shell .referral-tick { color: #34D399; flex: 0 0 auto; filter: drop-shadow(0 0 6px rgba(52,211,153,.45)); }
+.pg-auth-shell .referral-owner {
+  display: flex; align-items: center; gap: 6px; margin: 8px 2px 2px;
+  color: #6EE7B7; font-size: .76rem; line-height: 1.4;
+}
+.pg-auth-shell .referral-owner strong { color: #A7F3D0; font-weight: 800; }
+.pg-auth-shell .referral-error { margin: 7px 2px 2px; color: #FDA4AF; font-size: .74rem; }
+.pg-auth-shell .referral-checking {
+  width: 15px; height: 15px; flex: 0 0 15px; border: 2px solid rgba(142,132,194,.35);
+  border-top-color: #FFBA2B; border-radius: 50%; animation: pg-auth-aura-spin .7s linear infinite;
+}
+.pg-auth-shell .forgot-row { display: flex; justify-content: flex-end; margin: 2px 0 5px; }
+.pg-auth-shell .forgot-row button, .pg-forgot-back {
+  border: 0; padding: 3px 0; background: transparent; color: #FFBA2B;
+  font-size: .76rem; font-weight: 800; cursor: pointer;
+}
+.pg-auth-shell .forgot-row button:hover, .pg-forgot-back:hover { text-decoration: underline; }
+.pg-forgot-overlay {
+  position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center;
+  padding: 18px; background: rgba(3, 2, 14, .78); backdrop-filter: blur(12px);
+}
+.pg-forgot-modal {
+  position: relative; width: min(100%, 440px); max-height: min(90vh, 760px); overflow-y: auto;
+  padding: 34px clamp(20px, 5vw, 34px); border: 1px solid rgba(114,91,255,.42);
+  border-radius: 22px; color: #F6F4FF;
+  background: radial-gradient(65% 55% at 0% 0%, rgba(114,91,255,.17), transparent 70%),
+              radial-gradient(60% 50% at 100% 100%, rgba(255,186,43,.10), transparent 70%), #0E0B26;
+  box-shadow: 0 24px 90px rgba(0,0,0,.65), 0 0 35px rgba(114,91,255,.18);
+  animation: pg-auth-fade-up .24s ease;
+}
+.pg-forgot-modal h2 { margin: 8px 0; color: #F6F4FF; font-family: var(--font-display); font-size: 1.45rem; letter-spacing: .02em; }
+.pg-forgot-modal .eyebrow { margin: 15px 0 4px; }
+.pg-forgot-description { margin: 0 0 20px; color: #C6BEF0; font-size: .82rem; line-height: 1.55; }
+.pg-forgot-modal .field-label { color: #C6BEF0; }
+.pg-forgot-modal .submit-button { margin-top: 20px; }
+.pg-forgot-modal .form-message { margin: 14px 0 0; }
+.pg-forgot-modal .form-message[data-message-type="success"] { color: #D1FAE5; background: rgba(16,185,129,.14); border-color: rgba(52,211,153,.42); }
+.pg-forgot-icon {
+  width: 46px; height: 46px; display: grid; place-items: center; border-radius: 14px;
+  color: #FFBA2B; background: rgba(114,91,255,.17); border: 1px solid rgba(255,186,43,.35);
+  box-shadow: 0 0 22px rgba(114,91,255,.2);
+}
+.pg-forgot-close {
+  position: absolute; top: 14px; right: 14px; width: 34px; height: 34px; display: grid; place-items: center;
+  border: 1px solid rgba(114,91,255,.25); border-radius: 10px; color: #C6BEF0; background: rgba(114,91,255,.08); cursor: pointer;
+}
+.pg-forgot-close:hover { color: #FFBA2B; border-color: rgba(255,186,43,.5); }
+.pg-forgot-back { display: block; margin: 12px auto 0; color: #C6BEF0; }
+@media (max-width: 480px) {
+  .pg-forgot-overlay { padding: 12px; }
+  .pg-forgot-modal { padding: 28px 19px; border-radius: 18px; }
+}
