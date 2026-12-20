@@ -23,6 +23,7 @@ const Icon = ({ name, size = 20 }) => {
     shield: <><path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11Z"/><path d="m9 12 2 2 4-4"/></>,
     clock: <><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></>,
     history: <><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></>,
+    handshake: <><path d="m8 12 2 2a2 2 0 0 0 3 0l3-3"/><path d="m3 11 4-4 4 1 2-1 4 1 4 4-3 3-3-2-2 2-3-2-2 1-5-4Z"/><path d="m7 7-2-2-3 3 2 2M17 7l2-2 3 3-2 2"/></>,
     "calendar-check": <><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/><path d="m9 16 2 2 4-4"/></>,
     "calendar-clock": <><path d="M21 7.5V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3.5"/><path d="M16 2v4M8 2v4M3 10h5"/><circle cx="16" cy="16" r="6"/><path d="M16 14v2l1 1"/></>,
     timer: <><line x1="10" x2="14" y1="2" y2="2"/><line x1="12" x2="15" y1="14" y2="11"/><circle cx="12" cy="14" r="8"/></>,
@@ -114,10 +115,11 @@ export default function Dashboard({ user, onLogout }) {
   const [phMessage, setPhMessage] = useState("");
   const [phFilter, setPhFilter] = useState("Pending");
   const [phTab, setPhTab] = useState("Activity");
-  const [phStreakData, setPhStreakData] = useState({streak:null,history:[]});
+  const [phStreakData, setPhStreakData] = useState({streak:null,streakStarted:false,lockedDailyPhCommitment:null,history:[]});
   const [phStreakCommitment, setPhStreakCommitment] = useState("1");
   const [phStreakBusy, setPhStreakBusy] = useState(false);
   const [phStreakMessage, setPhStreakMessage] = useState("");
+  const [showFullStreakProgress, setShowFullStreakProgress] = useState(false);
   const [pinTransferUserId, setPinTransferUserId] = useState("");
   const [pinTransferQuantity, setPinTransferQuantity] = useState(1);
   const [pinTransferMessage, setPinTransferMessage] = useState("");
@@ -305,8 +307,11 @@ export default function Dashboard({ user, onLogout }) {
   }, [page]);
   const loadPHStreak = async () => {
     const data = await apiRequest("/member/ph-streak");
-    setPhStreakData({streak:data.streak||null,history:Array.isArray(data.history)?data.history:[],timer:data.timer||null});
-    if(data.streak?.daily_ph_commitment) { setPhStreakCommitment(String(data.streak.daily_ph_commitment)); setPhBatchQuantity(Number(data.streak.daily_ph_commitment)); }
+    setPhStreakData({streak:data.streak||null,streakStarted:Boolean(data.streakStarted),
+      lockedDailyPhCommitment:data.lockedDailyPhCommitment||null,
+      history:Array.isArray(data.history)?data.history:[],timer:data.timer||null});
+    const savedCommitment=data.streak?.daily_ph_commitment||data.lockedDailyPhCommitment;
+    if(savedCommitment) { setPhStreakCommitment(String(savedCommitment)); setPhBatchQuantity(Number(savedCommitment)); }
     return data;
   };
   const commitPHStreak = async () => {
@@ -623,10 +628,9 @@ export default function Dashboard({ user, onLogout }) {
 
   const nav = [
     { label: "Home", icon: "home" },
-    { label: "GH Activity", icon: "arrow-left-right" },
+    { label: "GH Activity", icon: "handshake" },
     { label: "My Team", icon: "users" },
     { label: "PIN Shop", icon: "pin" },
-    { label: "Profile", icon: "user" },
     { label: "Pin Wallet", icon: "wallet" }
   ];
 
@@ -766,22 +770,26 @@ export default function Dashboard({ user, onLogout }) {
           </section>
           <section className="pg-ph-streak-card pg-halo-surface" data-halo="imperial-dual" aria-labelledby="pg-ph-streak-title">
             <div className="pg-ph-streak-head">
-              <div className="pg-ph-streak-mark"><Icon name="flame" size={23}/></div>
+              <button type="button" className="pg-ph-streak-mark pg-ph-streak-mark-button" aria-label="Open full streak progress" onClick={()=>setShowFullStreakProgress(true)}><Icon name="flame" size={25}/></button>
               <div><p className="pg-eyebrow">DAILY COMMITMENT TRACKER</p><h2 id="pg-ph-streak-title">PH Streak</h2><p>Build your streak through successful completion of your committed PH count.</p></div>
               <span className="pg-ph-streak-count">{Number(phStreakData.streak?.successful_streak_count||0)} <small>STREAKS</small></span>
+            </div>
+            <div className="pg-streak-seven" aria-label="Latest seven streak events">
+              <div className="pg-streak-seven-head"><div><strong>Recent streak progress</strong><span>Latest 7 verified events</span></div><button type="button" onClick={()=>setShowFullStreakProgress(true)}>View full progress <Icon name="arrow-up-right" size={14}/></button></div>
+              <div className="pg-streak-seven-track">{Array.from({length:7},(_,i)=>{const event=phStreakData.history[phStreakData.history.length-1-i];return <div className={`pg-streak-day ${event?'is-recorded':''}`} key={event?.id||`streak-empty-${i}`} title={event?`${new Date(event.created_at).toLocaleDateString('en-IN',{timeZone:'Asia/Kolkata'})} · ${event.status}`:'No recorded event'}><span className="pg-streak-day-icon"><Icon name={event?'check':'minus'} size={15}/></span><b>{event?`#${Number(event.streak_number||0)}`:'—'}</b><small>{event?new Date(event.created_at).toLocaleDateString('en-IN',{day:'2-digit',month:'short',timeZone:'Asia/Kolkata'}):'Pending'}</small></div>})}</div>
             </div>
             <div className="pg-ph-streak-timers">
               <div><span>REGULAR PH TIMER · IST</span><strong>{streakCountdown(phStreakData.timer?.regular_deadline_at)}</strong><small>Resets at 12:00 AM</small></div>
               <div><span>BUFFER DEADLINE · IST</span><strong>{streakCountdown(phStreakData.timer?.buffer_deadline_at)}</strong><small>Following midnight · 48h cycle limit</small></div>
             </div>
-            {!phStreakData.streak ? <div className="pg-ph-streak-commit">
-              <div><strong>Commit your daily PH count</strong><p>Choose 1–5 PH requests before starting. This commitment stays fixed for the streak.</p></div>
+            {(!phStreakData.streak || !phStreakData.streakStarted) ? <div className="pg-ph-streak-commit">
+              <div><strong>Commit your daily PH count</strong><p>Choose 1–5 PH requests. You can change this commitment any number of times before submitting your first PH request. It becomes permanently locked when your first streak starts.</p></div>
               <div className="pg-ph-streak-commit-controls">
                 <label htmlFor="pg-ph-streak-count">PH per day</label>
-                <select id="pg-ph-streak-count" value={phStreakCommitment} onChange={e=>setPhStreakCommitment(e.target.value)}>
+                <select id="pg-ph-streak-count" value={phStreakCommitment} disabled={phStreakData.streakStarted} onChange={e=>setPhStreakCommitment(e.target.value)}>
                   {[1,2,3,4,5].map(value=><option key={value} value={value}>{value} PH{value>1?"s":""} daily</option>)}
                 </select>
-                <button type="button" className="pg-gold-button" onClick={commitPHStreak} disabled={phStreakBusy}>{phStreakBusy?"Saving…":"Confirm commitment"}</button>
+                <button type="button" className="pg-gold-button" onClick={commitPHStreak} disabled={phStreakBusy}>{phStreakBusy?"Saving…":(phStreakData.streakStarted?"Start new streak with locked commitment":(phStreakData.streak?"Update commitment":"Confirm commitment"))}</button>
               </div>
             </div> : <div className="pg-ph-streak-metrics">
               <article><span>FIXED DAILY COMMITMENT</span><strong>{Number(phStreakData.streak.daily_ph_commitment)} PH</strong></article>
@@ -789,7 +797,7 @@ export default function Dashboard({ user, onLogout }) {
               <article><span>PH COMPLETED THIS CYCLE</span><strong>{Number(phStreakData.streak.completed_ph_count||0)} / {Number(phStreakData.streak.daily_ph_commitment)}</strong></article>
               <div className="pg-ph-streak-qualification"><div><span>INITIAL GH QUALIFICATION</span><strong>{Math.min(7,Number(phStreakData.streak.successful_streak_count||0))} / 7 SUCCESSFUL STREAKS</strong></div><div className="pg-ph-streak-progress"><span style={{width:`${Math.min(100,Number(phStreakData.streak.successful_streak_count||0)/7*100)}%`}}/></div></div>
               {phStreakData.streak.status === "RESTORATION" && <div className="pg-ph-streak-restoration"><strong>RESTORATION REQUIRED</strong><span>Restoration payment deadline: {phStreakData.streak.restoration_deadline_at ? new Date(phStreakData.streak.restoration_deadline_at).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"}) : "Pending"}</span><small>Life {Number(phStreakData.streak.restoration_lives_used||0)+1} · Fee {Number(phStreakData.streak.restoration_lives_used||0)===0?"5":"10"} USDT · Payment flow needs wallet verification.</small></div>}
-              <p className="pg-ph-streak-lock-note"><Icon name="lock" size={14}/> Your commitment is fixed and cannot be increased or decreased during this streak.</p>
+              <p className="pg-ph-streak-lock-note"><Icon name="lock" size={14}/> Your commitment becomes permanently locked when you submit your first PH request and start your first streak. It cannot be changed afterwards, even if a streak ends.</p>
             </div>}
             {phStreakMessage && <p className="pg-ph-streak-message" role="status">{phStreakMessage}</p>}
             <div className="pg-ph-streak-history">
@@ -804,6 +812,7 @@ export default function Dashboard({ user, onLogout }) {
                 </tr>) : <tr><td colSpan="7" className="pg-ph-streak-empty">Your streak maintenance events will appear here.</td></tr>}</tbody>
               </table></div>
             </div>
+            {showFullStreakProgress && <div className="pg-streak-modal-backdrop" role="presentation" onMouseDown={e=>{if(e.target===e.currentTarget)setShowFullStreakProgress(false);}}><section className="pg-streak-modal" role="dialog" aria-modal="true" aria-labelledby="pg-streak-modal-title"><header><div><span className="pg-eyebrow">YOUR CONSISTENCY JOURNEY</span><h3 id="pg-streak-modal-title">Full streak progress</h3><p>All verified streak and PH maintenance events recorded for your account.</p></div><button type="button" aria-label="Close progress" onClick={()=>setShowFullStreakProgress(false)}><Icon name="x" size={20}/></button></header><div className="pg-streak-modal-summary"><div><span>Current streak</span><strong>{Number(phStreakData.streak?.successful_streak_count||0)}</strong></div><div><span>Daily commitment</span><strong>{Number(phStreakData.streak?.daily_ph_commitment||phStreakCommitment)} PH</strong></div><div><span>Recorded events</span><strong>{phStreakData.history.length}</strong></div></div><div className="pg-streak-modal-list">{phStreakData.history.length?phStreakData.history.slice().reverse().map((row,index)=><article key={row.id||index}><span className="pg-streak-event-icon"><Icon name="flame" size={17}/></span><div><strong>Streak #{Number(row.streak_number||0)} · {row.status||'Recorded'}</strong><p>{new Date(row.created_at).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})} · {Number(row.ph_quantity||0)} PH · {Number(row.ph_value||0).toFixed(2)} USDT</p>{row.transaction_hash&&<a href={`https://testnet.bscscan.com/tx/${row.transaction_hash}`} target="_blank" rel="noreferrer">View transaction <Icon name="external-link" size={12}/></a>}</div></article>):<div className="pg-streak-no-events">Your verified streak events will appear here after your first completed PH.</div>}</div></section></div>}
           </section>
 
           <section className="pg-section-block pg-special-ph pg-halo-surface" data-halo="indigo-saffron">
@@ -1080,7 +1089,6 @@ export default function Dashboard({ user, onLogout }) {
           <div className="pg-section-heading"><div><p className="pg-eyebrow">PIN PURCHASE CENTRE</p><h2>Buy PINs</h2><p className="pg-subheading">Purchase PINs for your account.</p></div><span className="pg-demo-tag">PRACTICE MODE</span></div>
           <div className="pg-pin-summary-grid">
             <div className="pg-pin-summary"><span>PRICE PER PIN</span><strong>{pinPrice.toFixed(2)} USDT</strong></div>
-            <div className="pg-pin-summary"><span>DAILY PURCHASE LIMIT</span><strong>No daily limit</strong></div>
             <div className="pg-pin-summary"><span>AVAILABLE PINs</span><strong>{availablePinCount}</strong></div>
           </div>
           <div className="pg-pin-buy-card">
@@ -1157,7 +1165,7 @@ export default function Dashboard({ user, onLogout }) {
 
       <nav className="pg-bottom-nav" aria-label="Main navigation">{nav.map(item=><button key={item.label} className={page===item.label?"pg-nav-item pg-active":"pg-nav-item"} onClick={()=>changePage(item.label)}><Icon name={item.icon} size={20}/><span>{item.label}</span></button>)}</nav>
 
-      {drawerOpen && <div className="pg-drawer-backdrop" onClick={()=>setDrawerOpen(false)}><aside className="pg-drawer" onClick={e=>e.stopPropagation()}><div className="pg-drawer-head"><div><p className="pg-eyebrow">QUICK MENU</p><h2>More options</h2></div><button className="pg-icon-button" onClick={()=>setDrawerOpen(false)} aria-label="Close menu"><Icon name="close"/></button></div>{[["settings","Settings"],["help","Help & Support"],["shield","Privacy Policy"],["help","Terms & Conditions"]].map(([icon,label])=><button className="pg-drawer-link" key={label} onClick={()=>setDrawerOpen(false)}><Icon name={icon}/><span>{label}</span><Icon name="arrow" size={16}/></button>)}<button className="pg-drawer-link pg-logout-link" onClick={()=>{setDrawerOpen(false); if (onLogout) onLogout(); else window.location.reload();}}><Icon name="logout"/><span>Logout</span><Icon name="arrow" size={16}/></button><div className="pg-drawer-foot">PEERGOLD <span>•</span> UI CONCEPT 01</div></aside></div>}
+      {drawerOpen && <div className="pg-drawer-backdrop" onClick={()=>setDrawerOpen(false)}><aside className="pg-drawer" onClick={e=>e.stopPropagation()}><div className="pg-drawer-head"><div><p className="pg-eyebrow">QUICK MENU</p><h2>Navigation &amp; more</h2></div><button className="pg-icon-button" onClick={()=>setDrawerOpen(false)} aria-label="Close menu"><Icon name="close"/></button></div><p className="pg-drawer-section-label">NAVIGATION</p>{[...nav.slice(0,1),...nav.slice(1),{label:"Profile",icon:"user"}].map(item=><button className={`pg-drawer-link${page===item.label?" is-current": ""}`} key={item.label} onClick={()=>{changePage(item.label);setDrawerOpen(false);}}><Icon name={item.icon}/><span>{item.label}</span>{page===item.label?<span className="pg-drawer-current">CURRENT</span>:<Icon name="arrow" size={16}/>}</button>)}<p className="pg-drawer-section-label pg-drawer-secondary-label">MORE</p>{[["settings","Settings"],["help","Help & Support"],["shield","Privacy Policy"],["help","Terms & Conditions"]].map(([icon,label])=><button className="pg-drawer-link" key={label} onClick={()=>setDrawerOpen(false)}><Icon name={icon}/><span>{label}</span><Icon name="arrow" size={16}/></button>)}<button className="pg-drawer-link pg-logout-link" onClick={()=>{setDrawerOpen(false); if (onLogout) onLogout(); else window.location.reload();}}><Icon name="logout"/><span>Logout</span><Icon name="arrow" size={16}/></button><div className="pg-drawer-foot">PEERGOLD <span>•</span> MEMBER MENU</div></aside></div>}
       <footer className="pg-footer-note">PEERGOLD UI CONCEPT · PRACTICE ENVIRONMENT</footer>
       {phRequestSuccess && <div className="pg-modal-backdrop pg-success-backdrop" onClick={()=>setPhRequestSuccess(null)}><div className="pg-success-modal" role="dialog" aria-modal="true" aria-labelledby="pg-ph-success-title" onClick={e=>e.stopPropagation()}><div className="pg-success-mark"><Icon name="check" size={36}/></div><p className="pg-eyebrow">PROVIDE HELP · REQUEST CONFIRMATION</p><h2 id="pg-ph-success-title">PH Successfully Requested!</h2><p>{phRequestSuccess.message}</p><div className="pg-success-details"><span>Requests submitted <b>{phRequestSuccess.quantity}</b></span>{phRequestSuccess.requestId&&<span>First request ID <b>{phRequestSuccess.requestId}</b></span>}<span>Next step <b>Link Swap Assignment</b></span></div><span className="pg-success-practice-tag">BNB TESTNET · 20 USDT PH</span><button className="pg-gold-button" onClick={()=>setPhRequestSuccess(null)}>Continue</button></div></div>}
       {phPaymentSuccess && <div className="pg-modal-backdrop pg-success-backdrop" onClick={()=>setPhPaymentSuccess(null)}><div className="pg-success-modal pg-ph-payment-success-modal" role="dialog" aria-modal="true" aria-labelledby="pg-ph-payment-success-title" onClick={e=>e.stopPropagation()}><div className="pg-success-mark"><Icon name="check" size={36}/></div><p className="pg-eyebrow">PH PAYMENT · BNB TESTNET</p><h2 id="pg-ph-payment-success-title">PH Payment Successfully Recorded!</h2><p>{phPaymentSuccess.message}</p><div className="pg-success-details"><span>PH amount <b>{money(phPaymentSuccess.amount)}</b></span><span>Level Income pool <b>5.00 USDT</b></span><span>GH eligibility <b>Streak-based</b></span></div><span className="pg-success-practice-tag">BNB TESTNET · BLOCKCHAIN VERIFIED</span><button className="pg-gold-button" onClick={()=>setPhPaymentSuccess(null)}>Continue</button></div></div>}

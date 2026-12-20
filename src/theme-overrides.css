@@ -1,7 +1,7 @@
 
 /* =================================
    MODERN CENTERED AUTHENTICATION
-   PEERGOLD — DARK GOLD
+   PEERGOLD — MIDNIGHT VIOLET
 ================================= */
 
 .page-shell {
@@ -15,7 +15,7 @@
   background:
     radial-gradient(
       ellipse at 50% 0%,
-      rgba(212,175,55,.10),
+      rgba(167,139,250,.10),
       transparent 55%
     ),
     #080808 !important;
@@ -44,7 +44,7 @@
   padding: 38px 34px !important;
   background: linear-gradient(145deg, #202027, #141419) !important;
   color: #FFFFFF !important;
-  border: 1px solid rgba(212,175,55,.35) !important;
+  border: 1px solid rgba(167,139,250,.35) !important;
   border-radius: 22px !important;
   box-shadow: 0 24px 70px rgba(0,0,0,.55) !important;
 }
@@ -65,7 +65,7 @@
 /* Sign Up / Sign In switch */
 .page-shell .mode-switch {
   background: #111116 !important;
-  border: 1px solid rgba(212,175,55,.18) !important;
+  border: 1px solid rgba(167,139,250,.18) !important;
   border-radius: 12px !important;
   padding: 5px !important;
 }
@@ -76,7 +76,7 @@
 }
 
 .page-shell .mode.active {
-  background: linear-gradient(135deg,#F4D36A,#D4AF37) !important;
+  background: linear-gradient(135deg,#67E8F9,#A78BFA) !important;
   color: #17120A !important;
   font-weight: 700 !important;
 }
@@ -98,8 +98,8 @@
 .page-shell input:focus,
 .page-shell select:focus,
 .page-shell textarea:focus {
-  border-color: #D4AF37 !important;
-  box-shadow: 0 0 0 3px rgba(212,175,55,.12) !important;
+  border-color: #A78BFA !important;
+  box-shadow: 0 0 0 3px rgba(167,139,250,.12) !important;
   outline: none !important;
 }
 
@@ -120,28 +120,28 @@
   min-height: 49px !important;
   width: 100% !important;
   border-radius: 11px !important;
-  background: linear-gradient(135deg,#F4D36A,#D4AF37 65%,#A77B16) !important;
+  background: linear-gradient(135deg,#67E8F9,#A78BFA 65%,#6D28D9) !important;
   color: #17120A !important;
   font-weight: 700 !important;
   border: none !important;
-  box-shadow: 0 8px 24px rgba(212,175,55,.16) !important;
+  box-shadow: 0 8px 24px rgba(167,139,250,.16) !important;
   transition: transform .2s ease, box-shadow .2s ease !important;
 }
 
 .page-shell .submit-button:hover,
 .page-shell button[type="submit"]:hover {
   transform: translateY(-2px);
-  box-shadow: 0 12px 28px rgba(212,175,55,.25) !important;
+  box-shadow: 0 12px 28px rgba(167,139,250,.25) !important;
 }
 
 /* Links and messages */
 .page-shell a {
-  color: #F4D36A !important;
+  color: #67E8F9 !important;
 }
 
 .page-shell .form-message,
 .page-shell .message {
-  color: #F4D36A !important;
+  color: #67E8F9 !important;
 }
 
 /* Mobile responsiveness */
@@ -158,7 +158,7 @@
 
 
 /* =========================================
-   PEERGOLD OTP MODAL — DARK GOLD EDITION
+   PEERGOLD OTP MODAL — MIDNIGHT VIOLET EDITION
 ========================================= */
 .page-shell.otp-active {
   position: relative !important;
@@ -191,11 +191,11 @@
   padding: 34px 32px 27px !important;
   color: #f5f0df !important;
   background:
-    radial-gradient(ellipse at 50% 0%, rgba(212,175,55,.13), transparent 58%),
+    radial-gradient(ellipse at 50% 0%, rgba(167,139,250,.13), transparent 58%),
     linear-gradient(155deg, #171717 0%, #0c0c0d 70%, #17130a 100%) !important;
-  border: 1px solid rgba(212,175,55,.52) !important;
+  border: 1px solid rgba(167,139,250,.52) !important;
   border-radius: 26px !important;
-  box-shadow: 0 28px 100px rgba(0,0,0,.72), 0 0 38px rgba(212,175,55,.12) !important;
+  box-shadow: 0 28px 100px rgba(0,0,0,.72), 0 0 38px rgba(167,139,250,.12) !important;
   animation: peergoldOtpIn .28s ease-out both;
 }
 .page-shell.otp-active .mode-switch,
@@ -209,9 +209,9 @@
 .otp-emblem {
   width: 58px; height: 58px; margin: 0 auto 16px;
   display: grid; place-items: center; border-radius: 19px;
-  color: #f4d36a; border: 1px solid rgba(212,175,55,.55);
-  background: rgba(212,175,55,.09);
-  box-shadow: 0 0 28px rgba(212,175,55,.12);
+  color: #f4d36a; border: 1px solid rgba(167,139,250,.55);
+  background: rgba(167,139,250,.09);
+  box-shadow: 0 0 28px rgba(167,139,250,.12);
 }
 .otp-kicker { margin: 0 0 8px; color: #d6b653; font-size: 10px; font-weight: 800; letter-spacing: 2.2px; }
 .otp-title { margin: 0 0 10px; color: #fff5d7 !important; font: 800 29px/1.2 Manrope,sans-serif; }
@@ -220,8 +220,8 @@
 .otp-countdown {
   display: flex; align-items: center; justify-content: space-between;
   margin: 0 0 19px; padding: 13px 16px;
-  border: 1px solid rgba(212,175,55,.28); border-radius: 14px;
-  background: rgba(212,175,55,.07);
+  border: 1px solid rgba(167,139,250,.28); border-radius: 14px;
+  background: rgba(167,139,250,.07);
 }
 .otp-countdown-label { color: #b9aa7b; font-size: 9px; font-weight: 800; letter-spacing: 1.5px; }
 .otp-countdown strong { color: #f4d36a; font: 800 22px/1 Manrope,sans-serif; font-variant-numeric: tabular-nums; }
@@ -229,10 +229,10 @@
 .page-shell.otp-active .otp-input-wrap {
   height: 60px !important; padding: 0 17px !important;
   color: #e6c65d !important; background: #090a0c !important;
-  border: 1px solid rgba(212,175,55,.58) !important; border-radius: 13px !important;
+  border: 1px solid rgba(167,139,250,.58) !important; border-radius: 13px !important;
 }
 .page-shell.otp-active .otp-input-wrap:focus-within {
-  border-color: #f4d36a !important; box-shadow: 0 0 0 3px rgba(212,175,55,.15) !important;
+  border-color: #f4d36a !important; box-shadow: 0 0 0 3px rgba(167,139,250,.15) !important;
 }
 .page-shell.otp-active .otp-input-wrap input {
   color: #ffe28a !important; background: transparent !important;
@@ -241,8 +241,8 @@
 .page-shell.otp-active .otp-input-wrap input::placeholder { color: #756b50 !important; letter-spacing: 3px; }
 .page-shell.otp-active .form-message {
   margin-top: 13px; color: #f4d36a !important;
-  background: rgba(212,175,55,.09) !important;
-  border: 1px solid rgba(212,175,55,.25) !important;
+  background: rgba(167,139,250,.09) !important;
+  border: 1px solid rgba(167,139,250,.25) !important;
   text-align: left;
 }
 .page-shell.otp-active .submit-button { margin-top: 18px; }
@@ -269,12 +269,12 @@
 
 
 /* =========================================
-   AUTH FORM POLISH — SEAMLESS DARK GOLD
+   AUTH FORM POLISH — SEAMLESS MIDNIGHT VIOLET
    Applies to Sign In, Sign Up and feedback
 ========================================= */
 .page-shell:not(.otp-active) .form-card {
   background: linear-gradient(155deg, #1b1b20 0%, #141418 58%, #111114 100%) !important;
-  border: 1px solid rgba(212,175,55,.24) !important;
+  border: 1px solid rgba(167,139,250,.24) !important;
   box-shadow: 0 24px 70px rgba(0,0,0,.48), 0 8px 28px rgba(0,0,0,.22) !important;
 }
 .page-shell:not(.otp-active) .mode-switch {
@@ -290,8 +290,8 @@
 }
 .page-shell:not(.otp-active) .mode.active {
   color: #f4d36a !important;
-  background: linear-gradient(135deg, rgba(212,175,55,.17), rgba(212,175,55,.07)) !important;
-  border: 1px solid rgba(212,175,55,.28) !important;
+  background: linear-gradient(135deg, rgba(167,139,250,.17), rgba(167,139,250,.07)) !important;
+  border: 1px solid rgba(167,139,250,.28) !important;
   box-shadow: none !important;
 }
 .page-shell:not(.otp-active) .form-heading h2 { color: #f5f2e9 !important; }
@@ -317,8 +317,8 @@
 }
 .page-shell:not(.otp-active) .input-wrap:focus-within {
   background: #111115 !important;
-  border-color: rgba(212,175,55,.72) !important;
-  box-shadow: 0 0 0 3px rgba(212,175,55,.09) !important;
+  border-color: rgba(167,139,250,.72) !important;
+  box-shadow: 0 0 0 3px rgba(167,139,250,.09) !important;
 }
 .page-shell:not(.otp-active) .input-wrap > svg { flex: 0 0 auto !important; color: #a99d79 !important; }
 .page-shell:not(.otp-active) .input-wrap input,

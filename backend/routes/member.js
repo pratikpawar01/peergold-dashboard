@@ -34,12 +34,27 @@ router.get('/ph-streak', async (req,res,next) => {
       transaction_hash,details,created_at
       FROM member_ph_streak_history WHERE member_id=$1
       ORDER BY created_at DESC,id DESC LIMIT 100`,[req.auth.sub]);
+    const started = await pool.query(`SELECT EXISTS(
+      SELECT 1 FROM member_ph_streak_history
+      WHERE member_id=$1 AND event_type IN ('STREAK_STARTED','PH_COMPLETED','STREAK_COMPLETED')
+      UNION ALL
+      SELECT 1 FROM ph_requests
+      WHERE member_id=$1 AND metadata->>'memberSubmitted'='true'
+        AND metadata->>'streakId' IS NOT NULL
+      UNION ALL
+      SELECT 1 FROM member_ph_streaks
+      WHERE member_id=$1 AND (successful_streak_count>0 OR completed_ph_count>0 OR status IN ('RESTORATION','BROKEN','COMPLETED'))
+    ) AS locked,
+    (SELECT daily_ph_commitment FROM member_ph_streaks
+      WHERE member_id=$1 ORDER BY started_at ASC LIMIT 1) AS locked_commitment`,[req.auth.sub]);
     const timer = await pool.query(`SELECT NOW() AS server_now,
       (date_trunc('day', NOW() AT TIME ZONE 'Asia/Kolkata') + INTERVAL '1 day')
         AT TIME ZONE 'Asia/Kolkata' AS regular_deadline_at,
       (date_trunc('day', NOW() AT TIME ZONE 'Asia/Kolkata') + INTERVAL '2 days')
         AT TIME ZONE 'Asia/Kolkata' AS buffer_deadline_at`);
-    res.json({success:true,streak:current.rows[0]||null,history:history.rows,timer:timer.rows[0]||null});
+    res.json({success:true,streak:current.rows[0]||null,streakStarted:Boolean(started.rows[0]?.locked),
+      lockedDailyPhCommitment:started.rows[0]?.locked_commitment ? Number(started.rows[0].locked_commitment) : null,
+      history:history.rows,timer:timer.rows[0]||null});
   } catch(error) { next(error); }
 });
 
@@ -51,15 +66,58 @@ router.post('/ph-streak/commit', async (req,res,next) => {
   try {
     await client.query('BEGIN');
     await client.query('SELECT id FROM members WHERE id=$1 FOR UPDATE',[req.auth.sub]);
+    const started=await client.query(`SELECT EXISTS(
+      SELECT 1 FROM member_ph_streak_history
+      WHERE member_id=$1 AND event_type IN ('STREAK_STARTED','PH_COMPLETED','STREAK_COMPLETED')
+      UNION ALL
+      SELECT 1 FROM ph_requests
+      WHERE member_id=$1 AND metadata->>'memberSubmitted'='true'
+        AND metadata->>'streakId' IS NOT NULL
+      UNION ALL
+      SELECT 1 FROM member_ph_streaks
+      WHERE member_id=$1 AND (successful_streak_count>0 OR completed_ph_count>0 OR status IN ('RESTORATION','BROKEN','COMPLETED'))
+    ) AS locked`,[req.auth.sub]);
+    const locked=Boolean(started.rows[0]?.locked);
     const active=await client.query(`SELECT id,daily_ph_commitment FROM member_ph_streaks
-      WHERE member_id=$1 AND status IN ('ACTIVE','RESTORATION') FOR UPDATE`,[req.auth.sub]);
-    if(active.rowCount) {
-      if(Number(active.rows[0].daily_ph_commitment)!==commitment)
-        throw fail('Your PH commitment is already fixed for this active streak. It cannot be changed.',409);
+      WHERE member_id=$1 AND status IN ('ACTIVE','RESTORATION') ORDER BY started_at DESC LIMIT 1 FOR UPDATE`,[req.auth.sub]);
+
+    if(locked) {
+      const prior=await client.query(`SELECT daily_ph_commitment FROM member_ph_streaks
+        WHERE member_id=$1 ORDER BY started_at ASC LIMIT 1`,[req.auth.sub]);
+      const fixed=Number(prior.rows[0]?.daily_ph_commitment);
+      if(fixed && fixed!==commitment)
+        throw fail('Your first PH streak has already started. Your daily PH commitment is permanently locked and cannot be changed.',409);
+      if(active.rowCount) {
+        await client.query('COMMIT');
+        return res.json({success:true,streakId:active.rows[0].id,dailyPhCommitment:commitment,alreadyCommitted:true,locked:true,
+          message:'Your daily PH commitment is permanently locked.'});
+      }
+      // A broken/completed streak may be restarted, but its original commitment remains immutable.
+      const streakId=crypto.randomUUID();
+      await client.query(`INSERT INTO member_ph_streaks(id,member_id,daily_ph_commitment)
+        VALUES($1::uuid,$2::uuid,$3)`,[streakId,req.auth.sub,fixed||commitment]);
+      await client.query(`INSERT INTO member_ph_streak_history
+        (streak_id,member_id,event_key,event_type,streak_number,ph_quantity,status,details)
+        VALUES($1::uuid,$2::uuid,$3,'COMMITMENT_SET',0,$4,'COMMITTED',$5::jsonb)`,
+        [streakId,req.auth.sub,`commit:${streakId}`,fixed||commitment,JSON.stringify({dailyPhCommitment:fixed||commitment,locked:true})]);
       await client.query('COMMIT');
-      return res.json({success:true,streakId:active.rows[0].id,dailyPhCommitment:commitment,alreadyCommitted:true,
-        message:'Your daily PH commitment is already active.'});
+      return res.status(201).json({success:true,streakId,dailyPhCommitment:fixed||commitment,locked:true,
+        message:'Your new streak is ready with your permanently locked PH commitment.'});
     }
+
+    if(active.rowCount) {
+      await client.query(`UPDATE member_ph_streaks SET daily_ph_commitment=$2,updated_at=NOW()
+        WHERE id=$1::uuid`,[active.rows[0].id,commitment]);
+      await client.query(`INSERT INTO member_ph_streak_history
+        (streak_id,member_id,event_key,event_type,streak_number,ph_quantity,status,details)
+        VALUES($1::uuid,$2::uuid,$3,'COMMITMENT_SET',0,$4,'COMMITTED',$5::jsonb)`,
+        [active.rows[0].id,req.auth.sub,`commit:${active.rows[0].id}:${crypto.randomUUID()}`,commitment,
+         JSON.stringify({dailyPhCommitment:commitment,editableBeforeFirstStreak:true})]);
+      await client.query('COMMIT');
+      return res.json({success:true,streakId:active.rows[0].id,dailyPhCommitment:commitment,
+        message:`Your daily PH commitment has been updated to ${commitment}. You can still change it until your first streak starts.`});
+    }
+
     const streakId=crypto.randomUUID();
     await client.query(`INSERT INTO member_ph_streaks(id,member_id,daily_ph_commitment)
       VALUES($1::uuid,$2::uuid,$3)`,[streakId,req.auth.sub,commitment]);
@@ -68,7 +126,8 @@ router.post('/ph-streak/commit', async (req,res,next) => {
       VALUES($1::uuid,$2::uuid,$3,'COMMITMENT_SET',0,$4,'COMMITTED',$5::jsonb)`,
       [streakId,req.auth.sub,`commit:${streakId}`,commitment,JSON.stringify({dailyPhCommitment:commitment})]);
     await client.query('COMMIT');
-    res.status(201).json({success:true,streakId,dailyPhCommitment:commitment,message:`Your commitment of ${commitment} PH per day has been saved.`});
+    res.status(201).json({success:true,streakId,dailyPhCommitment:commitment,
+      message:`Your commitment of ${commitment} PH per day has been saved. You can change it until your first streak starts.`});
   } catch(error) { try{await client.query('ROLLBACK')}catch(_){} next(error); }
   finally { client.release(); }
 });
@@ -403,6 +462,12 @@ router.post('/ph-requests/request-batch', async (req,res,next)=>{
     const streak=await client.query(`SELECT id,daily_ph_commitment FROM member_ph_streaks
       WHERE member_id=$1 AND status IN ('ACTIVE','RESTORATION') FOR UPDATE`,[req.auth.sub]);
     if(!streak.rowCount) throw fail('Commit your daily PH count before submitting PH requests.',409);
+    await client.query(`INSERT INTO member_ph_streak_history
+      (streak_id,member_id,event_key,event_type,streak_number,ph_quantity,status,details)
+      VALUES($1::uuid,$2::uuid,$3,'STREAK_STARTED',0,$4,'STARTED',$5::jsonb)
+      ON CONFLICT(event_key) DO NOTHING`,
+      [streak.rows[0].id,req.auth.sub,`start:${streak.rows[0].id}`,Number(streak.rows[0].daily_ph_commitment),
+       JSON.stringify({startedBy:'first_ph_submission',lockedAt:'server_time'})]);
     if(quantity!==Number(streak.rows[0].daily_ph_commitment))
       throw fail(`Your fixed streak commitment is ${streak.rows[0].daily_ph_commitment} PH request(s). Submit exactly that count.`,409);
     const used=await client.query(`SELECT COUNT(*)::int AS total FROM ph_requests
@@ -445,6 +510,12 @@ router.post('/ph-requests/:id/request', async (req,res,next)=>{
     const activeStreak=await client.query(`SELECT id,daily_ph_commitment FROM member_ph_streaks
       WHERE member_id=$1 AND status IN ('ACTIVE','RESTORATION') LIMIT 1`,[req.auth.sub]);
     if(!activeStreak.rowCount) throw fail('Commit your daily PH count before submitting PH requests.',409);
+    await client.query(`INSERT INTO member_ph_streak_history
+      (streak_id,member_id,event_key,event_type,streak_number,ph_quantity,status,details)
+      VALUES($1::uuid,$2::uuid,$3,'STREAK_STARTED',0,$4,'STARTED',$5::jsonb)
+      ON CONFLICT(event_key) DO NOTHING`,
+      [activeStreak.rows[0].id,req.auth.sub,`start:${activeStreak.rows[0].id}`,1,
+       JSON.stringify({startedBy:'first_ph_submission',lockedAt:'server_time'})]);
     if(Number(activeStreak.rows[0].daily_ph_commitment)!==1)
       throw fail('Your active streak requires the fixed-count PH batch request. Submit all committed PH requests together.',409);
     const member=await client.query("SELECT id,status FROM members WHERE id=$1 FOR UPDATE",[req.auth.sub]);
