@@ -379,9 +379,9 @@ async function sweepExpiredLinks({ limit = 100, adminEmail = 'system' } = {}) {
           );
           await client.query(
             `INSERT INTO pin_wallet_ledger(pin_id,member_id,event_type,reference_id)
-             SELECT $1,$2,'BURNED',$3
+             SELECT $1::varchar(80),$2::uuid,'BURNED',$3::varchar(80)
              WHERE NOT EXISTS (
-               SELECT 1 FROM pin_wallet_ledger WHERE pin_id=$1 AND event_type='BURNED'
+               SELECT 1 FROM pin_wallet_ledger WHERE pin_id=$1::varchar(80) AND event_type='BURNED'
              )`,
             [pinId, ph.member_id, ph.id]
           );

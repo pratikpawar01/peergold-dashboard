@@ -313,10 +313,10 @@ router.get('/activity', async (req, res, next) => {
     // Legacy PH-linked Day 8 / Day 16 records remain historical; new PH streaks
     // create one 12–24h GH entitlement after the full committed PH count is verified.
     // Release this member's scheduled PH-user entitlements when their own due time arrives.
-    await pool.query("UPDATE gh_requests SET status='OPEN' WHERE member_id=$1 AND gh_type='PH_USER' AND status='SCHEDULED' AND eligible_at<=NOW()",[memberId]);
+    await pool.query("UPDATE gh_requests SET status='OPEN' WHERE member_id=$1::uuid AND gh_type='PH_USER' AND status='SCHEDULED' AND eligible_at<=NOW()",[memberId]);
     const [pins, ph, gh, counts, wallet, matchedLinks, pinTransfers, availablePins] = await Promise.all([
-      pool.query('SELECT id,quantity,amount,status,created_at,metadata FROM pin_purchases WHERE member_id=$1 ORDER BY created_at DESC LIMIT 100', [memberId]),
-      pool.query('SELECT id,member_id,member_name,amount,status,created_at,approved_at,rejected_at,payment_sent_at,metadata,unmatched_balance,recipient_details_visible_at,ph_payment_deadline_at,expired_at,payment_tx_hash FROM ph_requests WHERE member_id=$1 ORDER BY created_at DESC LIMIT 100', [memberId]),
+      pool.query('SELECT id,quantity,amount,status,created_at,metadata FROM pin_purchases WHERE member_id=$1::uuid ORDER BY created_at DESC LIMIT 100', [memberId]),
+      pool.query('SELECT id,member_id,member_name,amount,status,created_at,approved_at,rejected_at,payment_sent_at,metadata,unmatched_balance,recipient_details_visible_at,ph_payment_deadline_at,expired_at,payment_tx_hash FROM ph_requests WHERE member_id=$1::uuid ORDER BY created_at DESC LIMIT 100', [memberId]),
       pool.query(`SELECT g.id,g.requested_amount,g.unmatched_balance,g.status,g.created_at,g.eligible_at,g.gh_type,g.source_ph_id,g.source_installment,g.metadata,
           COALESCE(linked.gh_user_id,'') AS gh_user_id, COALESCE(linked.gh_username,'') AS gh_username,
           COALESCE(linked.gh_wallet_address,'') AS gh_wallet_address,
@@ -341,12 +341,12 @@ router.get('/activity', async (req, res, next) => {
           LEFT JOIN ph_requests p ON p.id=l.ph_id
           WHERE l.gh_id=g.id AND l.status IN ('PENDING','SLIP_UPLOADED','CONFIRMED')
         ) linked ON TRUE
-        WHERE g.member_id=$1
+        WHERE g.member_id=$1::uuid
         ORDER BY g.eligible_at ASC,g.created_at ASC LIMIT 200`, [memberId, platformSettings.ghDueHours]),
       pool.query(`SELECT COUNT(*)::int AS today FROM ph_requests
-        WHERE member_id=$1 AND metadata->>'memberSubmitted'='true'
+        WHERE member_id=$1::uuid AND metadata->>'memberSubmitted'='true'
           AND (created_at AT TIME ZONE 'Asia/Kolkata')::date=(NOW() AT TIME ZONE 'Asia/Kolkata')::date`, [memberId]),
-      pool.query('SELECT wallet_address FROM members WHERE id=$1',[memberId]),
+      pool.query('SELECT wallet_address FROM members WHERE id=$1::uuid',[memberId]),
       pool.query(`SELECT l.id,l.ph_id,l.gh_id,l.amount,l.status,l.expires_at,l.created_at,
                          g.gh_type,g.member_name AS gh_member_name,
                          CASE WHEN sw.id IS NOT NULL THEN CASE WHEN COALESCE(sw.full_name,'') ~* '^System ID:' THEN 'PEERGOLD Receiver' ELSE COALESCE(NULLIF(sw.full_name,''),'PEERGOLD Receiver') END ELSE COALESCE(NULLIF(m.full_name,''),NULLIF(g.member_name,''),'Member') END AS receiver_name,
@@ -356,18 +356,18 @@ router.get('/activity', async (req, res, next) => {
                   LEFT JOIN gh_requests g ON g.id=l.gh_id
                   LEFT JOIN members m ON m.id=l.receiver_id
                   LEFT JOIN system_wallet_profiles sw ON sw.id=l.system_wallet_profile_id
-                  WHERE l.sender_id=$1 AND l.status NOT IN ('SWAPPED','EXPIRED')
+                  WHERE l.sender_id=$1::uuid AND l.status NOT IN ('SWAPPED','EXPIRED')
                   ORDER BY l.created_at DESC`, [memberId]),
       pool.query(`SELECT b.transfer_id AS id,b.transfer_id,b.quantity,b.transferred_at,b.status,
-          CASE WHEN b.sender_member_id=$1 THEN rm.user_code ELSE sm.user_code END AS counterparty_user_id,
-          CASE WHEN b.sender_member_id=$1 THEN rm.full_name ELSE sm.full_name END AS counterparty_name,
-          CASE WHEN b.sender_member_id=$1 THEN 'SENT' ELSE 'RECEIVED' END AS direction
+          CASE WHEN b.sender_member_id=$1::uuid THEN rm.user_code ELSE sm.user_code END AS counterparty_user_id,
+          CASE WHEN b.sender_member_id=$1::uuid THEN rm.full_name ELSE sm.full_name END AS counterparty_name,
+          CASE WHEN b.sender_member_id=$1::uuid THEN 'SENT' ELSE 'RECEIVED' END AS direction
         FROM pin_transfer_batches b
         JOIN members sm ON sm.id=b.sender_member_id
         JOIN members rm ON rm.id=b.receiver_member_id
-        WHERE b.sender_member_id=$1 OR b.receiver_member_id=$1
-        ORDER BY b.transferred_at ${historySort} LIMIT $2 OFFSET $3`,[memberId,historyPageSize,historyOffset]),
-      pool.query(`SELECT COUNT(*)::int AS available FROM pin_purchases WHERE member_id=$1 AND status='AVAILABLE'`,[memberId])
+        WHERE b.sender_member_id=$1::uuid OR b.receiver_member_id=$1::uuid
+        ORDER BY b.transferred_at ${historySort} LIMIT $2::int OFFSET $3::int`,[memberId,historyPageSize,historyOffset]),
+      pool.query(`SELECT COUNT(*)::int AS available FROM pin_purchases WHERE member_id=$1::uuid AND status='AVAILABLE'`,[memberId])
     ]);
     // Keep PH_USER streak-linked GH separate from WORKING_INCOME GH requests.
     const timeBasedGhRows = gh.rows.filter(row => row.gh_type === 'PH_USER' && row.metadata?.source === 'PH_STREAK');
@@ -406,14 +406,14 @@ router.get('/activity', async (req, res, next) => {
     }));
     const [purchaseHistory, pinUseHistory, phHistory, pinWalletSummary] = await Promise.all([
       pool.query(`SELECT id AS tx_id,quantity,total_amount,status,transaction_hash,practice_reference,created_at,metadata
-        FROM pin_purchase_orders WHERE member_id=$1 AND status IN ('COMPLETED','SUCCESS','PRACTICE_CREATED')
-        ORDER BY created_at ${historySort},id ${historySort} LIMIT $2 OFFSET $3`,[memberId,historyPageSize,historyOffset]),
+        FROM pin_purchase_orders WHERE member_id=$1::uuid AND status IN ('COMPLETED','SUCCESS','PRACTICE_CREATED')
+        ORDER BY created_at ${historySort},id ${historySort} LIMIT $2::int OFFSET $3::int`,[memberId,historyPageSize,historyOffset]),
       pool.query(`SELECT pp.id AS pin_id,pr.id AS ph_id,pp.status,COALESCE(pl.created_at,pr.payment_sent_at,pr.expired_at,pr.approved_at,pr.created_at) AS event_at,
           CASE WHEN pp.status='CONSUMED' THEN 'USED' WHEN pp.status='BURNED' THEN 'BURNED' ELSE pp.status END AS display_status
         FROM pin_purchases pp LEFT JOIN ph_requests pr ON pr.metadata->>'pinId'=pp.id
         LEFT JOIN pin_wallet_ledger pl ON pl.pin_id=pp.id AND pl.event_type='PH_ALLOCATED'
-        WHERE pp.member_id=$1 AND pp.status IN ('REQUESTED','CONSUMED','BURNED')
-        ORDER BY COALESCE(pl.created_at,pr.payment_sent_at,pr.expired_at,pr.approved_at,pr.created_at,pp.created_at) ${historySort} LIMIT $2 OFFSET $3`,[memberId,historyPageSize,historyOffset]),
+        WHERE pp.member_id=$1::uuid AND pp.status IN ('REQUESTED','CONSUMED','BURNED')
+        ORDER BY COALESCE(pl.created_at,pr.payment_sent_at,pr.expired_at,pr.approved_at,pr.created_at,pp.created_at) ${historySort} LIMIT $2::int OFFSET $3::int`,[memberId,historyPageSize,historyOffset]),
       pool.query(`SELECT p.id AS ph_id,p.amount,p.payment_sent_at,p.payment_tx_hash,p.created_at,p.metadata,
           COALESCE(jsonb_agg(DISTINCT jsonb_build_object(
             'ghUserId',COALESCE(NULLIF(gm.user_code,''),NULLIF(gm.referral_code,''),NULLIF(sw.public_uid,''),g.system_id,'—'),
@@ -425,13 +425,13 @@ router.get('/activity', async (req, res, next) => {
         LEFT JOIN gh_requests g ON g.id=l.gh_id
         LEFT JOIN members gm ON gm.id=l.receiver_id
         LEFT JOIN system_wallet_profiles sw ON sw.id=l.system_wallet_profile_id
-        WHERE p.member_id=$1 AND p.payment_sent_at IS NOT NULL
-        GROUP BY p.id ORDER BY p.payment_sent_at ${historySort} LIMIT $2 OFFSET $3`,[memberId,historyPageSize,historyOffset]),
+        WHERE p.member_id=$1::uuid AND p.payment_sent_at IS NOT NULL
+        GROUP BY p.id ORDER BY p.payment_sent_at ${historySort} LIMIT $2::int OFFSET $3::int`,[memberId,historyPageSize,historyOffset]),
       pool.query(`SELECT
-        (SELECT COALESCE(SUM(quantity),0)::int FROM pin_purchase_orders WHERE member_id=$1 AND status IN ('COMPLETED','SUCCESS','PRACTICE_CREATED')) AS purchased,
-        (SELECT COALESCE(SUM(quantity),0)::int FROM pin_transfer_batches WHERE sender_member_id=$1 AND status='SUCCESS') AS transferred,
-        (SELECT COUNT(*)::int FROM pin_purchases WHERE member_id=$1 AND status='AVAILABLE') AS available,
-        (SELECT COUNT(*)::int FROM pin_purchases WHERE member_id=$1 AND status IN ('CONSUMED','BURNED')) AS used_burned`,[memberId])
+        (SELECT COALESCE(SUM(quantity),0)::int FROM pin_purchase_orders WHERE member_id=$1::uuid AND status IN ('COMPLETED','SUCCESS','PRACTICE_CREATED')) AS purchased,
+        (SELECT COALESCE(SUM(quantity),0)::int FROM pin_transfer_batches WHERE sender_member_id=$1::uuid AND status='SUCCESS') AS transferred,
+        (SELECT COUNT(*)::int FROM pin_purchases WHERE member_id=$1::uuid AND status='AVAILABLE') AS available,
+        (SELECT COUNT(*)::int FROM pin_purchases WHERE member_id=$1::uuid AND status IN ('CONSUMED','BURNED')) AS used_burned`,[memberId])
     ]);
     res.json({
       success:true,
