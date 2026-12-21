@@ -10,6 +10,22 @@ async function requireVerifiedWallet(req, res, next) {
     if (!result.rowCount) {
       return res.status(403).json({ success: false, code: "ACCOUNT_UNAVAILABLE", message: "Active member account required." });
     }
+    const pendingWalletChange = await pool.query(
+      `SELECT ticket_code FROM support_tickets
+       WHERE member_id=$1 AND category='WALLET_CHANGE'
+         AND status='AWAITING_NEW_WALLET_VERIFICATION'
+         AND workflow_state='AWAITING_NEW_WALLET_VERIFICATION'
+       ORDER BY approved_at DESC LIMIT 1`,
+      [req.auth.sub]
+    );
+    if (pendingWalletChange.rowCount) {
+      return res.status(409).json({
+        success: false,
+        code: "WALLET_CHANGE_VERIFICATION_REQUIRED",
+        message: `Your approved wallet replacement (${pendingWalletChange.rows[0].ticket_code}) is not complete. Finish the ownership signature from Support Center before using wallet-authorized features.`
+      });
+    }
+
     const walletAddress = result.rows[0].verified_wallet_address;
     if (!walletAddress) {
       return res.status(403).json({ success: false, code: "WALLET_VERIFICATION_REQUIRED", message: "Link and verify a wallet before performing member transactions." });

@@ -61,9 +61,106 @@ const passwordResetVerifyLimiter = createRateLimiter(
   10,
   "Too many password reset verification attempts. Please try again later."
 );
+const loginLimiter = createRateLimiter(15, "Too many sign-in attempts. Please wait and try again.");
 
 const OTP_TTL_MINUTES = 10;
 const MAX_OTP_ATTEMPTS = 5;
+
+
+// --------------------------------------------------
+// PEERGOLD CUSTOM CAPTCHA
+// --------------------------------------------------
+const captchaLimiter = createRateLimiter(30, "Too many CAPTCHA requests. Please wait and try again.");
+const captchaAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const CAPTCHA_TTL_SECONDS = 120;
+
+function captchaPepper() {
+  const value = String(process.env.CAPTCHA_PEPPER || process.env.OTP_PEPPER || "").trim();
+  if (value.length < 32) {
+    const error = new Error("CAPTCHA_PEPPER must be configured with at least 32 characters.");
+    error.status = 503;
+    throw error;
+  }
+  return value;
+}
+function captchaSessionHash(req) {
+  const key=String(req.headers["x-captcha-session"]||"");
+  if(!/^[a-f0-9-]{36}$/i.test(key)) {
+    const error=new Error("CAPTCHA session is missing. Refresh the page and try again.");
+    error.status=400; throw error;
+  }
+  return crypto.createHash("sha256").update(key).digest("hex");
+}
+function captchaDigest(id, answer) {
+  return crypto.createHmac("sha256", captchaPepper()).update(`${id}:${String(answer).toUpperCase()}`).digest("hex");
+}
+function makeCaptchaSvg(answer) {
+  const chars = [...answer].map((ch, i) => `<text x="${22+i*31}" y="${42+(i%2?4:0)}" transform="rotate(${crypto.randomInt(-12,13)} ${22+i*31} 35)" font-family="monospace" font-size="27" font-weight="700" fill="${["#F2C66D","#B8A7FF","#8ED9D0","#F4A5C4"][i%4]}">${ch}</text>`).join("");
+  const noise = Array.from({length:18},()=>`<path d="M${crypto.randomInt(0,160)} ${crypto.randomInt(0,66)} l${crypto.randomInt(-20,20)} ${crypto.randomInt(-8,8)}" stroke="#8C82B8" opacity=".35"/>`).join("");
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="170" height="68" viewBox="0 0 170 68"><rect width="170" height="68" rx="12" fill="#211B43"/>${noise}<path d="M5 54 Q80 5 165 48" fill="none" stroke="#725BFF" opacity=".45"/>${chars}</svg>`;
+  return `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`;
+}
+async function consumeCaptchaProof(proof, req) {
+  const value = String(proof || "");
+  if (!/^[a-f0-9]{64}$/i.test(value)) return false;
+  const hash = crypto.createHash("sha256").update(value).digest("hex");
+  const sessionHash=captchaSessionHash(req);
+  const result = await pool.query(`UPDATE auth_captcha_challenges
+    SET consumed_at=NOW()
+    WHERE proof_hash=$1 AND session_hash=$2 AND verified_at IS NOT NULL AND consumed_at IS NULL
+      AND expires_at>NOW() RETURNING id`, [hash,sessionHash]);
+  return result.rowCount === 1;
+}
+router.get("/captcha/new", captchaLimiter, async (req,res,next) => {
+  try {
+    const id = crypto.randomUUID();
+    const sessionHash=captchaSessionHash(req);
+    await pool.query("DELETE FROM auth_captcha_challenges WHERE expires_at < NOW() - INTERVAL '1 day'");
+    const answer = Array.from({length:5},()=>captchaAlphabet[crypto.randomInt(0,captchaAlphabet.length)]).join("");
+    await pool.query(`UPDATE auth_captcha_challenges SET consumed_at=NOW()
+      WHERE session_hash=$1 AND consumed_at IS NULL`,[sessionHash]);
+    await pool.query(`INSERT INTO auth_captcha_challenges(id,answer_hash,session_hash,expires_at)
+      VALUES($1,$2,$3,NOW()+($4::int * INTERVAL '1 second'))`,[id,captchaDigest(id,answer),sessionHash,CAPTCHA_TTL_SECONDS]);
+    res.set("Cache-Control","no-store, no-cache, must-revalidate, private");
+    return res.json({success:true,challengeId:id,image:makeCaptchaSvg(answer),expiresIn:CAPTCHA_TTL_SECONDS});
+  } catch(error){next(error);}
+});
+router.post("/captcha/verify", captchaLimiter, async(req,res,next)=>{
+  const client=await pool.connect();
+  try{
+    const id=String(req.body?.challengeId||"");
+    const sessionHash=captchaSessionHash(req);
+    const answer=String(req.body?.answer||"").trim().toUpperCase();
+    if(!/^[0-9a-f-]{36}$/i.test(id)||!/^[A-HJ-NP-Z2-9]{5}$/.test(answer))
+      return res.status(400).json({success:false,message:"Enter the five-character CAPTCHA."});
+    await client.query("BEGIN");
+    const found=await client.query(`SELECT id,answer_hash,expires_at,attempts,consumed_at
+      FROM auth_captcha_challenges WHERE id=$1 AND session_hash=$2 FOR UPDATE`,[id,sessionHash]);
+    const row=found.rows[0];
+    if(!row||row.consumed_at||new Date(row.expires_at)<=new Date()||Number(row.attempts)>=5){
+      await client.query("ROLLBACK");
+      return res.status(400).json({success:false,refresh:true,message:"CAPTCHA expired. A new challenge is required."});
+    }
+    const expected=Buffer.from(row.answer_hash,"hex");
+    const actual=Buffer.from(captchaDigest(id,answer),"hex");
+    const valid=expected.length===actual.length&&crypto.timingSafeEqual(expected,actual);
+    if(!valid){
+      await client.query("UPDATE auth_captcha_challenges SET consumed_at=NOW(),attempts=attempts+1 WHERE id=$1",[id]);
+      await client.query("COMMIT");
+      const newId=crypto.randomUUID();
+      const newAnswer=Array.from({length:5},()=>captchaAlphabet[crypto.randomInt(0,captchaAlphabet.length)]).join("");
+      await pool.query(`INSERT INTO auth_captcha_challenges(id,answer_hash,session_hash,expires_at) VALUES($1,$2,$3,NOW()+($4::int * INTERVAL '1 second'))`,[newId,captchaDigest(newId,newAnswer),sessionHash,CAPTCHA_TTL_SECONDS]);
+      return res.status(400).json({success:false,refresh:true,challenge:{challengeId:newId,image:makeCaptchaSvg(newAnswer),expiresIn:CAPTCHA_TTL_SECONDS},message:"Incorrect CAPTCHA. A new code has been generated."});
+    }
+    const proof=crypto.randomBytes(32).toString("hex");
+    const proofHash=crypto.createHash("sha256").update(proof).digest("hex");
+    await client.query(`UPDATE auth_captcha_challenges SET verified_at=NOW(),proof_hash=$2 WHERE id=$1`,[id,proofHash]);
+    await client.query("COMMIT");
+    res.set("Cache-Control","no-store");
+    return res.json({success:true,proof,message:"CAPTCHA verified."});
+  }catch(error){await client.query("ROLLBACK").catch(()=>{});next(error);}
+  finally{client.release();}
+});
 
 // --------------------------------------------------
 // USER HELPERS
@@ -287,6 +384,9 @@ router.get("/referral/:code", async (req, res, next) => {
 router.post("/register", registrationOtpLimiter, async (req, res, next) => {
     console.log("[REGISTER ROUTE VERSION] OTP-FIX-2026-12-13");
   try {
+    if (!(await consumeCaptchaProof(req.body?.captchaProof, req))) {
+      return res.status(403).json({ success:false, message:"Complete the CAPTCHA verification again before signing up." });
+    }
     if (
       process.env.APP_MODE !== "development" &&
       process.env.MEMBER_REGISTRATION_ENABLED !== "true"
@@ -741,31 +841,41 @@ router.post("/password-reset/complete", passwordResetVerifyLimiter, async (req, 
 // MEMBER LOGIN
 // --------------------------------------------------
 
-router.post("/login", async (req, res, next) => {
+router.post("/login", loginLimiter, async (req, res, next) => {
   try {
-    
-
-    const email = String(req.body.email || "").trim().toLowerCase();
+    // The current frontend sends `identifier`; accept `email` as a legacy
+    // fallback so older clients remain compatible during rollout.
+    const identifier = String(req.body.identifier ?? req.body.email ?? "").trim();
     const password = String(req.body.password || "");
 
-    if (!email || !password) {
+    if (!identifier || !password) {
       return res.status(400).json({
         success: false,
-        message: "Enter your email and password."
+        message: "Enter your email or User ID and password."
       });
     }
 
-    const result = await pool.query(
-      "SELECT * FROM members WHERE email=$1",
-      [email]
-    );
+    // CAPTCHA proof must be consumed server-side for every login attempt.
+    if (!(await consumeCaptchaProof(req.body?.captchaProof, req))) {
+      return res.status(403).json({
+        success: false,
+        message: "Complete the CAPTCHA verification again before signing in."
+      });
+    }
+
+    // Email addresses are matched case-insensitively. Non-email identifiers
+    // are matched against the member's actual user_code, case-insensitively.
+    const isEmail = identifier.includes("@");
+    const result = isEmail
+      ? await pool.query("SELECT * FROM members WHERE LOWER(email)=LOWER($1) LIMIT 1", [identifier])
+      : await pool.query("SELECT * FROM members WHERE UPPER(user_code)=UPPER($1) LIMIT 1", [identifier]);
 
     const row = result.rows[0];
 
     if (!row || !(await bcrypt.compare(password, row.password_hash))) {
       return res.status(401).json({
         success: false,
-        message: "Incorrect email or password."
+        message: "Incorrect email/User ID or password."
       });
     }
 

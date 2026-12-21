@@ -5,6 +5,7 @@ const { pool } = require("../db");
 const { createToken, requireAuth, requireAdmin } = require("../auth");
 const { generateId } = require("../idGenerator");
 const { recordCompletedPhIncome } = require("../services/commissionEngine");
+const { readPinWalletSettings } = require("../services/pinWalletRotation");
 const router = express.Router();
 
 const DEPARTMENTS = ["members", "pin_management", "ph_requests", "treasury", "reports", "system_settings", "admin_roles", "link_swap", "system_wallet"];
@@ -397,7 +398,7 @@ router.post('/ph-requests/:id/reject', requireDepartment('ph_requests'), async (
 
 
 
-// STREAK DATA — read-only admin reporting for member PH streak commitments and events.
+// STREAK DATA — read-only reporting for progressive PH commitment groups.
 router.get('/streak-data', requireDepartment('reports'), async(req,res,next)=>{
   try{
     const search=String(req.query.search||'').trim().slice(0,100);
@@ -406,52 +407,39 @@ router.get('/streak-data', requireDepartment('reports'), async(req,res,next)=>{
     const offset=(page-1)*pageSize;
     const values=[];
     let where='';
-    if(search){
-      values.push(`%${search}%`);
-      where=`WHERE COALESCE(NULLIF(m.user_code,''),m.referral_code) ILIKE $1
-        OR m.full_name ILIKE $1 OR m.email ILIKE $1`;
-    }
-    const count=await pool.query(`SELECT COUNT(DISTINCT m.id)::int AS total
-      FROM members m LEFT JOIN member_ph_streaks s ON s.member_id=m.id ${where}`,values);
-    const rows=await pool.query(`SELECT
-      m.id AS member_id,COALESCE(NULLIF(m.user_code,''),m.referral_code) AS user_id,
+    if(search){values.push(`%${search}%`);where=`WHERE COALESCE(NULLIF(m.user_code,''),m.referral_code) ILIKE $1 OR m.full_name ILIKE $1 OR m.email ILIKE $1`;}
+    const count=await pool.query(`SELECT COUNT(*)::int AS total FROM members m ${where}`,values);
+    const rows=await pool.query(`SELECT m.id AS member_id,COALESCE(NULLIF(m.user_code,''),m.referral_code) AS user_id,
       m.full_name,m.email,m.status AS member_status,m.created_at AS joined_at,
-      s.id AS streak_id,s.daily_ph_commitment,s.successful_streak_count,s.completed_ph_count,
-      s.status AS streak_status,s.started_at,s.updated_at,s.ended_at,s.restoration_lives_used,
-      s.restoration_started_at,s.restoration_deadline_at,s.restoration_fee_paid_at,s.post_restore_ph_deadline_at,
-      COALESCE(ev.total_ph_events,0)::int AS total_ph_events,
-      COALESCE(ev.total_ph_value,0)::numeric AS total_ph_value,
-      COALESCE(ev.gh_eligible_count,0)::int AS gh_eligible_count,
-      COALESCE(ev.gh_eligible_value,0)::numeric AS gh_eligible_value,
-      ev.last_event_type,ev.last_event_at
+      NULL::uuid AS streak_id,COALESCE(g.daily_ph_commitment,0)::int AS daily_ph_commitment,
+      COALESCE(g.successful_streak_count,0)::int AS successful_streak_count,
+      COALESCE(c.completed_ph_count,0)::int AS completed_ph_count,COALESCE(c.streak_status,'NOT_STARTED') AS streak_status,
+      g.started_at,g.updated_at,NULL::timestamptz AS ended_at,0::int AS restoration_lives_used,
+      NULL::timestamptz AS restoration_started_at,c.restoration_deadline_at,NULL::timestamptz AS restoration_fee_paid_at,
+      NULL::timestamptz AS post_restore_ph_deadline_at,
+      COALESCE(ev.total_ph_events,0)::int AS total_ph_events,COALESCE(ev.total_ph_value,0)::numeric AS total_ph_value,
+      COALESCE(ev.gh_eligible_count,0)::int AS gh_eligible_count,COALESCE(ev.gh_eligible_value,0)::numeric AS gh_eligible_value,
+      ev.last_event_type,ev.last_event_at,COALESCE(g.groups,'[]'::json) AS commitment_groups
       FROM members m
-      LEFT JOIN LATERAL (
-        SELECT * FROM member_ph_streaks ms WHERE ms.member_id=m.id
-        ORDER BY ms.started_at DESC LIMIT 1
-      ) s ON TRUE
-      LEFT JOIN LATERAL (
-        SELECT COUNT(*) FILTER(WHERE h.event_type='PH_COMPLETED') AS total_ph_events,
-          COALESCE(SUM(h.ph_value) FILTER(WHERE h.event_type='PH_COMPLETED'),0) AS total_ph_value,
-          COUNT(*) FILTER(WHERE h.event_type='GH_ELIGIBLE') AS gh_eligible_count,
-          COALESCE(SUM(h.ph_value) FILTER(WHERE h.event_type='GH_ELIGIBLE'),0) AS gh_eligible_value,
-          (ARRAY_AGG(h.event_type ORDER BY h.created_at DESC,h.id DESC))[1] AS last_event_type,
-          MAX(h.created_at) AS last_event_at
-        FROM member_ph_streak_history h WHERE h.member_id=m.id
-      ) ev ON TRUE
-      ${where}
-      ORDER BY COALESCE(s.updated_at,m.created_at) DESC,m.created_at DESC
-      LIMIT $${values.length+1} OFFSET $${values.length+2}`,
-      [...values,pageSize,offset]);
-    res.json({success:true,streaks:rows.rows.map(r=>({...r,
-      daily_ph_commitment:r.daily_ph_commitment==null?null:Number(r.daily_ph_commitment),
-      successful_streak_count:Number(r.successful_streak_count||0),
-      completed_ph_count:Number(r.completed_ph_count||0),
-      restoration_lives_used:Number(r.restoration_lives_used||0),
-      total_ph_events:Number(r.total_ph_events||0),
-      total_ph_value:Number(r.total_ph_value||0),
-      gh_eligible_count:Number(r.gh_eligible_count||0),
-      gh_eligible_value:Number(r.gh_eligible_value||0)
-    })),total:Number(count.rows[0]?.total||0),page,pageSize});
+      LEFT JOIN LATERAL (SELECT SUM(ph_quantity) AS daily_ph_commitment,MIN(successful_streak_count) AS successful_streak_count,
+        MIN(created_at) AS started_at,MAX(created_at) AS updated_at,
+        json_agg(json_build_object('groupNumber',group_number,'phQuantity',ph_quantity,'successfulStreakCount',successful_streak_count,'qualifiedAt',qualified_at) ORDER BY group_number) AS groups
+        FROM ph_streak_commitment_groups WHERE member_id=m.id) g ON TRUE
+      LEFT JOIN LATERAL (SELECT completed_quantity AS completed_ph_count,status AS streak_status,restoration_deadline_at
+        FROM ph_streak_daily_cycles WHERE member_id=m.id ORDER BY cycle_date DESC LIMIT 1) c ON TRUE
+      LEFT JOIN LATERAL (SELECT COUNT(*) FILTER(WHERE event_type='PH_COMPLETED') AS total_ph_events,
+        COALESCE(SUM(ph_value) FILTER(WHERE event_type='PH_COMPLETED'),0) AS total_ph_value,
+        COUNT(*) FILTER(WHERE event_type='GH_ELIGIBLE') AS gh_eligible_count,
+        COALESCE(SUM(ph_value) FILTER(WHERE event_type='GH_ELIGIBLE'),0) AS gh_eligible_value,
+        (ARRAY_AGG(event_type ORDER BY created_at DESC,id DESC))[1] AS last_event_type,MAX(created_at) AS last_event_at
+        FROM ph_streak_event_history WHERE member_id=m.id) ev ON TRUE
+      ${where} ORDER BY COALESCE(g.updated_at,m.created_at) DESC,m.created_at DESC
+      LIMIT $${values.length+1} OFFSET $${values.length+2}`,[...values,pageSize,offset]);
+    res.json({success:true,streaks:rows.rows.map(r=>({...r,daily_ph_commitment:Number(r.daily_ph_commitment||0),
+      successful_streak_count:Number(r.successful_streak_count||0),completed_ph_count:Number(r.completed_ph_count||0),
+      restoration_lives_used:0,total_ph_events:Number(r.total_ph_events||0),total_ph_value:Number(r.total_ph_value||0),
+      gh_eligible_count:Number(r.gh_eligible_count||0),gh_eligible_value:Number(r.gh_eligible_value||0)})),
+      total:Number(count.rows[0]?.total||0),page,pageSize});
   }catch(error){next(error);}
 });
 
@@ -578,27 +566,8 @@ router.put('/compensation-settings', requireDepartment('system_settings'), async
 });
 
 
-// PIN WALLET MANAGEMENT — administrative address slots and persisted 4-hour rotation.
-// PIN purchases remain practice/simulator-only; these addresses are configuration records only.
+// PIN WALLET MANAGEMENT — shared receiving address pool for testnet PIN and restoration payments.
 const PIN_WALLET_SETTINGS_KEY = 'pin_wallet_management';
-async function readPinWalletSettings(db=pool) {
-  const result = await db.query("SELECT value FROM app_settings WHERE key=$1",[PIN_WALLET_SETTINGS_KEY]);
-  const saved = result.rows[0]?.value || {};
-  const slots = Array.from({length:10},(_,i) => {
-    const item = Array.isArray(saved.slots) ? saved.slots.find(x => Number(x.slot) === i+1) : null;
-    return {slot:i+1,address:String(item?.address||''),updatedAt:item?.updatedAt||null};
-  });
-  const startedAt = saved.rotationStartedAt || new Date().toISOString();
-  const elapsed = Math.max(0,Date.now()-new Date(startedAt).getTime());
-  const rotationIndex = Math.floor(elapsed/(4*60*60*1000)) % 10;
-  let activeSlot = null;
-  for(let offset=0;offset<10;offset++){
-    const candidate=slots[(rotationIndex+offset)%10];
-    if(/^0x[a-fA-F0-9]{40}$/.test(candidate.address)){activeSlot=candidate;break;}
-  }
-  const nextRotationAt = new Date(new Date(startedAt).getTime()+(Math.floor(elapsed/(4*60*60*1000))+1)*4*60*60*1000).toISOString();
-  return {slots,rotationStartedAt:startedAt,activeSlot:activeSlot?.slot||null,activeAddress:activeSlot?.address||'',nextRotationAt,rotationHours:4,simulatorMode:true};
-}
 router.get('/pin-wallet-management', requireDepartment('pin_management'), async (_req,res,next)=>{
   try{res.json({success:true,settings:await readPinWalletSettings()});}catch(error){next(error);}
 });

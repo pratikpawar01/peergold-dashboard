@@ -41,6 +41,21 @@ const SCHEMA_SQL = `
         ON members (LOWER(verified_wallet_address))
         WHERE verified_wallet_address IS NOT NULL AND verified_wallet_address <> '';
 
+      CREATE TABLE IF NOT EXISTS auth_captcha_challenges (
+        id UUID PRIMARY KEY,
+        answer_hash CHAR(64) NOT NULL,
+        session_hash CHAR(64) NOT NULL,
+        proof_hash CHAR(64) UNIQUE,
+        attempts SMALLINT NOT NULL DEFAULT 0 CHECK (attempts >= 0 AND attempts <= 5),
+        expires_at TIMESTAMPTZ NOT NULL,
+        verified_at TIMESTAMPTZ,
+        consumed_at TIMESTAMPTZ,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      ALTER TABLE auth_captcha_challenges ADD COLUMN IF NOT EXISTS session_hash CHAR(64) NOT NULL DEFAULT '';
+      CREATE INDEX IF NOT EXISTS auth_captcha_expiry_idx ON auth_captcha_challenges(expires_at);
+      CREATE INDEX IF NOT EXISTS auth_captcha_proof_idx ON auth_captcha_challenges(proof_hash) WHERE proof_hash IS NOT NULL;
+
       CREATE TABLE IF NOT EXISTS wallet_link_challenges (
         id UUID PRIMARY KEY,
         member_id UUID NOT NULL REFERENCES members(id) ON DELETE CASCADE,
@@ -405,6 +420,12 @@ const SCHEMA_SQL = `
         metadata JSONB NOT NULL DEFAULT '{}'::jsonb
       );
       ALTER TABLE pin_purchases ADD COLUMN IF NOT EXISTS purchase_order_id VARCHAR(80) REFERENCES pin_purchase_orders(id) ON DELETE SET NULL;
+      ALTER TABLE pin_purchase_orders ADD COLUMN IF NOT EXISTS recipient_wallet VARCHAR(42);
+      ALTER TABLE pin_purchase_orders ADD COLUMN IF NOT EXISTS token_address VARCHAR(42);
+      ALTER TABLE pin_purchase_orders ADD COLUMN IF NOT EXISTS chain_id INTEGER;
+      ALTER TABLE pin_purchase_orders ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ;
+      CREATE UNIQUE INDEX IF NOT EXISTS pin_purchase_orders_tx_hash_uidx ON pin_purchase_orders(transaction_hash) WHERE transaction_hash IS NOT NULL;
+
       CREATE INDEX IF NOT EXISTS pin_purchase_orders_member_date_idx ON pin_purchase_orders(member_id,created_at DESC);
       CREATE INDEX IF NOT EXISTS pin_purchases_member_status_idx ON pin_purchases(member_id,status,created_at DESC);
       -- Preserve legacy PIN purchases as individual historical entries when no order linkage exists.
@@ -539,6 +560,146 @@ const SCHEMA_SQL = `
       );
       CREATE INDEX IF NOT EXISTS link_assignment_wallet_snapshot_latest_idx
         ON link_assignment_wallet_snapshots(member_id, observed_at DESC);
+      -- Progressive PH streak engine (new source of truth; legacy tables retained for audit).
+      CREATE TABLE IF NOT EXISTS ph_streak_member_state (
+        member_id UUID PRIMARY KEY REFERENCES members(id) ON DELETE CASCADE,
+        overall_successful_streak_count INTEGER NOT NULL DEFAULT 0 CHECK(overall_successful_streak_count>=0),
+        last_successful_cycle_date DATE,
+        restoration_attempts SMALLINT NOT NULL DEFAULT 0 CHECK(restoration_attempts BETWEEN 0 AND 2),
+        streak_generation INTEGER NOT NULL DEFAULT 1,
+        streak_active BOOLEAN NOT NULL DEFAULT TRUE,
+        last_break_stage INTEGER NOT NULL DEFAULT 0,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE TABLE IF NOT EXISTS ph_streak_commitment_groups (
+        id UUID PRIMARY KEY,
+        member_id UUID NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+        group_number INTEGER NOT NULL,
+        ph_quantity SMALLINT NOT NULL CHECK (ph_quantity BETWEEN 1 AND 10),
+        successful_streak_count INTEGER NOT NULL DEFAULT 0 CHECK (successful_streak_count >= 0),
+        qualified_at TIMESTAMPTZ,
+        status VARCHAR(16) NOT NULL DEFAULT 'ACTIVE' CHECK(status IN ('ACTIVE','ARCHIVED')),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        UNIQUE(member_id, group_number)
+      );
+      CREATE INDEX IF NOT EXISTS ph_streak_groups_member_idx ON ph_streak_commitment_groups(member_id, group_number);
+      CREATE TABLE IF NOT EXISTS ph_streak_daily_cycles (
+        id UUID PRIMARY KEY,
+        member_id UUID NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+        cycle_date DATE NOT NULL,
+        commitment_total SMALLINT NOT NULL CHECK (commitment_total BETWEEN 1 AND 10),
+        requested_quantity SMALLINT NOT NULL CHECK (requested_quantity BETWEEN 1 AND 10),
+        completed_quantity SMALLINT NOT NULL DEFAULT 0,
+        status VARCHAR(20) NOT NULL DEFAULT 'PENDING' CHECK(status IN ('PENDING','COMPLETED','MISSED','RESTORATION')),
+        successful_cycle_number INTEGER,
+        restoration_deadline_at TIMESTAMPTZ,
+        restore_available_at TIMESTAMPTZ,
+        restore_expires_at TIMESTAMPTZ,
+        restored_at TIMESTAMPTZ,
+        break_stage INTEGER NOT NULL DEFAULT 0,
+        break_total_ph INTEGER NOT NULL DEFAULT 0,
+        break_total_ph_value NUMERIC(18,6) NOT NULL DEFAULT 0,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        completed_at TIMESTAMPTZ,
+        UNIQUE(member_id, cycle_date)
+      );
+      CREATE INDEX IF NOT EXISTS ph_streak_cycles_member_date_idx ON ph_streak_daily_cycles(member_id, cycle_date DESC);
+      CREATE TABLE IF NOT EXISTS ph_streak_cycle_groups (
+        cycle_id UUID NOT NULL REFERENCES ph_streak_daily_cycles(id) ON DELETE CASCADE,
+        group_id UUID NOT NULL REFERENCES ph_streak_commitment_groups(id) ON DELETE CASCADE,
+        success_number INTEGER,
+        PRIMARY KEY(cycle_id, group_id),
+        UNIQUE(group_id, success_number)
+      );
+      CREATE TABLE IF NOT EXISTS ph_streak_cycle_group_requests (
+        cycle_id UUID NOT NULL,
+        group_id UUID NOT NULL REFERENCES ph_streak_commitment_groups(id) ON DELETE CASCADE,
+        ph_id VARCHAR(80) NOT NULL REFERENCES ph_requests(id) ON DELETE CASCADE,
+        PRIMARY KEY(cycle_id,group_id,ph_id),
+        UNIQUE(cycle_id,ph_id),
+        FOREIGN KEY(cycle_id,group_id) REFERENCES ph_streak_cycle_groups(cycle_id,group_id) ON DELETE CASCADE
+      );
+      CREATE TABLE IF NOT EXISTS ph_streak_cycle_requests (
+        cycle_id UUID NOT NULL REFERENCES ph_streak_daily_cycles(id) ON DELETE CASCADE,
+        ph_id VARCHAR(80) NOT NULL REFERENCES ph_requests(id) ON DELETE CASCADE,
+        completed_at TIMESTAMPTZ,
+        PRIMARY KEY(cycle_id, ph_id),
+        UNIQUE(ph_id)
+      );
+      CREATE TABLE IF NOT EXISTS ph_streak_event_history (
+        id BIGSERIAL PRIMARY KEY,
+        member_id UUID NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+        cycle_id UUID REFERENCES ph_streak_daily_cycles(id) ON DELETE SET NULL,
+        group_id UUID REFERENCES ph_streak_commitment_groups(id) ON DELETE SET NULL,
+        event_key VARCHAR(180) NOT NULL UNIQUE,
+        event_type VARCHAR(32) NOT NULL,
+        streak_number INTEGER NOT NULL DEFAULT 0,
+        ph_quantity INTEGER NOT NULL DEFAULT 0,
+        ph_value NUMERIC(18,6) NOT NULL DEFAULT 0,
+        status VARCHAR(40) NOT NULL,
+        transaction_hash VARCHAR(80),
+        details JSONB NOT NULL DEFAULT '{}'::jsonb,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      ALTER TABLE ph_streak_member_state ADD COLUMN IF NOT EXISTS restoration_attempts SMALLINT NOT NULL DEFAULT 0;
+      ALTER TABLE ph_streak_member_state ADD COLUMN IF NOT EXISTS streak_generation INTEGER NOT NULL DEFAULT 1;
+      ALTER TABLE ph_streak_member_state ADD COLUMN IF NOT EXISTS streak_active BOOLEAN NOT NULL DEFAULT TRUE;
+      ALTER TABLE ph_streak_member_state ADD COLUMN IF NOT EXISTS last_break_stage INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE ph_streak_commitment_groups ADD COLUMN IF NOT EXISTS status VARCHAR(16) NOT NULL DEFAULT 'ACTIVE';
+      ALTER TABLE ph_streak_daily_cycles ADD COLUMN IF NOT EXISTS restore_available_at TIMESTAMPTZ;
+      ALTER TABLE ph_streak_daily_cycles ADD COLUMN IF NOT EXISTS restore_expires_at TIMESTAMPTZ;
+      ALTER TABLE ph_streak_daily_cycles ADD COLUMN IF NOT EXISTS restored_at TIMESTAMPTZ;
+      ALTER TABLE ph_streak_daily_cycles ADD COLUMN IF NOT EXISTS break_stage INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE ph_streak_daily_cycles ADD COLUMN IF NOT EXISTS break_total_ph INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE ph_streak_daily_cycles ADD COLUMN IF NOT EXISTS break_total_ph_value NUMERIC(18,6) NOT NULL DEFAULT 0;
+      CREATE TABLE IF NOT EXISTS ph_streak_restoration_payments (
+        id BIGSERIAL PRIMARY KEY,
+        member_id UUID NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+        cycle_id UUID NOT NULL REFERENCES ph_streak_daily_cycles(id) ON DELETE RESTRICT,
+        attempt_number SMALLINT NOT NULL CHECK(attempt_number IN (1,2)),
+        streak_generation INTEGER NOT NULL DEFAULT 1,
+        amount NUMERIC(18,6) NOT NULL CHECK(amount IN (5,10)),
+        transaction_hash VARCHAR(80) NOT NULL UNIQUE,
+        sender_wallet VARCHAR(42) NOT NULL,
+        system_wallet VARCHAR(42) NOT NULL,
+        block_number BIGINT NOT NULL,
+        verified_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      ALTER TABLE ph_streak_restoration_payments ADD COLUMN IF NOT EXISTS streak_generation INTEGER NOT NULL DEFAULT 1;
+      ALTER TABLE ph_streak_restoration_payments ADD COLUMN IF NOT EXISTS recipient_wallet VARCHAR(42);
+      CREATE TABLE IF NOT EXISTS ph_streak_restoration_intents (
+        id VARCHAR(80) PRIMARY KEY,
+        member_id UUID NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+        cycle_id UUID NOT NULL REFERENCES ph_streak_daily_cycles(id) ON DELETE RESTRICT,
+        attempt_number SMALLINT NOT NULL CHECK(attempt_number IN (1,2)),
+        streak_generation INTEGER NOT NULL DEFAULT 1,
+        amount NUMERIC(18,6) NOT NULL CHECK(amount IN (5,10)),
+        sender_wallet VARCHAR(42) NOT NULL,
+        recipient_wallet VARCHAR(42) NOT NULL,
+        token_address VARCHAR(42) NOT NULL,
+        chain_id INTEGER NOT NULL CHECK(chain_id=97),
+        status VARCHAR(20) NOT NULL DEFAULT 'PENDING',
+        expires_at TIMESTAMPTZ NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      ALTER TABLE ph_streak_restoration_intents DROP CONSTRAINT IF EXISTS ph_streak_restoration_intents_member_id_streak_generation_attempt_number_key;
+      CREATE UNIQUE INDEX IF NOT EXISTS ph_streak_restoration_intents_pending_uidx
+        ON ph_streak_restoration_intents(member_id,streak_generation,attempt_number) WHERE status='PENDING';
+
+      ALTER TABLE ph_streak_restoration_payments DROP CONSTRAINT IF EXISTS ph_streak_restoration_payments_member_id_attempt_number_key;
+      CREATE UNIQUE INDEX IF NOT EXISTS ph_streak_restoration_member_generation_attempt_uidx ON ph_streak_restoration_payments(member_id,streak_generation,attempt_number);
+      CREATE INDEX IF NOT EXISTS ph_streak_event_history_member_idx ON ph_streak_event_history(member_id,created_at DESC);
+      CREATE TABLE IF NOT EXISTS ph_streak_gh_releases (
+        id BIGSERIAL PRIMARY KEY,
+        group_id UUID NOT NULL REFERENCES ph_streak_commitment_groups(id) ON DELETE CASCADE,
+        source_cycle_id UUID NOT NULL REFERENCES ph_streak_daily_cycles(id) ON DELETE CASCADE,
+        source_ph_id VARCHAR(80) NOT NULL REFERENCES ph_requests(id) ON DELETE CASCADE,
+        installment SMALLINT NOT NULL CHECK(installment BETWEEN 1 AND 3),
+        gh_id VARCHAR(80) NOT NULL UNIQUE,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        UNIQUE(group_id, source_ph_id, installment)
+      );
+
       INSERT INTO app_settings(key,value)
         VALUES ('link_assignment_automation','{"enabled":false,"changedBy":null,"changedAt":null,"reason":"Initial safe default"}'::jsonb)
         ON CONFLICT(key) DO NOTHING;

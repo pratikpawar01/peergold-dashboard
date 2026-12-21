@@ -30,6 +30,13 @@ async function readAuthResponse(response) {
   }
 }
 
+function getCaptchaSessionKey() {
+  const storageKey = "peergold_captcha_session";
+  let value = window.sessionStorage.getItem(storageKey);
+  if (!value) { value = window.crypto.randomUUID(); window.sessionStorage.setItem(storageKey, value); }
+  return value;
+}
+
 export default function App() {
   const [mode, setMode] = useState("signup");
   const [showPassword, setShowPassword] = useState(false);
@@ -46,6 +53,8 @@ export default function App() {
   const [messageType, setMessageType] = useState("error");
   const [session, setSession] = useState(() => readMemberSession());
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [captcha, setCaptcha] = useState({ challengeId:"", image:"", answer:"", proof:"", status:"loading", message:"" });
+  const captchaInputRef = useRef(null);
   const [otpChallenge, setOtpChallenge] = useState(null);
   const [otpCode, setOtpCode] = useState("");
   const [otpSecondsLeft, setOtpSecondsLeft] = useState(600);
@@ -77,6 +86,43 @@ export default function App() {
 
     return () => window.clearInterval(timer);
   }, [otpChallenge?.id]);
+
+  const loadCaptcha = useCallback(async () => {
+    setCaptcha({ challengeId:"", image:"", answer:"", proof:"", status:"loading", message:"Loading verification..." });
+    try {
+      const response = await fetch(`${API}/auth/captcha/new`, { cache:"no-store", headers:{"x-captcha-session":getCaptchaSessionKey()} });
+      const data = await readAuthResponse(response);
+      if (!response.ok || !data.success) throw new Error(data.message || "Unable to load CAPTCHA.");
+      setCaptcha({ challengeId:data.challengeId, image:data.image, answer:"", proof:"", status:"ready", message:"" });
+    } catch(error) {
+      setCaptcha({ challengeId:"", image:"", answer:"", proof:"", status:"error", message:error.message || "CAPTCHA unavailable. Refresh to retry." });
+    }
+  }, []);
+
+  useEffect(() => { loadCaptcha(); }, [loadCaptcha, mode]);
+
+  const handleCaptchaInput = async (value) => {
+    const answer = String(value || "").toUpperCase().replace(/[^A-Z0-9]/g,"").slice(0,5);
+    setCaptcha(current => ({ ...current, answer, proof:"", status: answer.length===5 ? "checking" : "ready", message:"" }));
+    if (answer.length !== 5 || !captcha.challengeId) return;
+    try {
+      const response = await fetch(`${API}/auth/captcha/verify`, {
+        method:"POST", headers:{"Content-Type":"application/json","x-captcha-session":getCaptchaSessionKey()},
+        body:JSON.stringify({ challengeId:captcha.challengeId, answer })
+      });
+      const data = await readAuthResponse(response);
+      if (response.ok && data.success && data.proof) {
+        setCaptcha(current => ({ ...current, proof:data.proof, status:"verified", message:"Verification complete" }));
+      } else if (data.challenge) {
+        setCaptcha({ challengeId:data.challenge.challengeId, image:data.challenge.image, answer:"", proof:"", status:"ready", message:data.message || "New CAPTCHA generated. Try again." });
+        requestAnimationFrame(() => captchaInputRef.current?.focus());
+      } else {
+        await loadCaptcha();
+      }
+    } catch(error) {
+      setCaptcha(current => ({ ...current, status:"error", proof:"", message:error.message || "Verification failed. Refresh the CAPTCHA." }));
+    }
+  };
 
   useEffect(() => {
     const code = String(form.referral || "").trim().toUpperCase();
@@ -120,15 +166,18 @@ export default function App() {
     setMessage("");
     setShowPassword(false);
     setShowConfirm(false);
+    setCaptcha(current => ({ ...current, proof:"", answer:"", status:"loading" }));
   }
 
   async function handleSubmit(event) {
     event.preventDefault();
     setMessage("");
 
-    const email = form.email.trim().toLowerCase();
+    const identifier = form.email.trim();
+    const email = identifier.toLowerCase();
     const password = form.password;
-    if (!email || !password) return showFeedback("Enter your email and password.");
+    if (!identifier || !password) return showFeedback(isSignup ? "Enter your email and password." : "Enter your email or User ID and password.");
+    if (captcha.status !== "verified" || !captcha.proof) return showFeedback("Complete the CAPTCHA verification first.");
 
     if (isSignup) {
       if (form.fullName.trim().length < 2) return showFeedback("Enter your full name.");
@@ -144,12 +193,13 @@ export default function App() {
     try {
       const response = await fetch(`${API}/auth/${isSignup ? "register" : "login"}`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "x-captcha-session":getCaptchaSessionKey() },
         body: JSON.stringify(isSignup
-          ? { fullName: form.fullName.trim(), email, password, referralCode: form.referral.trim() }
-          : { email, password }),
+          ? { fullName: form.fullName.trim(), email, password, referralCode: form.referral.trim(), captchaProof:captcha.proof }
+          : { identifier, password, captchaProof:captcha.proof }),
       });
       const data = await readAuthResponse(response);
+      await loadCaptcha();
       if (isSignup && response.ok && data.success && data.pendingVerification && data.challengeId) {
         setOtpChallenge({ id: data.challengeId, email, message: data.message });
         setOtpSecondsLeft(600);
@@ -399,7 +449,7 @@ export default function App() {
                   <p>
                     {isSignup
                       ? "Create an account using your details."
-                      : "Use your registered email and password to sign in."}
+                      : "Sign in using your email or User ID and password."}
                   </p>
                 </div>
               </>
@@ -432,14 +482,14 @@ export default function App() {
                   </>
                 )}
 
-                <label className="field-label" htmlFor="email">Email address</label>
+                <label className="field-label" htmlFor="email">{isSignup ? "Email address" : "Email or User ID"}</label>
                 <div className="input-wrap">
                   <Mail size={18} />
                   <input
                     id="email"
                     type="text"
-                    placeholder="name@example.com"
-                    autoComplete="email"
+                    placeholder={isSignup ? "name@example.com" : "Enter email or User ID"}
+                    autoComplete={isSignup ? "email" : "username"}
                     value={form.email}
                     onChange={(e) => update("email", e.target.value)}
                   />
@@ -526,6 +576,26 @@ export default function App() {
                   </>
                 )}
 
+                <div className="pg-captcha-compact">
+                  <label className="field-label" htmlFor="captchaAnswer">
+                    <span><ShieldCheck size={13} aria-hidden="true"/> Security verification</span>
+                    <button type="button" onClick={loadCaptcha} aria-label="Refresh CAPTCHA" title="Refresh CAPTCHA">Refresh ↻</button>
+                  </label>
+                  <div className="pg-captcha-row">
+                    {captcha.image ? <img className="pg-captcha-image" src={captcha.image} alt="Five character verification code"/> : <div className="pg-captcha-image pg-captcha-placeholder">Loading…</div>}
+                    <div className="pg-captcha-entry">
+                      <div className={`input-wrap pg-captcha-input-wrap${captcha.status === "verified" ? " captcha-verified" : ""}`}>
+                        <input id="captchaAnswer" ref={captchaInputRef} type="text" inputMode="text" autoComplete="off" maxLength={5}
+                          placeholder="Enter code" value={captcha.answer}
+                          onChange={(e)=>handleCaptchaInput(e.target.value)}
+                          aria-label="Enter CAPTCHA code" disabled={captcha.status==="loading" || captcha.status==="checking" || captcha.status==="verified"}/>
+                        {captcha.status === "verified" && <CheckCircle2 size={17} aria-label="Verified"/>}
+                      </div>
+                      <small className={captcha.status === "verified" ? "is-verified" : ""} aria-live="polite">{captcha.status==="verified" ? "Verified" : captcha.status==="checking" ? "Checking…" : captcha.message || "Auto-verifies after 5 characters"}</small>
+                    </div>
+                  </div>
+                </div>
+
                 {message && (
                   <div className="form-message" role="status" data-message-type={messageType}>
                     {message}
@@ -570,7 +640,7 @@ export default function App() {
             {forgotStep === "email" && (
               <form onSubmit={handleForgotRequest}>
                 <label className="field-label" htmlFor="forgotEmail">Email address</label>
-                <div className="input-wrap"><Mail size={18} /><input id="forgotEmail" type="email" autoComplete="email" required value={forgotEmail} onChange={(e) => setForgotEmail(e.target.value)} placeholder="name@example.com" /></div>
+                <div className="input-wrap"><Mail size={18} /><input id="forgotEmail" type="email" autoComplete="email" required value={forgotEmail} onChange={(e) => setForgotEmail(e.target.value)} placeholder={isSignup ? "name@example.com" : "Enter email or User ID"} /></div>
                 <button className="submit-button" type="submit" disabled={forgotBusy}>{forgotBusy ? "Sending code..." : "Send verification code"}<ArrowRight size={18} /></button>
               </form>
             )}

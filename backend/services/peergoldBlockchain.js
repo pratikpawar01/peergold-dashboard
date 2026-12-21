@@ -169,6 +169,29 @@ async function signPHAuthorization({ accountAddress, ownerAddress, phRequestId, 
   return { phRequestBytes32, signature, signerAddress: signer.address };
 }
 
+async function verifySystemFeeTransfer({ txHash, senderAddress, recipientAddress, amount }) {
+  const provider = getProvider();
+  await assertNetwork(provider);
+  const cfg = config();
+  const { parseUnits } = require("ethers");
+  const receipt = await provider.getTransactionReceipt(txHash);
+  if (!receipt || receipt.status !== 1 || receipt.to?.toLowerCase() !== cfg.tokenAddress.toLowerCase()) throw Object.assign(new Error("Restoration payment is not a successful direct USDT token transfer on BNB Testnet."), { status: 400 });
+  if (receipt.from.toLowerCase() !== getAddress(senderAddress).toLowerCase()) throw Object.assign(new Error("Restoration payment sender does not match your verified wallet."), { status: 403 });
+  const expectedRecipient = getAddress(recipientAddress).toLowerCase();
+  const token = getToken(provider);
+  const decimals = Number(await token.decimals());
+  if (!Number.isInteger(decimals) || decimals < 0 || decimals > 18) throw Object.assign(new Error("Configured testnet token returned invalid decimals."), { status: 503 });
+  const expectedAmount = parseUnits(String(amount), decimals);
+  const matching = receipt.logs.map((log) => {
+    if (log.address.toLowerCase() !== cfg.tokenAddress.toLowerCase()) return null;
+    try { return tokenInterface.parseLog(log); } catch { return null; }
+  }).filter((event) => event?.name === "Transfer" &&
+    event.args.from.toLowerCase() === getAddress(senderAddress).toLowerCase() &&
+    event.args.to.toLowerCase() === expectedRecipient && event.args.value === expectedAmount);
+  if (matching.length !== 1) throw Object.assign(new Error(`Transaction must contain exactly one ${amount} token transfer to the configured PEERGOLD receiving wallet.`), { status: 400 });
+  return { transactionHash: receipt.hash, blockNumber: receipt.blockNumber, senderAddress: getAddress(senderAddress), recipientAddress: getAddress(recipientAddress) };
+}
+
 async function verifyPHTransaction({ txHash, accountAddress, ownerAddress, phRequestBytes32, recipientA, recipientB }) {
   const provider = getProvider();
   await assertNetwork(provider);
@@ -234,6 +257,7 @@ module.exports = {
   verifyAccountCreation,
   signPHAuthorization,
   verifyPHTransaction,
+  verifySystemFeeTransfer,
   FACTORY_ABI,
   TOKEN_ABI,
   ACCOUNT_ABI,

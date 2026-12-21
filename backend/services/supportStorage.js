@@ -20,14 +20,31 @@ function signingKey(secret, date) {
   return hmac(kService, 'aws4_request');
 }
 function sha256(value) { return crypto.createHash('sha256').update(value).digest('hex'); }
-function encodePath(key) { return key.split('/').map(encodeURIComponent).join('/'); }
+function awsEncode(value) {
+  return encodeURIComponent(String(value)).replace(/[!'()*]/g, char =>
+    `%${char.charCodeAt(0).toString(16).toUpperCase()}`
+  );
+}
+function encodePath(key) {
+  return String(key).split('/').map(awsEncode).join('/');
+}
+function canonicalQuery(params) {
+  return [...params.entries()]
+    .map(([key, value]) => [awsEncode(key), awsEncode(value)])
+    .sort(([aKey, aValue], [bKey, bValue]) =>
+      aKey < bKey ? -1 : aKey > bKey ? 1 :
+      aValue < bValue ? -1 : aValue > bValue ? 1 : 0
+    )
+    .map(([key, value]) => `${key}=${value}`)
+    .join('&');
+}
 function presign(method, key, expires = 900, contentType = '') {
   const c = config();
   const now = new Date();
   const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, '');
   const date = amzDate.slice(0, 8);
   const host = `${c.accountId}.r2.cloudflarestorage.com`;
-  const path = `/${encodeURIComponent(c.bucket)}/${encodePath(key)}`;
+  const path = `/${awsEncode(c.bucket)}/${encodePath(key)}`;
   const scope = `${date}/auto/s3/aws4_request`;
   const params = new URLSearchParams({
     'X-Amz-Algorithm': 'AWS4-HMAC-SHA256',
@@ -36,13 +53,14 @@ function presign(method, key, expires = 900, contentType = '') {
     'X-Amz-Expires': String(expires),
     'X-Amz-SignedHeaders': 'host'
   });
-  if (method === 'GET') params.set('response-content-disposition', 'attachment');
-  const canonicalQuery = [...params.entries()].sort(([a],[b]) => a.localeCompare(b)).map(([k,v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&');
+  // Leave Content-Disposition unset for GET so browsers can preview supported media inline.
+  // Canonicalize query keys/values using AWS SigV4 byte-order rules (not localeCompare).
+  const query = canonicalQuery(params);
   const canonicalHeaders = `host:${host}\n`;
-  const canonicalRequest = `${method}\n${path}\n${canonicalQuery}\n${canonicalHeaders}\nhost\nUNSIGNED-PAYLOAD`;
+  const canonicalRequest = `${method}\n${path}\n${query}\n${canonicalHeaders}\nhost\nUNSIGNED-PAYLOAD`;
   const stringToSign = `AWS4-HMAC-SHA256\n${amzDate}\n${scope}\n${sha256(canonicalRequest)}`;
   const signature = hmac(signingKey(c.secretAccessKey, date), stringToSign, 'hex');
-  return `${c.endpoint}${path}?${canonicalQuery}&X-Amz-Signature=${signature}`;
+  return `${c.endpoint}${path}?${query}&X-Amz-Signature=${signature}`;
 }
 async function headObject(key) {
   const c = config();
@@ -50,7 +68,7 @@ async function headObject(key) {
   const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, '');
   const date = amzDate.slice(0, 8);
   const host = `${c.accountId}.r2.cloudflarestorage.com`;
-  const path = `/${encodeURIComponent(c.bucket)}/${encodePath(key)}`;
+  const path = `/${awsEncode(c.bucket)}/${encodePath(key)}`;
   const payloadHash = 'UNSIGNED-PAYLOAD';
   const canonicalHeaders = `host:${host}\nx-amz-content-sha256:${payloadHash}\nx-amz-date:${amzDate}\n`;
   const signedHeaders = 'host;x-amz-content-sha256;x-amz-date';

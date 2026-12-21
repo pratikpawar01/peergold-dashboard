@@ -913,3 +913,19 @@
     overflow-wrap: anywhere !important;
   }
 }
+
+
+/* Secure PIN checkout — appended without replacing existing theme rules. */
+.pg-pin-checkout { display:grid; gap:10px; padding:14px; border:1px solid rgba(255,186,43,.22); border-radius:16px; background:linear-gradient(145deg,rgba(255,186,43,.07),rgba(100,70,180,.08)); }
+.pg-pin-checkout-network { display:flex; align-items:center; flex-wrap:wrap; gap:8px; color:var(--text-primary); font-size:.82rem; font-weight:700; }
+.pg-pin-checkout-network b { margin-left:auto; color:#ffba2b; font-size:.75rem; }
+.pg-pin-checkout-dot { width:8px; height:8px; border-radius:50%; background:#39d98a; box-shadow:0 0 10px rgba(57,217,138,.7); }
+.pg-pin-checkout-address { padding:11px; border-radius:10px; background:rgba(0,0,0,.24); border:1px solid var(--border-soft); font-size:.72rem; line-height:1.5; overflow-wrap:anywhere; user-select:all; }
+.pg-pin-checkout .pg-subheading { margin:0; line-height:1.55; }
+.pg-pin-shop .pg-demo-tag { color:#ffcf70; }
+@media(max-width:600px) {
+  .pg-pin-checkout { padding:11px; }
+  .pg-pin-checkout-network { align-items:flex-start; }
+  .pg-pin-checkout-network b { width:100%; margin-left:16px; }
+  .pg-pin-checkout-address { font-size:.66rem; }
+}

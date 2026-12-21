@@ -120,6 +120,21 @@ router.post("/nonce", async (req, res, next) => {
     if (!member.rowCount) {
       return res.status(403).json({ success: false, message: "Active member account required." });
     }
+    const pendingWalletChange = await pool.query(
+      `SELECT ticket_code FROM support_tickets
+       WHERE member_id=$1 AND category='WALLET_CHANGE'
+         AND status='AWAITING_NEW_WALLET_VERIFICATION'
+         AND workflow_state='AWAITING_NEW_WALLET_VERIFICATION'
+       ORDER BY approved_at DESC LIMIT 1`,
+      [req.auth.sub]
+    );
+    if (pendingWalletChange.rowCount) {
+      return res.status(409).json({
+        success: false,
+        code: "WALLET_CHANGE_VERIFICATION_REQUIRED",
+        message: `Your approved wallet replacement (${pendingWalletChange.rows[0].ticket_code}) must be verified from Support Center. Open that ticket and use “Connect & verify approved wallet”.`
+      });
+    }
     const owner = await pool.query(
       "SELECT id FROM members WHERE LOWER(verified_wallet_address)=LOWER($1) AND id<>$2 LIMIT 1",
       [address, req.auth.sub]
@@ -184,6 +199,23 @@ router.post("/verify", async (req, res, next) => {
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
+      const pendingWalletChange = await client.query(
+        `SELECT ticket_code FROM support_tickets
+         WHERE member_id=$1 AND category='WALLET_CHANGE'
+           AND status='AWAITING_NEW_WALLET_VERIFICATION'
+           AND workflow_state='AWAITING_NEW_WALLET_VERIFICATION'
+         ORDER BY approved_at DESC LIMIT 1
+         FOR UPDATE`,
+        [req.auth.sub]
+      );
+      if (pendingWalletChange.rowCount) {
+        await client.query("ROLLBACK");
+        return res.status(409).json({
+          success: false,
+          code: "WALLET_CHANGE_VERIFICATION_REQUIRED",
+          message: `Your approved wallet replacement (${pendingWalletChange.rows[0].ticket_code}) must be completed from Support Center.`
+        });
+      }
       const found = await client.query(
         `SELECT id,member_id,wallet_address,chain_id,message,expires_at,consumed_at
          FROM wallet_link_challenges

@@ -2411,3 +2411,244 @@ body {
     padding: 7px 12px !important;
   }
 }
+
+
+/* Wallet history tables stay visible before the first transaction. */
+.pg-shell .pg-history-empty-row td { height: 44px; text-align: center; color: var(--text-muted) !important; font-style: italic; }
+.pg-shell .pg-pagination button:disabled { opacity: .42; cursor: not-allowed; }
+
+
+/* Approved wallet replacement dashboard modal */
+.pg-wallet-change-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 12000;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(7, 5, 20, 0.64);
+  -webkit-backdrop-filter: blur(15px);
+  backdrop-filter: blur(15px);
+}
+.pg-wallet-change-dialog {
+  width: min(100%, 510px);
+  max-height: min(90vh, 760px);
+  overflow-y: auto;
+  padding: clamp(22px, 4vw, 34px);
+  border: 1px solid rgba(207, 174, 255, 0.25);
+  border-radius: 24px;
+  background: linear-gradient(145deg, rgba(31, 23, 65, 0.94), rgba(13, 10, 34, 0.96));
+  box-shadow: 0 24px 90px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255,255,255,0.07);
+  color: #f7f2ff;
+}
+.pg-wallet-change-heading {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  margin-bottom: 18px;
+}
+.pg-wallet-change-shield {
+  display: grid;
+  width: 42px;
+  height: 42px;
+  place-items: center;
+  border: 1px solid rgba(255, 186, 43, 0.35);
+  border-radius: 14px;
+  color: #ffba2b;
+  background: rgba(255, 186, 43, 0.09);
+}
+.pg-wallet-change-approved,
+.pg-wallet-change-address > span {
+  color: #d7b96e;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.13em;
+}
+.pg-wallet-change-dialog h2 {
+  margin: 0 0 9px;
+  color: #fff8e9;
+  font-size: clamp(23px, 4vw, 29px);
+  line-height: 1.15;
+  font-weight: 800;
+}
+.pg-wallet-change-copy {
+  margin: 0 0 20px;
+  color: #c5bddb;
+  font-size: 14px;
+  line-height: 1.55;
+}
+.pg-wallet-change-address {
+  display: grid;
+  gap: 9px;
+  padding: 15px;
+  border: 1px solid rgba(255, 186, 43, 0.2);
+  border-radius: 15px;
+  background: rgba(7, 5, 23, 0.48);
+}
+.pg-wallet-change-address strong {
+  overflow-wrap: anywhere;
+  color: #fff;
+  font-size: 13px;
+  line-height: 1.55;
+  font-weight: 650;
+}
+.pg-wallet-change-copy-button {
+  justify-self: start;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #ffca58;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.pg-wallet-change-address em {
+  justify-self: start;
+  padding: 5px 9px;
+  border-radius: 999px;
+  background: rgba(52, 211, 153, 0.12);
+  color: #7ee8bd;
+  font-size: 11px;
+  font-style: normal;
+  font-weight: 750;
+}
+.pg-wallet-change-status {
+  display: grid;
+  gap: 13px;
+  margin: 20px 2px;
+}
+.pg-wallet-change-status > div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: #a9a1c1;
+  font-size: 13px;
+}
+.pg-wallet-change-status > div.is-complete {
+  color: #e5d9ff;
+}
+.pg-wallet-change-status > div.is-complete svg {
+  color: #64dcae;
+}
+.pg-wallet-change-warning,
+.pg-wallet-change-message {
+  margin: 12px 0;
+  padding: 10px 12px;
+  border: 1px solid rgba(255, 186, 43, 0.2);
+  border-radius: 11px;
+  background: rgba(255, 186, 43, 0.08);
+  color: #ffdc91;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.pg-wallet-change-message {
+  border-color: rgba(255, 120, 120, 0.25);
+  background: rgba(255, 90, 90, 0.08);
+  color: #ffb8b8;
+}
+.pg-wallet-change-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 18px;
+}
+.pg-wallet-change-actions > button,
+.pg-wallet-change-primary {
+  min-height: 46px;
+  width: 100%;
+}
+.pg-wallet-change-actions > button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.pg-wallet-change-footnote {
+  margin: 13px 0 0;
+  color: #958bad;
+  font-size: 11px;
+  line-height: 1.45;
+  text-align: center;
+}
+.pg-wallet-change-success-icon {
+  display: grid;
+  width: 58px;
+  height: 58px;
+  margin: 0 auto 17px;
+  place-items: center;
+  border: 1px solid rgba(86, 220, 165, 0.35);
+  border-radius: 50%;
+  background: rgba(86, 220, 165, 0.12);
+  color: #65e0b0;
+}
+.pg-wallet-change-dialog:has(.pg-wallet-change-success-icon) {
+  text-align: center;
+}
+.pg-wallet-change-dialog:has(.pg-wallet-change-success-icon) .pg-wallet-change-address {
+  text-align: left;
+  margin: 18px 0;
+}
+@media (max-width: 540px) {
+  .pg-wallet-change-backdrop { padding: 12px; }
+  .pg-wallet-change-dialog { padding: 22px 18px; border-radius: 20px; }
+  .pg-wallet-change-actions { grid-template-columns: 1fr; }
+  .pg-wallet-change-actions > button { min-height: 45px; }
+}
+
+/* Progressive PH streak restoration dialog and success burst. */
+.pg-streak-restore-modal { position: relative; overflow: hidden; width: min(560px, calc(100vw - 28px)); max-height: min(86vh, 760px); overflow-y: auto; }
+.pg-streak-restore-fee { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:14px 16px; border:1px solid rgba(255,186,43,.34); border-radius:14px; background:rgba(255,186,43,.08); }
+.pg-streak-restore-fee strong { color:#FFBA2B; font-size:1.25rem; font-weight:850; }
+.pg-streak-restore-success { position:relative; z-index:2; text-align:center; padding:22px 12px 18px; }
+.pg-streak-restore-success-icon { display:grid; place-items:center; width:76px; height:76px; margin:0 auto 16px; border-radius:50%; color:#07140f; background:linear-gradient(145deg,#9CF7C8,#34D399); font-size:2.4rem; font-weight:900; box-shadow:0 0 34px rgba(52,211,153,.38); animation:pg-restore-pop .55s cubic-bezier(.16,1.4,.4,1) both; }
+.pg-streak-restore-burst { position:absolute; z-index:1; inset:0; pointer-events:none; overflow:hidden; }
+.pg-streak-restore-burst i { position:absolute; left:50%; top:42%; width:7px; height:12px; border-radius:2px; background:hsl(calc(var(--burst-i) * 37),90%,65%); transform:rotate(calc(var(--burst-i) * 31deg)); animation:pg-restore-burst 1.25s ease-out both; }
+@keyframes pg-restore-pop { 0%{transform:scale(.2);opacity:0} 75%{transform:scale(1.16);opacity:1} 100%{transform:scale(1)} }
+@keyframes pg-restore-burst { 0%{translate:0 0;opacity:1;scale:.4} 100%{translate:calc(cos(var(--burst-i) * 15deg) * 210px) calc(sin(var(--burst-i) * 15deg) * 210px);opacity:0;scale:1.2} }
+@media (prefers-reduced-motion: reduce) { .pg-streak-restore-success-icon,.pg-streak-restore-burst i { animation:none !important; } }
+
+
+/* Secure PIN checkout — appended without replacing existing theme rules. */
+.pg-pin-checkout { display:grid; gap:10px; padding:14px; border:1px solid rgba(255,186,43,.22); border-radius:16px; background:linear-gradient(145deg,rgba(255,186,43,.07),rgba(100,70,180,.08)); }
+.pg-pin-checkout-network { display:flex; align-items:center; flex-wrap:wrap; gap:8px; color:var(--text-primary); font-size:.82rem; font-weight:700; }
+.pg-pin-checkout-network b { margin-left:auto; color:#ffba2b; font-size:.75rem; }
+.pg-pin-checkout-dot { width:8px; height:8px; border-radius:50%; background:#39d98a; box-shadow:0 0 10px rgba(57,217,138,.7); }
+.pg-pin-checkout-address { padding:11px; border-radius:10px; background:rgba(0,0,0,.24); border:1px solid var(--border-soft); font-size:.72rem; line-height:1.5; overflow-wrap:anywhere; user-select:all; }
+.pg-pin-checkout .pg-subheading { margin:0; line-height:1.55; }
+.pg-pin-shop .pg-demo-tag { color:#ffcf70; }
+@media(max-width:600px) {
+  .pg-pin-checkout { padding:11px; }
+  .pg-pin-checkout-network { align-items:flex-start; }
+  .pg-pin-checkout-network b { width:100%; margin-left:16px; }
+  .pg-pin-checkout-address { font-size:.66rem; }
+}
+
+
+/* PIN purchase confirmation: keep the dialog above the floating navigation. */
+.pg-shell .pg-pin-purchase-backdrop {
+  z-index: 20000 !important;
+}
+.pg-shell .pg-pin-purchase-dialog {
+  width: min(100%, 480px) !important;
+  max-height: min(88vh, 720px) !important;
+  overflow-y: auto !important;
+}
+.pg-shell .pg-pin-balance-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 13px 15px;
+  border: 1px solid rgba(114, 91, 255, .42);
+  border-radius: 14px;
+  background: linear-gradient(120deg, rgba(74, 53, 151, .22), rgba(255, 186, 43, .08));
+}
+.pg-shell .pg-pin-balance-card .pg-eyebrow { margin: 0 0 5px; }
+.pg-shell .pg-pin-balance-card strong { color: #ffcf70; font-family: var(--font-mono); font-size: 1.18rem; font-weight: 850; }
+.pg-shell .pg-pin-balance-ready,
+.pg-shell .pg-pin-balance-low { flex: 0 0 auto; font-size: .68rem; font-weight: 800; }
+.pg-shell .pg-pin-balance-ready { color: #34d399; }
+.pg-shell .pg-pin-balance-low { color: #fda4af; }
+.pg-shell .pg-pin-checkout-note { margin: 0; line-height: 1.55; }
+@media (max-width: 520px) {
+  .pg-shell .pg-pin-purchase-backdrop { padding: 12px !important; }
+  .pg-shell .pg-pin-balance-card { align-items: flex-start; flex-direction: column; }
+}

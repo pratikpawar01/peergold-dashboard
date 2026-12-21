@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useAppKit } from "@reown/appkit/react";
-import { useAccount, useChainId, usePublicClient, useSwitchChain, useWalletClient } from "wagmi";
-import { parseAbi } from "viem";
+import { useAccount, useChainId, usePublicClient, useSignMessage, useSwitchChain, useWalletClient } from "wagmi";
+import { parseAbi, parseUnits } from "viem";
 import "./Dashboard.css";
 import "./Dashboard.mobile.css";
 import { apiRequest } from "../lib/api";
@@ -165,7 +166,9 @@ const FACTORY_ABI = parseAbi([
 const TOKEN_ABI = parseAbi([
   "function allowance(address owner,address spender) view returns (uint256)",
   "function balanceOf(address owner) view returns (uint256)",
-  "function approve(address spender,uint256 value) returns (bool)"
+  "function approve(address spender,uint256 value) returns (bool)",
+  "function transfer(address to,uint256 value) returns (bool)",
+  "function decimals() view returns (uint8)"
 ]);
 const USER_ACCOUNT_ABI = parseAbi([
   "function executePH(bytes32 phRequestId,address recipientA,address recipientB,uint256 deadline,bytes adminSignature)"
@@ -173,7 +176,6 @@ const USER_ACCOUNT_ABI = parseAbi([
 
 const Pagination = ({ page, total, onChange }) => {
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
-  if (pages <= 1) return null;
   const start = Math.max(1, Math.min(pages - 4, page - 2));
   const items = Array.from({ length: Math.min(5, pages) }, (_, i) => start + i);
   return (
@@ -224,8 +226,10 @@ export default function Dashboard({ user, onLogout }) {
   const chainId = useChainId();
   const publicClient = usePublicClient();
   const { data: walletClient } = useWalletClient();
+  const { signMessageAsync } = useSignMessage();
   const { switchChainAsync } = useSwitchChain();
   const memberPageStorageKey = `pg-member-active-page:${user?.userId || user?.id || user?.email || "session"}`;
+  const streakRestoreStorageKey = `pg-streak-restore-tx:${user?.userId || user?.id || user?.email || "session"}`;
   const memberPages = ["Home", "GH Activity", "My Team", "PIN Shop", "Profile", "Pin Wallet", "Help & Support"];
   const [page, setPage] = useState(() => {
     try {
@@ -247,6 +251,8 @@ export default function Dashboard({ user, onLogout }) {
   const [pinConfirmOpen, setPinConfirmOpen] = useState(false);
   const [pinMessage, setPinMessage] = useState("");
   const [pinPurchaseSuccess, setPinPurchaseSuccess] = useState(null);
+  const [pinPaymentOrder, setPinPaymentOrder] = useState(null);
+  const [pinPaymentBusy, setPinPaymentBusy] = useState(false);
   const [phRequestSuccess, setPhRequestSuccess] = useState(null);
   const [phPaymentSuccess, setPhPaymentSuccess] = useState(null);
   const [smartAccountAddress, setSmartAccountAddress] = useState("");
@@ -266,11 +272,17 @@ export default function Dashboard({ user, onLogout }) {
   const [phMessage, setPhMessage] = useState("");
   const [phFilter, setPhFilter] = useState("Pending");
   const [phTab, setPhTab] = useState("Activity");
-  const [phStreakData, setPhStreakData] = useState({ streak: null, streakStarted: false, lockedDailyPhCommitment: null, history: [] });
+  const [phStreakData, setPhStreakData] = useState({ streak: null, streakStarted: false, lockedDailyPhCommitment: null, history: [], groups: [], cycle: null });
   const [phStreakCommitment, setPhStreakCommitment] = useState("1");
   const [phStreakBusy, setPhStreakBusy] = useState(false);
   const [phStreakMessage, setPhStreakMessage] = useState("");
   const [showFullStreakProgress, setShowFullStreakProgress] = useState(false);
+  const [showStreakRestoreModal, setShowStreakRestoreModal] = useState(false);
+  const [streakRestoreBusy, setStreakRestoreBusy] = useState(false);
+  const [streakRestoreMessage, setStreakRestoreMessage] = useState("");
+  const [streakRestoreSuccess, setStreakRestoreSuccess] = useState(false);
+  const [pendingStreakRestoreTxHash, setPendingStreakRestoreTxHash] = useState(() => { try { return sessionStorage.getItem(streakRestoreStorageKey) || ""; } catch { return ""; } });
+  const [pendingStreakRestoreIntentId, setPendingStreakRestoreIntentId] = useState(() => { try { return sessionStorage.getItem(`${streakRestoreStorageKey}:intent`) || ""; } catch { return ""; } });
   const [pinTransferUserId, setPinTransferUserId] = useState("");
   const [pinTransferQuantity, setPinTransferQuantity] = useState(1);
   const [pinTransferMessage, setPinTransferMessage] = useState("");
@@ -309,6 +321,10 @@ export default function Dashboard({ user, onLogout }) {
   const [copied, setCopied] = useState(false);
   const [walletAddress, setWalletAddress] = useState(user?.verifiedWalletAddress || "");
   const [walletMessage, setWalletMessage] = useState("");
+  const [walletChangeTicket, setWalletChangeTicket] = useState(null);
+  const [walletChangeBusy, setWalletChangeBusy] = useState(false);
+  const [walletChangeMessage, setWalletChangeMessage] = useState("");
+  const [walletChangeSuccess, setWalletChangeSuccess] = useState(false);
   const [incomeHistory, setIncomeHistory] = useState([]);
   const [incomeSummary, setIncomeSummary] = useState({ LEVEL_INCOME: 0 });
   const [teamOverview, setTeamOverview] = useState({
@@ -371,6 +387,88 @@ export default function Dashboard({ user, onLogout }) {
   };
 
   const handleWalletLinked = useCallback((address) => setWalletAddress(address), []);
+
+  // Approved wallet replacements are surfaced on the dashboard so members do
+  // not have to discover the dedicated verification action inside Support Center.
+  const loadApprovedWalletChange = useCallback(async () => {
+    try {
+      const result = await apiRequest("/support/tickets");
+      const pending = (result.tickets || []).find((ticket) =>
+        ticket.category === "WALLET_CHANGE" &&
+        ticket.status === "AWAITING_NEW_WALLET_VERIFICATION" &&
+        ticket.workflowState === "AWAITING_NEW_WALLET_VERIFICATION" &&
+        ticket.proposedWallet
+      );
+      setWalletChangeTicket(pending || null);
+      if (!pending) {
+        setWalletChangeMessage("");
+      }
+    } catch {
+      // Dashboard remains usable if Support Center is temporarily unavailable.
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const refresh = async () => {
+      if (!active) return;
+      await loadApprovedWalletChange();
+    };
+    refresh();
+    const timer = window.setInterval(refresh, 12000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [loadApprovedWalletChange, user?.id, user?.userId]);
+
+  const connectApprovedReplacementWallet = () => {
+    setWalletChangeMessage("");
+    openWalletPicker();
+  };
+
+  const verifyApprovedReplacementWallet = async () => {
+    if (!walletChangeTicket || walletChangeBusy) return;
+    const approvedAddress = String(walletChangeTicket.proposedWallet || "").trim().toLowerCase();
+    const connectedAddress = String(connectedWalletAddress || "").trim().toLowerCase();
+    if (!isWalletConnected || !connectedAddress) {
+      setWalletChangeMessage("Connect the approved replacement wallet to continue.");
+      return;
+    }
+    if (connectedAddress !== approvedAddress) {
+      setWalletChangeMessage("Incorrect wallet connected. Please connect the exact wallet address submitted and approved for this replacement.");
+      return;
+    }
+
+    setWalletChangeBusy(true);
+    setWalletChangeMessage("");
+    try {
+      if (chainId !== 97) {
+        await switchChainAsync({ chainId: 97 });
+      }
+      const challenge = await apiRequest(
+        `/support/tickets/${walletChangeTicket.id}/wallet-challenge`,
+        { method: "POST", body: JSON.stringify({ address: connectedWalletAddress }) }
+      );
+      const signature = await signMessageAsync({ message: challenge.message });
+      const result = await apiRequest(
+        `/support/tickets/${walletChangeTicket.id}/wallet-verify`,
+        {
+          method: "POST",
+          body: JSON.stringify({ challengeId: challenge.challengeId, signature })
+        }
+      );
+      setWalletChangeSuccess(true);
+      setWalletChangeTicket(null);
+      setWalletChangeMessage(result.message || "Your replacement wallet has been connected and verified successfully.");
+      showToast("New wallet successfully changed and connected!", "saffron");
+      await loadApprovedWalletChange();
+    } catch (error) {
+      setWalletChangeMessage(error?.message || "Wallet verification could not be completed. Please try again.");
+    } finally {
+      setWalletChangeBusy(false);
+    }
+  };
 
   useEffect(() => {
     let active = true;
@@ -449,10 +547,11 @@ export default function Dashboard({ user, onLogout }) {
       if (drawerOpen) setDrawerOpen(false);
       if (pinConfirmOpen) setPinConfirmOpen(false);
       if (phSendRequest) setPhSendRequest(null);
+      if (showStreakRestoreModal && !streakRestoreBusy) setShowStreakRestoreModal(false);
     };
     window.addEventListener("keydown", closeOverlays);
     return () => window.removeEventListener("keydown", closeOverlays);
-  }, [showFullStreakProgress, drawerOpen, pinConfirmOpen, phSendRequest]);
+  }, [showFullStreakProgress, showStreakRestoreModal, streakRestoreBusy, drawerOpen, pinConfirmOpen, phSendRequest]);
 
   const openTeamMemberReport = (level) => {
     setTeamReportLevel(Number(level));
@@ -511,6 +610,13 @@ export default function Dashboard({ user, onLogout }) {
     return undefined;
   }, [page]);
 
+  useEffect(() => {
+    if (page !== "Home") return undefined;
+    const refreshStreak = () => loadPHStreak().catch((error) => setPhStreakMessage(error.message || "Unable to refresh PH streak."));
+    const timer = window.setInterval(refreshStreak, 60000);
+    return () => window.clearInterval(timer);
+  }, [page]);
+
   /* 1-second local tick so dual SVG arc rings & payment countdown stay smooth */
   useEffect(() => {
     if (page !== "Home" && page !== "GH Activity" && page !== "My Team") return undefined;
@@ -525,24 +631,69 @@ export default function Dashboard({ user, onLogout }) {
       streakStarted: Boolean(data.streakStarted),
       lockedDailyPhCommitment: data.lockedDailyPhCommitment || null,
       history: Array.isArray(data.history) ? data.history : [],
-      timer: data.timer || null
+      groups: Array.isArray(data.groups) ? data.groups : [],
+      cycle: data.cycle || null,
+      timer: data.timer || null,
+      restoration: data.restoration || null
     });
     const savedCommitment = data.streak?.daily_ph_commitment || data.lockedDailyPhCommitment;
-    if (savedCommitment) {
+    if (data.streak?.streak_active === false) {
+      setPhStreakCommitment("1");
+      setPhBatchQuantity(1);
+    } else if (savedCommitment) {
       setPhStreakCommitment(String(savedCommitment));
       setPhBatchQuantity(Number(savedCommitment));
     }
     return data;
   };
 
-  const commitPHStreak = async () => {
+  const restorePHStreak = async () => {
+    if (streakRestoreBusy) return;
+    if (!(await ensureWalletReadyForAction())) return;
+    if (chainId !== PEERGOLD_CHAIN_ID) { try { await switchChainAsync({ chainId: PEERGOLD_CHAIN_ID }); } catch (error) { setStreakRestoreMessage(error.shortMessage || error.message || "Switch to BNB Testnet to continue."); } return; }
+    if (!walletClient || !publicClient || !connectedWalletAddress) { setStreakRestoreMessage("Wallet provider is still loading. Please try again."); return; }
+    setStreakRestoreBusy(true); setStreakRestoreMessage("");
+    let paymentTxSubmitted = false;
+    try {
+      let intentId = pendingStreakRestoreIntentId;
+      let txHash = pendingStreakRestoreTxHash;
+      if (!txHash || !intentId) {
+        const intent = await apiRequest("/member/ph-streak/restore/prepare", { method: "POST", body: JSON.stringify({}) });
+        const decimals = Number(await publicClient.readContract({ address: intent.tokenAddress, abi: TOKEN_ABI, functionName: "decimals" }));
+        const feeUnits = parseUnits(String(intent.amount), decimals);
+        const balance = await publicClient.readContract({ address: intent.tokenAddress, abi: TOKEN_ABI, functionName: "balanceOf", args: [connectedWalletAddress] });
+        if (balance < feeUnits) throw new Error(`Your wallet needs ${Number(intent.amount).toFixed(2)} testnet USDT for streak restoration.`);
+        setStreakRestoreMessage(`Confirm the ${Number(intent.amount).toFixed(2)} USDT transfer to the active PIN receiving wallet in your wallet…`);
+        intentId = intent.intentId;
+        txHash = await walletClient.writeContract({ account: connectedWalletAddress, address: intent.tokenAddress, abi: TOKEN_ABI, functionName: "transfer", args: [intent.recipientAddress, feeUnits] });
+        paymentTxSubmitted = true;
+        setPendingStreakRestoreTxHash(txHash); setPendingStreakRestoreIntentId(intentId);
+        try { sessionStorage.setItem(streakRestoreStorageKey, txHash); sessionStorage.setItem(`${streakRestoreStorageKey}:intent`, intentId); } catch { /* Session storage is optional. */ }
+      } else {
+        paymentTxSubmitted = true;
+        setStreakRestoreMessage("Retrying verification of your previously submitted payment. Do not send another payment.");
+      }
+      setStreakRestoreMessage("Payment submitted. Waiting for BNB Testnet confirmation…");
+      const receipt = await publicClient.waitForTransactionReceipt({ hash: txHash });
+      if (receipt.status !== "success") throw new Error("Restoration payment transaction failed on-chain.");
+      const result = await apiRequest("/member/ph-streak/restore", { method: "POST", body: JSON.stringify({ txHash, intentId }) });
+      setPendingStreakRestoreTxHash(""); setPendingStreakRestoreIntentId("");
+      try { sessionStorage.removeItem(streakRestoreStorageKey); sessionStorage.removeItem(`${streakRestoreStorageKey}:intent`); } catch { /* Storage is optional. */ }
+      await loadPHStreak(); setStreakRestoreSuccess(true); setStreakRestoreMessage(result.message || "Streak restored successfully."); showToast("Streak restored successfully!", "saffron");
+    } catch (error) {
+      setStreakRestoreMessage(paymentTxSubmitted ? `Your transaction may already be sent. Do not pay again. Save the transaction hash and retry verification or contact support. ${error.message || ""}` : (error.message || "Unable to prepare restoration payment."));
+    } finally { setStreakRestoreBusy(false); }
+  };
+
+  const commitPHStreak = async (commitmentOverride) => {
     if (phStreakBusy) return;
+    const requestedCommitment = Number(commitmentOverride ?? phStreakCommitment);
     setPhStreakBusy(true);
     setPhStreakMessage("");
     try {
       const data = await apiRequest("/member/ph-streak/commit", {
         method: "POST",
-        body: JSON.stringify({ dailyPhCommitment: Number(phStreakCommitment) })
+        body: JSON.stringify({ dailyPhCommitment: requestedCommitment })
       });
       setPhStreakMessage(data.message || "PH commitment saved.");
       showToast("Daily PH commitment saved!", "saffron");
@@ -686,24 +837,68 @@ export default function Dashboard({ user, onLogout }) {
 
   const pinTotal = pinQuantity * pinPrice;
 
-  const buyDemoPins = async () => {
+  const preparePinPurchase = async () => {
     if (!(await ensureWalletReadyForAction())) { setPinConfirmOpen(false); return; }
     if (!Number.isSafeInteger(Number(pinQuantity)) || pinQuantity < 1 || pinQuantity > 5000) return;
     try {
-      const result = await apiRequest("/member/pins", { method: "POST", body: JSON.stringify({ quantity: pinQuantity }) });
-      await loadMemberActivity();
-      setAvailablePinCount(Number(result.availablePinCount ?? availablePinCount + pinQuantity));
-      setPinConfirmOpen(false);
+      setPinPaymentBusy(true);
       setPinMessage("");
-      setPinPurchaseSuccess({
-        quantity: Number(result.quantity || pinQuantity),
-        totalAmount: Number(result.totalAmount || pinTotal),
-        reference: result.practiceReference || result.purchaseOrderId || "Practice order",
-        practiceMode: true
-      });
+      if (chainId !== PEERGOLD_CHAIN_ID) {
+        try { await switchChainAsync({ chainId: PEERGOLD_CHAIN_ID }); }
+        catch (error) { throw new Error(error.shortMessage || error.message || "Switch to BNB Testnet to continue."); }
+      }
+      const order = await apiRequest("/member/pins/prepare", { method: "POST", body: JSON.stringify({ quantity: pinQuantity }) });
+      setPinPaymentOrder(order);
+      // Continue directly to the wallet prompt after the member confirms the order summary.
+      await payForPinOrder(order, true);
+    } catch (error) {
+      setPinMessage(error.message || "Unable to prepare the PIN purchase.");
+    } finally {
+      setPinPaymentBusy(false);
+    }
+  };
+
+  const payForPinOrder = async (orderOverride = pinPaymentOrder, allowBusy = false) => {
+    const order = orderOverride;
+    if (!order || (pinPaymentBusy && !allowBusy)) return;
+    if (!(await ensureWalletReadyForAction())) return;
+    if (chainId !== PEERGOLD_CHAIN_ID) {
+      try { await switchChainAsync({ chainId: PEERGOLD_CHAIN_ID }); }
+      catch (error) { setPinMessage(error.shortMessage || error.message || "Switch to BNB Testnet to continue."); return; }
+    }
+    if (!walletClient || !publicClient || !connectedWalletAddress) { setPinMessage("Wallet provider is still loading. Please try again."); return; }
+    setPinPaymentBusy(true);
+    setPinMessage("");
+    try {
+      let txHash = order.txHash || "";
+      if (!txHash) {
+        const decimals = Number(await publicClient.readContract({ address: order.tokenAddress, abi: TOKEN_ABI, functionName: "decimals" }));
+        const amount = parseUnits(String(order.totalAmount), decimals);
+        const balance = await publicClient.readContract({ address: order.tokenAddress, abi: TOKEN_ABI, functionName: "balanceOf", args: [connectedWalletAddress] });
+        if (balance < amount) throw new Error(`Your wallet does not have enough testnet USDT. Required: ${Number(order.totalAmount).toFixed(2)} USDT.`);
+        setPinMessage("Confirm the USDT transfer in your connected wallet…");
+        txHash = await walletClient.writeContract({ account: connectedWalletAddress, address: order.tokenAddress, abi: TOKEN_ABI, functionName: "transfer", args: [order.recipientAddress, amount] });
+        setPinPaymentOrder((current) => current ? { ...current, txHash } : current);
+      } else {
+        setPinMessage("Retrying verification of your submitted transaction. Do not send another payment.");
+      }
+      setPinMessage("Payment submitted. Waiting for BNB Testnet confirmation…");
+      const receipt = await publicClient.waitForTransactionReceipt({ hash: txHash });
+      if (receipt.status !== "success") throw new Error("The USDT transfer failed on BNB Testnet.");
+      setPinMessage("Transfer confirmed. PEERGOLD is verifying the payment and issuing your PINs…");
+      const result = await apiRequest("/member/pins/confirm", { method: "POST", body: JSON.stringify({ orderId: order.orderId, txHash }) });
+      await loadMemberActivity();
+      setAvailablePinCount(Number(result.availablePinCount ?? availablePinCount + Number(result.quantity || order.quantity)));
+      setMockUsdtBalance((current) => Math.max(0, Number(current || 0) - Number(result.totalAmount || order.totalAmount)).toFixed(6));
+      setPinConfirmOpen(false);
+      setPinPaymentOrder(null);
+      setPinMessage("");
+      setPinPurchaseSuccess({ quantity:Number(result.quantity || order.quantity), totalAmount:Number(result.totalAmount || order.totalAmount), reference:result.orderId || order.orderId, transactionHash:txHash });
       setPinQuantity(1);
     } catch (error) {
-      setPinMessage(error.message);
+      setPinMessage(error.message || "Payment could not be completed. If a transaction was submitted, retry verification instead of paying again.");
+    } finally {
+      setPinPaymentBusy(false);
     }
   };
 
@@ -835,7 +1030,7 @@ export default function Dashboard({ user, onLogout }) {
     if (!(await ensureWalletReadyForAction())) return;
     if (chainId !== PEERGOLD_CHAIN_ID) {
       try {
-        await switchChainAsync({ chainId: PEERGOLD_CHAIN_ID });
+        await switchChainAsync({ chainId: 97 });
         setPhMessage("Switched to BNB Testnet. Click Send 20 USDT again to continue.");
       } catch (error) {
         setPhMessage(error.shortMessage || error.message || "Unable to switch to BNB Testnet.");
@@ -1183,6 +1378,68 @@ export default function Dashboard({ user, onLogout }) {
       data-halo="on"
       data-bevel="on"
     >
+      {/* APPROVED WALLET REPLACEMENT — DASHBOARD VERIFICATION */}
+      {(walletChangeTicket || walletChangeSuccess) && (
+        <div className="pg-wallet-change-backdrop" role="presentation">
+          <section className="pg-wallet-change-dialog" role="dialog" aria-modal="true" aria-labelledby="pg-wallet-change-title">
+            {walletChangeSuccess ? (
+              <>
+                <div className="pg-wallet-change-success-icon"><Icon name="check" size={30} /></div>
+                <p className="pg-eyebrow">WALLET SECURITY COMPLETE</p>
+                <h2 id="pg-wallet-change-title">Wallet Successfully Changed!</h2>
+                <p className="pg-wallet-change-copy">Your new wallet has been connected and its ownership verified successfully.</p>
+                <div className="pg-wallet-change-address">
+                  <span>ACTIVE WALLET</span>
+                  <strong>{walletChangeTicket?.proposedWallet || connectedWalletAddress || walletAddress}</strong>
+                  <em>Connected &amp; Verified</em>
+                </div>
+                <button type="button" className="pg-gold-button pg-wallet-change-primary" onClick={() => setWalletChangeSuccess(false)}>Done</button>
+              </>
+            ) : (
+              <>
+                <div className="pg-wallet-change-heading">
+                  <span className="pg-wallet-change-shield"><Icon name="shield" size={22} /></span>
+                  <span className="pg-wallet-change-approved">REQUEST APPROVED</span>
+                </div>
+                <h2 id="pg-wallet-change-title">Wallet Change Approved</h2>
+                <p className="pg-wallet-change-copy">Connect your approved new wallet and verify ownership to complete the change.</p>
+                <div className="pg-wallet-change-address">
+                  <span>APPROVED NEW WALLET ADDRESS</span>
+                  <strong>{walletChangeTicket.proposedWallet}</strong>
+                  <button type="button" className="pg-wallet-change-copy-button" onClick={() => copyGeneric(walletChangeTicket.proposedWallet, "Approved wallet address copied!")}>Copy address</button>
+                </div>
+                <div className="pg-wallet-change-status">
+                  <div className="is-complete"><Icon name="check" size={16} /><span>Admin approval completed</span></div>
+                  <div className={isWalletConnected && String(connectedWalletAddress || "").toLowerCase() === String(walletChangeTicket.proposedWallet).toLowerCase() ? "is-complete" : ""}>
+                    <Icon name="wallet" size={16} /><span>Connect approved replacement wallet</span>
+                  </div>
+                  <div><Icon name="shield" size={16} /><span>Verify wallet ownership</span></div>
+                  <div><Icon name="check" size={16} /><span>Complete system verification</span></div>
+                </div>
+                {isWalletConnected && String(connectedWalletAddress || "").toLowerCase() !== String(walletChangeTicket.proposedWallet).toLowerCase() && (
+                  <p className="pg-wallet-change-warning" role="alert">A different wallet is connected. Switch to the approved address shown above.</p>
+                )}
+                {walletChangeMessage && <p className="pg-wallet-change-message" role="alert">{walletChangeMessage}</p>}
+                <div className="pg-wallet-change-actions">
+                  <button type="button" className="btn-outline" onClick={connectApprovedReplacementWallet} disabled={walletChangeBusy}>
+                    {isWalletConnected ? "Switch Wallet" : "Connect New Wallet"}
+                  </button>
+                  <button
+                    type="button"
+                    className="pg-gold-button"
+                    onClick={verifyApprovedReplacementWallet}
+                    disabled={walletChangeBusy || !isWalletConnected || String(connectedWalletAddress || "").toLowerCase() !== String(walletChangeTicket.proposedWallet).toLowerCase()}
+                  >
+                    {walletChangeBusy ? "Verifying..." : "Verify & Complete"}
+                  </button>
+                </div>
+                <p className="pg-wallet-change-footnote">Only the exact approved wallet can complete this request. No funds are transferred by signing.</p>
+              </>
+            )}
+          </section>
+        </div>
+      )}
+
       {/* PIN TRANSFER SUCCESS MODAL */}
       {pinTransferSuccess && (
         <div
@@ -1403,7 +1660,7 @@ export default function Dashboard({ user, onLogout }) {
               <div className="pg-rn-grid-2">
                 <div className="inset-panel pg-rn-timer-card">
                   <div>
-                    <p className="pg-eyebrow">REGULAR PH TIMER · IST</p>
+                    <p className="pg-eyebrow">DAILY PH CYCLE · IST</p>
                     <div className="pg-rn-timer-clock" style={{ color: "#FFBA2B" }}>{streakCountdown(phStreakData.timer?.regular_deadline_at)}</div>
                     <small style={{ color: "var(--text-muted)" }}>Resets daily at 12:00 AM IST</small>
                   </div>
@@ -1425,9 +1682,9 @@ export default function Dashboard({ user, onLogout }) {
 
                 <div className="inset-panel pg-rn-timer-card">
                   <div>
-                    <p className="pg-eyebrow">BUFFER DEADLINE · IST</p>
+                    <p className="pg-eyebrow">RESTORATION DEADLINE · IST</p>
                     <div className="pg-rn-timer-clock" style={{ color: "#C2B8FF" }}>{streakCountdown(phStreakData.timer?.buffer_deadline_at)}</div>
-                    <small style={{ color: "var(--text-muted)" }}>Following midnight · 48h cycle limit</small>
+                    <small style={{ color: "var(--text-muted)" }}>24 hours after a missed daily cycle</small>
                   </div>
                   <svg className="pg-rn-timer-svg is-indigo" width="78" height="78" viewBox="0 0 120 120" aria-hidden="true">
                     <circle cx="60" cy="60" r="46" fill="none" stroke="var(--track-bg)" strokeWidth="10" />
@@ -1447,22 +1704,25 @@ export default function Dashboard({ user, onLogout }) {
               </div>
 
               {(!phStreakData.streak || !phStreakData.streakStarted) ? (
-                <div className="inset-panel pg-ph-streak-commit-rn">
-                  <div style={{ flex: 1, minWidth: 220 }}>
-                    <strong style={{ color: "#FFBA2B" }}>Commit your daily PH count</strong>
-                    <p className="pg-subheading">
-                      Choose 1–5 PH requests. You can change this commitment any number of times before submitting your first PH request. It becomes permanently locked when your first streak starts.
-                    </p>
+                <div className="inset-panel pg-ph-streak-commit-rn pg-ph-streak-upgrade">
+                  <div className="pg-ph-streak-upgrade-heading">
+                    <strong>{phStreakData.streak?.streak_active === false ? "Start a New PH Streak" : "Upgrade Your PH Streak"}</strong>
+                    <details className="pg-streak-info">
+                      <summary aria-label="PH streak commitment information" title="More information">i</summary>
+                      <div className="pg-streak-info-popover">
+                        Choose a daily commitment from 1–10 PH. You can increase your commitment later, but cannot downgrade it. Each increase creates a separate seven-success qualification group. Previous PH and GH history remains preserved if a streak ends.
+                      </div>
+                    </details>
                   </div>
                   <div className="pg-ph-streak-commit-controls">
                     <label htmlFor="pg-ph-streak-count">PH per day</label>
-                    <select id="pg-ph-streak-count" value={phStreakCommitment} disabled={phStreakData.streakStarted} onChange={(e) => setPhStreakCommitment(e.target.value)}>
-                      {[1, 2, 3, 4, 5].map((value) => (
+                    <select id="pg-ph-streak-count" value={phStreakCommitment} onChange={(e) => setPhStreakCommitment(e.target.value)}>
+                      {Array.from({ length: 10 }, (_, i) => i + 1).filter((value) => value >= Number(phStreakData.streak?.daily_ph_commitment || 1)).map((value) => (
                         <option key={value} value={value}>{value} PH{value > 1 ? "s" : ""} daily</option>
                       ))}
                     </select>
                     <button type="button" className="pg-gold-button" onClick={commitPHStreak} disabled={phStreakBusy}>
-                      {phStreakBusy ? "Saving…" : (phStreakData.streakStarted ? "Start new streak with locked commitment" : (phStreakData.streak ? "Update commitment" : "Confirm commitment"))}
+                      {phStreakBusy ? "Saving…" : "Upgrade Streak"}
                     </button>
                   </div>
                 </div>
@@ -1486,7 +1746,7 @@ export default function Dashboard({ user, onLogout }) {
                   </div>
                   <div className="inset-panel">
                     <div className="between" style={{ marginBottom: 8 }}>
-                      <span className="pg-eyebrow" style={{ margin: 0 }}>INITIAL GH QUALIFICATION</span>
+                      <span className="pg-eyebrow" style={{ margin: 0 }}>OVERALL STREAK MILESTONE</span>
                       <span className="mono" style={{ fontSize: "0.78rem", fontWeight: 700, color: "#34D399" }}>
                         {Math.min(7, Number(phStreakData.streak.successful_streak_count || 0))} / 7 SUCCESSFUL STREAKS
                       </span>
@@ -1495,22 +1755,50 @@ export default function Dashboard({ user, onLogout }) {
                       <span style={{ width: `${Math.min(100, (Number(phStreakData.streak.successful_streak_count || 0) / 7) * 100)}%` }} />
                     </div>
                   </div>
-                  {phStreakData.streak.status === "RESTORATION" && (
+                  {Array.isArray(phStreakData.groups) && phStreakData.groups.length > 0 && (
+                    <div className="inset-panel pg-rn-stack" style={{ gap: 12 }}>
+                      <div className="between"><strong>Commitment qualification groups</strong><span className="pg-eyebrow">7 SUCCESSFUL DAYS EACH</span></div>
+                      {phStreakData.groups.map((group) => (
+                        <div key={group.id}>
+                          <div className="between" style={{ marginBottom: 7 }}>
+                            <span className="pg-eyebrow" style={{ margin: 0 }}>GROUP {Number(group.group_number)} · {Number(group.ph_quantity)} PH</span>
+                            <span className="mono" style={{ color: group.qualified_at ? "#34D399" : "#FFBA2B", fontWeight: 700 }}>{group.qualified_at ? "GH QUALIFIED" : `${Math.min(7, Number(group.successful_streak_count || 0))} / 7`}</span>
+                          </div>
+                          <div className="pg-ph-streak-progress"><span style={{ width: `${group.qualified_at ? 100 : Math.min(100, Number(group.successful_streak_count || 0) / 7 * 100)}%` }} /></div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  <div className="inset-panel pg-ph-streak-commit-rn pg-ph-streak-upgrade">
+                    <div className="pg-ph-streak-upgrade-heading">
+                      <strong>Upgrade Your PH Streak</strong>
+                      <details className="pg-streak-info">
+                        <summary aria-label="PH streak upgrade information" title="More information">i</summary>
+                        <div className="pg-streak-info-popover">Select a higher daily PH total. Only the additional PH quantity becomes a new independent seven-success qualification group. Existing groups and qualification progress are preserved. Downgrades are not allowed.</div>
+                      </details>
+                    </div>
+                    <div className="pg-ph-streak-commit-controls">
+                      <label htmlFor="pg-ph-streak-count">New daily total</label>
+                      <select id="pg-ph-streak-count" value={phStreakCommitment} onChange={(e) => setPhStreakCommitment(e.target.value)}>
+                        {Array.from({ length: 10 }, (_, i) => i + 1).filter((value) => value >= Number(phStreakData.streak.daily_ph_commitment)).map((value) => (
+                          <option key={value} value={value}>{value} PH{value > 1 ? "s" : ""} daily</option>
+                        ))}
+                      </select>
+                      <button type="button" className="pg-gold-button" onClick={commitPHStreak} disabled={phStreakBusy || Number(phStreakCommitment) <= Number(phStreakData.streak.daily_ph_commitment)}>
+                        {phStreakBusy ? "Saving…" : "Upgrade Streak"}
+                      </button>
+                    </div>
+                  </div>
+                  {phStreakData.cycle?.status === "RESTORATION" && !phStreakData.cycle?.restored_at && (
                     <div className="pg-ph-streak-restoration">
-                      <strong>RESTORATION REQUIRED</strong>
-                      <span>
-                        Restoration payment deadline:{" "}
-                        {phStreakData.streak.restoration_deadline_at
-                          ? new Date(phStreakData.streak.restoration_deadline_at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })
-                          : "Pending"}
-                      </span>
-                      <small>
-                        Life {Number(phStreakData.streak.restoration_lives_used || 0) + 1} · Fee {Number(phStreakData.streak.restoration_lives_used || 0) === 0 ? "5" : "10"} USDT · Payment flow needs wallet verification.
-                      </small>
+                      <strong>STREAK RESTORATION</strong>
+                      <span>Final PH deadline: {phStreakData.restoration?.availableAt ? new Date(phStreakData.restoration.availableAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) : "Pending"}</span>
+                      <small>After the final 24-hour deadline ends, you have a separate 24-hour restoration window. First restoration costs 5 USDT; second restoration costs 10 USDT. A third break resets the streak and lapses unreceived streak GH. The fee is transferred to the PEERGOLD system wallet.</small><span>Restore window closes: {phStreakData.restoration?.expiresAt ? new Date(phStreakData.restoration.expiresAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) : "—"}</span><span>Time remaining: {phStreakData.restoration?.expiresAt ? streakCountdown(phStreakData.restoration.expiresAt) : "—"}</span>
+                      {phStreakData.restoration?.availableAt && phStreakData.restoration?.expiresAt && istNow.getTime() >= new Date(phStreakData.restoration.availableAt).getTime() && istNow.getTime() < new Date(phStreakData.restoration.expiresAt).getTime() && <button type="button" className="pg-gold-button" onClick={() => { setStreakRestoreSuccess(false); setStreakRestoreMessage(""); setShowStreakRestoreModal(true); }}>Restore Streak · {Number(phStreakData.restoration.fee).toFixed(2)} USDT</button>}
                     </div>
                   )}
                   <p className="pg-ph-streak-lock-note">
-                    <Icon name="lock" size={14} /> Your commitment becomes permanently locked when you submit your first PH request and start your first streak. It cannot be changed afterwards, even if a streak ends.
+                    <Icon name="lock" size={14} /> Your commitment can only increase. Every increase adds an independent qualification group; already-qualified groups remain qualified.
                   </p>
                 </div>
               )}
@@ -1520,8 +1808,7 @@ export default function Dashboard({ user, onLogout }) {
               <div>
                 <div className="between" style={{ marginBottom: 10 }}>
                   <div>
-                    <h3 className="pg-rn-h3">Streak Maintenance History</h3>
-                    <p className="pg-subheading">Verified PH activity, successful streaks and GH eligibility events.</p>
+                    <h3 className="pg-rn-h3">Streak History</h3>
                   </div>
                   <span className="badge b-warn">{phStreakData.history.length} RECORDS</span>
                 </div>
@@ -1572,6 +1859,29 @@ export default function Dashboard({ user, onLogout }) {
               </div>
             </HaloShell>
 
+            {showStreakRestoreModal && (
+              <div className="pg-streak-modal-backdrop" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget && !streakRestoreBusy) setShowStreakRestoreModal(false); }}>
+                <div className={`pg-rn-modal-host pg-streak-restore-modal ${streakRestoreSuccess ? "is-restored" : ""}`} role="dialog" aria-modal="true" aria-labelledby="pg-streak-restore-title">
+                  {streakRestoreSuccess && <div className="pg-streak-restore-burst" aria-hidden="true">{Array.from({length:24},(_,i)=><i key={i} style={{"--burst-i":i}} />)}</div>}
+                  <div className="pg-rn-modal-inner pg-rn-stack">
+                    <div className="between"><div><p className="pg-eyebrow">PH STREAK RECOVERY</p><h3 id="pg-streak-restore-title" className="pg-rn-h2">{streakRestoreSuccess ? "STREAK RESTORED!" : "Restore your streak"}</h3></div><button type="button" className="btn-outline btn-sm" onClick={() => setShowStreakRestoreModal(false)} disabled={streakRestoreBusy}>Close</button></div>
+                    {streakRestoreSuccess ? <div className="pg-streak-restore-success"><div className="pg-streak-restore-success-icon">✓</div><strong>Your streak continues from where you stopped.</strong><p>You can request your committed PH again. Your previous qualification progress has been preserved.</p></div> : <>
+                      <div className="pg-rn-grid-2">
+                        <div className="inset-panel"><p className="pg-eyebrow">TOTAL STREAK COUNT</p><strong className="mono">{Number(phStreakData.restoration?.totalStreak || phStreakData.restoration?.breakStage || 0)}</strong></div>
+                        <div className="inset-panel"><p className="pg-eyebrow">STAGE AT BREAK</p><strong className="mono">#{Number(phStreakData.restoration?.breakStage || 0)}</strong></div>
+                        <div className="inset-panel"><p className="pg-eyebrow">TOTAL PH COMPLETED</p><strong className="mono">{Number(phStreakData.restoration?.totalPH || 0)}</strong></div>
+                        <div className="inset-panel"><p className="pg-eyebrow">USDT PAID IN PH</p><strong className="mono">{Number(phStreakData.restoration?.totalPHUsdt || 0).toFixed(2)} USDT</strong></div>
+                      </div>
+                      <div className="pg-streak-restore-fee"><span>Restoration fee</span><strong>{Number(phStreakData.restoration?.fee || 0).toFixed(2)} USDT</strong></div>
+                      <p className="pg-subheading">This fee is paid directly to the PEERGOLD system wallet. First restoration: 5 USDT. Second restoration: 10 USDT. A third break has no restoration option. Your streak and qualification progress resume from where they stopped after payment verification on BNB Testnet.</p>
+                      <p className="pg-subheading">System wallet: <span className="mono">{phStreakData.restoration?.walletAddress || "Not configured"}</span></p>
+                      <button type="button" className="pg-gold-button" onClick={restorePHStreak} disabled={streakRestoreBusy || !phStreakData.restoration?.walletAddress}>{streakRestoreBusy ? "Verifying payment…" : pendingStreakRestoreTxHash ? "Retry payment verification" : `Pay ${Number(phStreakData.restoration?.fee || 0).toFixed(2)} USDT & Restore Streak`}</button>
+                    </>}
+                    {streakRestoreMessage && <p className="pg-ph-streak-message" role="status">{streakRestoreMessage}</p>}
+                  </div>
+                </div>
+              </div>
+            )}
             {showFullStreakProgress && (
               <div className="pg-streak-modal-backdrop" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget) setShowFullStreakProgress(false); }}>
                 <HaloShell halo="imperial-dual" className="pg-rn-modal-host" innerClassName="pg-rn-modal-inner" role="dialog" aria-modal="true" aria-labelledby="pg-streak-modal-title">
@@ -1667,13 +1977,13 @@ export default function Dashboard({ user, onLogout }) {
 
                   <div className="inset-panel between">
                     <div style={{ flex: 1, minWidth: 220 }}>
-                      <p className="pg-eyebrow">FIXED STREAK PH REQUEST</p>
+                      <p className="pg-eyebrow">DAILY PH COMMITMENT</p>
                       <strong style={{ fontSize: "1.02rem" }}>
                         {phStreakData.streak ? `Committed count: ${Number(phStreakData.streak.daily_ph_commitment)} PH` : "PH streak commitment required"}
                       </strong>
                       <p className="pg-subheading">
                         {phStreakData.streak
-                          ? "The request count is locked to your original streak commitment. PINs are consumed individually when each PH request is created."
+                          ? "Your current total commitment must be submitted each IST day. Each PIN is reserved for one PH request."
                           : "Set your daily PH commitment in the PH Streak section above before requesting PH."}
                       </p>
                     </div>
@@ -1896,7 +2206,7 @@ export default function Dashboard({ user, onLogout }) {
                                     </a>
                                   ) : (
                                     <span style={{ color: "var(--text-muted)", fontSize: "0.74rem" }}>
-                                      {row.metadata?.practiceMode ? "Practice · no on-chain hash" : "Not available"}
+                                      {row.metadata?.practiceMode ? "No transaction hash" : "Not available"}
                                     </span>
                                   )}
                                 </td>
@@ -2490,7 +2800,7 @@ export default function Dashboard({ user, onLogout }) {
                 <h2 className="pg-rn-h2">Buy PINs</h2>
                 <p className="pg-subheading">Purchase PINs for your account.</p>
               </div>
-              <span className="pg-demo-tag">PRACTICE MODE</span>
+              <span className="pg-demo-tag">BNB TESTNET · USDT</span>
             </div>
 
             <div className="pg-rn-grid-2">
@@ -2540,13 +2850,13 @@ export default function Dashboard({ user, onLogout }) {
                 <button
                   type="button"
                   className="pg-gold-button"
-                  onClick={async () => { setPinMessage(""); if (await ensureWalletReadyForAction()) setPinConfirmOpen(true); }}
+                  onClick={async () => { setPinMessage(""); if (await ensureWalletReadyForAction()) { setPinPaymentOrder(null); setPinConfirmOpen(true); } }}
                   disabled={pinQuantity < 1 || pinQuantity > 5000}
                 >
-                  Continue to payment <Icon name="arrow" size={16} />
+                  Purchase PIN <Icon name="arrow" size={16} />
                 </button>
               </div>
-              <p className="pg-notice"><Icon name="shield" size={16} /> Practice simulator only. No wallet payment or real USDT transfer is performed.</p>
+              <p className="pg-notice"><Icon name="shield" size={16} /> Secure testnet checkout. PINs are credited only after the on-chain USDT transfer is verified.</p>
             </div>
 
             {pinMessage && <p className="pg-wallet-message" role="status">{pinMessage}</p>}
@@ -2593,42 +2903,6 @@ export default function Dashboard({ user, onLogout }) {
               <p className="pg-subheading" style={{ margin: 0 }}>Only unused PINs can be transferred. Requested, consumed or burned PINs cannot be transferred.</p>
               {pinTransferMessage && <p className="pg-wallet-message" role="status">{pinTransferMessage}</p>}
 
-              <h3 className="pg-rn-h3" style={{ marginTop: 6 }}>PIN Transfer History</h3>
-              {pinTransfers.length ? (
-                <div className="table-scroll pg-pin-transfer-history-wrap">
-                  <table className="pg-table pg-pin-transfer-history">
-                    <thead>
-                      <tr>
-                        <th>Sr. No.</th>
-                        <th>Transfer ID</th>
-                        <th>Direction</th>
-                        <th>To / From User ID</th>
-                        <th>Name</th>
-                        <th>Quantity</th>
-                        <th>Date &amp; Time</th>
-                        <th>Status</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {pagedPinTransfers.map((row, index) => (
-                        <tr key={row.id || `${row.transfer_id}-${index}`}>
-                          <td>{(pinTransferPage - 1) * PAGE_SIZE + index + 1}</td>
-                          <td className="mono">{row.transfer_id || row.id || "—"}</td>
-                          <td>{row.direction}</td>
-                          <td className="mono">{row.counterparty_user_id || "—"}</td>
-                          <td>{row.counterparty_name || "Member"}</td>
-                          <td>{row.quantity}</td>
-                          <td>{formatPHDate(row.transferred_at)}</td>
-                          <td><span className="pg-pin-transfer-status">{row.status}</span></td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              ) : (
-                <p className="pg-subheading">No PIN transfers yet.</p>
-              )}
-              <Pagination page={pinTransferPage} total={pinTransfers.length} onChange={setPinTransferPage} />
             </div>
 
             <div>
@@ -2647,7 +2921,7 @@ export default function Dashboard({ user, onLogout }) {
                         <th>Quantity</th>
                         <th>Value</th>
                         <th>Date &amp; Time</th>
-                        <th>Hash / Practice Reference</th>
+                        <th>Transaction Hash</th>
                         <th>Status</th>
                       </tr>
                     </thead>
@@ -2708,38 +2982,51 @@ export default function Dashboard({ user, onLogout }) {
               )}
             </div>
 
-            {pinConfirmOpen && (
-              <div className="pg-modal-backdrop" onClick={() => setPinConfirmOpen(false)}>
-                <HaloShell halo="imperial-dual" className="pg-rn-modal-host" innerClassName="pg-rn-modal-inner" role="dialog" aria-modal="true" aria-labelledby="pg-pin-confirm-title" onClick={(e) => e.stopPropagation()}>
+            {pinConfirmOpen && createPortal((
+              <div className="pg-modal-backdrop pg-pin-purchase-backdrop" onClick={() => { if (!pinPaymentBusy) setPinConfirmOpen(false); }}>
+                <HaloShell halo="imperial-dual" className="pg-rn-modal-host pg-pin-purchase-dialog" innerClassName="pg-rn-modal-inner" role="dialog" aria-modal="true" aria-labelledby="pg-pin-confirm-title" onClick={(e) => e.stopPropagation()}>
                   <div>
                     <p className="pg-eyebrow">ORDER SUMMARY</p>
-                    <h2 id="pg-pin-confirm-title" className="pg-rn-h2">Confirm PIN purchase</h2>
+                    <h2 id="pg-pin-confirm-title" className="pg-rn-h2">Confirm PIN Purchase</h2>
                   </div>
-                  <div className="pg-modal-line"><span>Quantity</span><strong>{pinQuantity} PIN{pinQuantity > 1 ? "s" : ""}</strong></div>
-                  <div className="pg-modal-line"><span>Price per PIN</span><strong>{pinPrice.toFixed(2)} USDT</strong></div>
-                  <div className="pg-modal-line pg-modal-total"><span>Total</span><strong>{money(pinTotal)}</strong></div>
-                  <p className="pg-subheading" style={{ margin: 0 }}>Practice-mode order only. This records PINs in the local simulator; it does not send or verify real USDT.</p>
+                  <div className="pg-modal-line"><span>Quantity</span><strong>{pinPaymentOrder?.quantity ?? pinQuantity} PIN{(pinPaymentOrder?.quantity ?? pinQuantity) > 1 ? "s" : ""}</strong></div>
+                  <div className="pg-modal-line"><span>Price per PIN</span><strong>{Number(pinPaymentOrder?.unitPrice ?? pinPrice).toFixed(2)} USDT</strong></div>
+                  <div className="pg-modal-line pg-modal-total"><span>Total</span><strong>{money(pinPaymentOrder?.totalAmount ?? pinTotal)}</strong></div>
+                  <div className="pg-pin-balance-card">
+                    <div>
+                      <p className="pg-eyebrow">AVAILABLE USDT BALANCE</p>
+                      <strong>{Number(mockUsdtBalance || 0).toFixed(2)} USDT</strong>
+                    </div>
+                    <span className={Number(mockUsdtBalance || 0) >= Number(pinPaymentOrder?.totalAmount ?? pinTotal) ? "pg-pin-balance-ready" : "pg-pin-balance-low"}>
+                      {Number(mockUsdtBalance || 0) >= Number(pinPaymentOrder?.totalAmount ?? pinTotal) ? "Sufficient balance" : "Insufficient balance"}
+                    </span>
+                  </div>
+                  <p className="pg-subheading pg-pin-checkout-note">Confirm your order to open your connected wallet. Review the transaction amount and approve the USDT transfer in your wallet. PINs are credited after on-chain verification.</p>
+                  {pinMessage && <p className="pg-wallet-message" role="status">{pinMessage}</p>}
                   <div className="pg-modal-actions">
-                    <button type="button" className="pg-secondary-button" onClick={() => setPinConfirmOpen(false)}>Cancel</button>
-                    <button type="button" className="pg-gold-button" onClick={buyDemoPins}>Create practice order</button>
+                    <button type="button" className="pg-secondary-button" onClick={() => { if (!pinPaymentBusy && !pinPaymentOrder?.txHash) { setPinConfirmOpen(false); setPinPaymentOrder(null); setPinMessage(""); } }} disabled={pinPaymentBusy || Boolean(pinPaymentOrder?.txHash)}>Cancel</button>
+                    <button type="button" className="pg-gold-button" onClick={pinPaymentOrder ? payForPinOrder : preparePinPurchase} disabled={pinPaymentBusy || (Number(mockUsdtBalance || 0) < Number(pinPaymentOrder?.totalAmount ?? pinTotal) && !pinPaymentOrder?.txHash)}>
+                      {pinPaymentBusy ? "Processing…" : pinPaymentOrder?.txHash ? "Retry Payment Verification" : "Confirm Purchase"}
+                    </button>
                   </div>
                 </HaloShell>
               </div>
-            )}
+            ), document.querySelector(".pg-shell") || document.body)}
 
             {pinPurchaseSuccess && (
               <div className="pg-modal-backdrop" onClick={() => setPinPurchaseSuccess(null)}>
                 <HaloShell halo="imperial-dual" className="pg-rn-modal-host" innerClassName="pg-rn-modal-inner pg-rn-modal-center" role="dialog" aria-modal="true" aria-labelledby="pg-pin-success-title" onClick={(e) => e.stopPropagation()}>
                   <div className="pg-success-mark"><Icon name="check" size={34} /></div>
-                  <p className="pg-eyebrow" style={{ margin: 0 }}>PIN SHOP · PRACTICE ORDER</p>
+                  <p className="pg-eyebrow" style={{ margin: 0 }}>PIN SHOP · PAYMENT CONFIRMED</p>
                   <h2 id="pg-pin-success-title" className="pg-rn-h2">PIN Successfully Purchased!</h2>
-                  <p className="pg-subheading">Your practice order has been recorded successfully.</p>
+                  <p className="pg-subheading">Your USDT payment has been verified and your PINs are now available.</p>
                   <div className="pg-success-details">
                     <span>Quantity <b>{pinPurchaseSuccess.quantity} PIN(s)</b></span>
                     <span>Order value <b>{money(pinPurchaseSuccess.totalAmount)}</b></span>
-                    <span>Reference <b>{pinPurchaseSuccess.reference}</b></span>
+                    <span>Order reference <b>{pinPurchaseSuccess.reference}</b></span>
+                    <span>Transaction <b className="mono">{shortAddress(pinPurchaseSuccess.transactionHash)}</b></span>
                   </div>
-                  <span className="pg-success-practice-tag">SIMULATOR MODE · NO REAL USDT TRANSFER</span>
+                  <span className="pg-success-practice-tag">ON-CHAIN PAYMENT VERIFIED · BNB TESTNET</span>
                   <button type="button" className="pg-gold-button" onClick={() => setPinPurchaseSuccess(null)}>Continue</button>
                 </HaloShell>
               </div>
@@ -2800,7 +3087,7 @@ export default function Dashboard({ user, onLogout }) {
               <div>
                 <p className="pg-eyebrow">PEERGOLD PIN LEDGER</p>
                 <h2 className="pg-rn-h2">Pin Wallet</h2>
-                <p className="pg-subheading">A complete record of PIN purchases, transfers, receipts and PH usage.</p>
+                <p className="pg-subheading">A clear record of PIN purchases, received PINs and PH usage.</p>
               </div>
               <div className="row">
                 <span className="pg-demo-tag">LIVE DATABASE RECORDS</span>
@@ -2843,7 +3130,7 @@ export default function Dashboard({ user, onLogout }) {
                 </div>
                 <span className="badge b-warn">{purchaseHistory.length} ORDERS</span>
               </div>
-              {purchaseHistory.length ? (
+              {
                 <div className="table-scroll pg-pin-wallet-table-wrap">
                   <table className="pg-table pg-pin-wallet-table">
                     <thead>
@@ -2873,52 +3160,12 @@ export default function Dashboard({ user, onLogout }) {
                           <td><span className="pg-pin-transfer-status">{row.status}</span></td>
                         </tr>
                       ))}
+                    {!purchaseHistory.length && <tr className="pg-history-empty-row"><td colSpan={7}>No history records yet.</td></tr>}
                     </tbody>
                   </table>
                 </div>
-              ) : <p className="pg-subheading">No purchase orders recorded yet.</p>}
+              }
               <Pagination page={pinPurchasePage} total={purchaseHistory.length} onChange={setPinPurchasePage} />
-            </div>
-
-            <div>
-              <div style={{ marginBottom: 8 }}>
-                <p className="pg-eyebrow">PIN OWNERSHIP MOVEMENT</p>
-                <h3 className="pg-rn-h3">PIN Transfer History</h3>
-                <p className="pg-subheading">Sent and received records share the same transfer reference.</p>
-              </div>
-              {pinTransfers.length ? (
-                <div className="table-scroll pg-pin-wallet-table-wrap">
-                  <table className="pg-table pg-pin-wallet-table">
-                    <thead>
-                      <tr>
-                        <th>Sr. No.</th>
-                        <th>Transfer ID</th>
-                        <th>Direction</th>
-                        <th>To / From User ID</th>
-                        <th>Name</th>
-                        <th>Quantity</th>
-                        <th>Date &amp; Time</th>
-                        <th>Status</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {pagedPinTransfers.map((row, i) => (
-                        <tr key={`${row.transfer_id || row.id}-${row.direction}`}>
-                          <td>{(pinTransferPage - 1) * PAGE_SIZE + i + 1}</td>
-                          <td className="mono">{row.transfer_id || row.id}</td>
-                          <td>{row.direction}</td>
-                          <td className="mono">{row.counterparty_user_id || "—"}</td>
-                          <td>{row.counterparty_name || "Member"}</td>
-                          <td>{row.quantity}</td>
-                          <td>{formatPHDate(row.transferred_at)}</td>
-                          <td><span className="pg-pin-transfer-status">{row.status}</span></td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              ) : <p className="pg-subheading">No PIN transfers yet.</p>}
-              <Pagination page={pinTransferPage} total={pinTransfers.length} onChange={setPinTransferPage} />
             </div>
 
             <div>
@@ -2927,7 +3174,7 @@ export default function Dashboard({ user, onLogout }) {
                 <h3 className="pg-rn-h3">PINs Used for PH</h3>
                 <p className="pg-subheading">Each allocated PIN is linked to its own PH request and cannot be reused.</p>
               </div>
-              {pinUseHistory.length ? (
+              {
                 <div className="table-scroll pg-pin-wallet-table-wrap">
                   <table className="pg-table pg-pin-wallet-table">
                     <thead>
@@ -2953,10 +3200,11 @@ export default function Dashboard({ user, onLogout }) {
                           </td>
                         </tr>
                       ))}
+                    {!pinUseHistory.length && <tr className="pg-history-empty-row"><td colSpan={5}>No history records yet.</td></tr>}
                     </tbody>
                   </table>
                 </div>
-              ) : <p className="pg-subheading">No PINs have been allocated to PH yet.</p>}
+              }
               <Pagination page={pinUsePage} total={pinUseHistory.length} onChange={setPinUsePage} />
             </div>
 
@@ -2966,7 +3214,7 @@ export default function Dashboard({ user, onLogout }) {
                 <h3 className="pg-rn-h3">Received PIN History</h3>
                 <p className="pg-subheading">PINs credited to your wallet by other PEERGOLD members.</p>
               </div>
-              {receivedPinTransfers.length ? (
+              {
                 <div className="table-scroll pg-pin-wallet-table-wrap">
                   <table className="pg-table pg-pin-wallet-table">
                     <thead>
@@ -2990,15 +3238,16 @@ export default function Dashboard({ user, onLogout }) {
                           <td className="mono">{row.transfer_id || row.id}</td>
                         </tr>
                       ))}
+                    {!receivedPinTransfers.length && <tr className="pg-history-empty-row"><td colSpan={6}>No history records yet.</td></tr>}
                     </tbody>
                   </table>
                 </div>
-              ) : <p className="pg-subheading">No incoming PIN transfers yet.</p>}
+              }
               <Pagination page={pinReceivedPage} total={receivedPinTransfers.length} onChange={setPinReceivedPage} />
             </div>
 
             <p className="pg-notice">
-              <Icon name="shield" size={17} /> Available balance is calculated from individual PIN records. Practice purchase references are not blockchain transaction hashes.
+              <Icon name="shield" size={17} /> Available PIN balance is calculated from your individual PIN records. Purchase payments are verified on BNB Testnet before PINs are issued.
             </p>
           </HaloShell>
         )}

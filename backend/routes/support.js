@@ -104,20 +104,38 @@ member.post('/tickets', ticketLimiter, async(req,res,next)=>{
   } catch(e){await client.query('ROLLBACK').catch(()=>{});next(e);} finally{client.release();}
 });
 member.post('/tickets/:id/wallet-challenge', walletProofLimiter, async(req,res,next)=>{
+  const client=await pool.connect();
   try {
     const address=walletAddress(req.body?.address);
-    const ticket=await pool.query(`SELECT t.id,t.ticket_code,t.member_id,t.proposed_wallet_address,t.status,t.approved_by,m.email FROM support_tickets t JOIN members m ON m.id=t.member_id WHERE t.id=$1::uuid AND t.member_id=$2::uuid AND t.category='WALLET_CHANGE'`,[req.params.id,req.auth.sub]);
+    await client.query('BEGIN');
+    const ticket=await client.query(`SELECT t.id,t.ticket_code,t.member_id,t.proposed_wallet_address,t.status,t.approved_by,
+        m.email,m.verified_wallet_address
+      FROM support_tickets t JOIN members m ON m.id=t.member_id
+      WHERE t.id=$1::uuid AND t.member_id=$2::uuid AND t.category='WALLET_CHANGE'
+      FOR UPDATE OF t,m`,[req.params.id,req.auth.sub]);
     if(!ticket.rowCount) throw fail('Wallet-change ticket not found.',404);
     const row=ticket.rows[0];
-    if(row.status!=='AWAITING_NEW_WALLET_VERIFICATION' || address!==String(row.proposed_wallet_address).toLowerCase()) throw fail('The connected wallet does not match this ticket or the ticket is no longer awaiting verification.',409);
+    if(row.status!=='AWAITING_NEW_WALLET_VERIFICATION' || !row.approved_by ||
+       address!==String(row.proposed_wallet_address).toLowerCase()) {
+      throw fail('The connected wallet does not match this approved ticket or the ticket is no longer awaiting verification.',409);
+    }
+    const mapped=String(row.verified_wallet_address||'').toLowerCase();
+    if(mapped && mapped!==address) {
+      throw fail('A different wallet is currently mapped to this PEERGOLD account. Contact support before continuing.',409);
+    }
     const id=crypto.randomUUID(), nonce=crypto.randomBytes(24).toString('hex'), expires=new Date(Date.now()+5*60*1000);
     const origin=String(req.headers.origin||process.env.APP_ORIGIN||'PEERGOLD').replace(/[\r\n]/g,'');
     const message=['PEERGOLD Wallet Change Ownership Verification','',`Ticket: ${row.ticket_code}`,`Account: ${req.auth.sub}`,`Wallet: ${address}`,'Chain ID: 97',`Challenge: ${id}`,`Nonce: ${nonce}`,`Expires At: ${expires.toISOString()}`,`Origin: ${origin}`,'','Sign this message only to prove control of the proposed replacement wallet. It does not authorize a transfer.'].join('\n');
-    await pool.query(`INSERT INTO support_wallet_change_challenges(id,ticket_id,member_id,wallet_address,message,expires_at) VALUES($1::uuid,$2::uuid,$3::uuid,$4,$5,$6)`,[id,row.id,req.auth.sub,address,message,expires]);
-    await pool.query(`INSERT INTO wallet_change_events(ticket_id,actor_type,actor_id,event_key,event_note,metadata) VALUES($1::uuid,'MEMBER',$2::uuid,'NEW_WALLET_CONNECTED','Member connected the exact admin-approved replacement wallet',$3::jsonb)`,[row.id,req.auth.sub,JSON.stringify({walletAddress:address,challengeId:id})]);
+    await client.query(`INSERT INTO support_wallet_change_challenges(id,ticket_id,member_id,wallet_address,message,expires_at) VALUES($1::uuid,$2::uuid,$3::uuid,$4,$5,$6)`,[id,row.id,req.auth.sub,address,message,expires]);
+    await client.query(`INSERT INTO wallet_change_events(ticket_id,actor_type,actor_id,event_key,event_note,metadata)
+      VALUES($1::uuid,'MEMBER',$2::uuid,'NEW_WALLET_CONNECTED','Member connected the exact admin-approved replacement wallet',$3::jsonb)`,
+      [row.id,req.auth.sub,JSON.stringify({walletAddress:address,challengeId:id,mappingAlreadyMatchesProposed:!!mapped})]);
+    await client.query('COMMIT');
     res.status(201).json({success:true,challengeId:id,message,expiresAt:expires});
-  } catch(e){next(e);}
+  } catch(e){await client.query('ROLLBACK').catch(()=>{});next(e);}
+  finally{client.release();}
 });
+
 member.post('/tickets/:id/wallet-verify', walletProofLimiter, async(req,res,next)=>{
   const client=await pool.connect();
   try {
@@ -135,12 +153,24 @@ member.post('/tickets/:id/wallet-verify', walletProofLimiter, async(req,res,next
     await client.query(`INSERT INTO wallet_change_events(ticket_id,actor_type,actor_id,event_key,event_note,metadata) VALUES($1::uuid,'MEMBER',$2::uuid,'CHALLENGE_SIGNED','Member signed the one-time replacement-wallet ownership challenge',$3::jsonb)`,[req.params.id,req.auth.sub,JSON.stringify({challengeId,walletAddress:c.wallet_address})]);
     const dup=await client.query('SELECT id FROM members WHERE LOWER(verified_wallet_address)=LOWER($1) AND id<>$2::uuid LIMIT 1',[c.wallet_address,req.auth.sub]);
     if(dup.rowCount)throw fail('The replacement wallet is already assigned to another member.',409);
+    // Admin approval clears the old wallet mapping. A previous generic wallet
+    // link may already have written the exact proposed address, so accept only
+    // NULL or that exact address here. The dedicated ticket signature above is
+    // still mandatory before the migration audit and ticket can be completed.
+    if(!c.approved_by || c.status!=='AWAITING_NEW_WALLET_VERIFICATION') {
+      throw fail('This wallet replacement has not been approved for verification.',409);
+    }
     const member=await client.query("SELECT verified_wallet_address,peergold_account_address FROM members WHERE id=$1::uuid AND status='active' FOR UPDATE",[req.auth.sub]);
-    if(!member.rowCount||String(member.rows[0].verified_wallet_address||'').toLowerCase()!==String(c.old_wallet_address||'').toLowerCase())throw fail('The original wallet mapping changed during review. Contact an administrator.',409);
+    if(!member.rowCount) throw fail('Active member account was not found.',404);
+    const currentMapping=String(member.rows[0].verified_wallet_address||'').toLowerCase();
+    const approvedMapping=String(c.wallet_address||'').toLowerCase();
+    if(currentMapping && currentMapping!==approvedMapping) {
+      throw fail('A different wallet is currently mapped to this PEERGOLD account. Contact an administrator before completing the migration.',409);
+    }
     await client.query('UPDATE support_wallet_change_challenges SET consumed_at=NOW() WHERE id=$1::uuid',[challengeId]);
     await client.query(`INSERT INTO wallet_migration_audit(ticket_id,member_id,old_wallet_address,new_wallet_address,previous_peergold_account_address,approved_by,details)
       VALUES($1::uuid,$2::uuid,$3,$4,$5,$6,$7::jsonb)`,
-      [req.params.id,req.auth.sub,c.old_wallet_address,c.wallet_address,member.rows[0].peergold_account_address||null,c.approved_by||'admin-approved',JSON.stringify({verifiedByMember:true,challengeId})]);
+      [req.params.id,req.auth.sub,c.old_wallet_address,c.wallet_address,member.rows[0].peergold_account_address||null,c.approved_by||'admin-approved',JSON.stringify({verifiedByMember:true,challengeId,mappingAlreadyMatchedProposed:!!currentMapping})]);
     await client.query(`UPDATE members SET verified_wallet_address=$1,peergold_account_address=NULL,updated_at=NOW() WHERE id=$2::uuid`,[c.wallet_address,req.auth.sub]);
     await client.query(`UPDATE support_tickets SET status='CLOSED',workflow_state='COMPLETED',new_wallet_verified_at=NOW(),wallet_verified_at=NOW(),closed_at=NOW(),closed_by='SYSTEM',updated_at=NOW() WHERE id=$1::uuid`,[req.params.id]);
     await client.query(`INSERT INTO wallet_change_events(ticket_id,actor_type,actor_id,event_key,event_note,metadata)
