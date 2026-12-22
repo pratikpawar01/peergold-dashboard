@@ -931,7 +931,10 @@ export default function Dashboard({ user, onLogout }) {
       // PENDING is plainly unpaid. PAYMENT_AUTHORIZING is eligible only for the
       // backend's nonce-based recovery; it is never cancelled by the browser.
       if (!['PENDING', 'PAYMENT_AUTHORIZING'].includes(orderStatus)) {
-        throw new Error("This PIN order has a submitted or protected payment state. Do not pay again; retry transaction verification or contact support for reconciliation.");
+        if (txHash || ['PAYMENT_SUBMITTED', 'COMPLETED'].includes(orderStatus)) {
+          throw new Error("This PIN order has a submitted payment. Do not pay again; retry transaction verification or contact support for reconciliation.");
+        }
+        throw new Error("The server did not confirm this PIN order as unpaid. No payment was sent. Close this checkout and prepare a fresh order.");
       }
       setPinMessage(orderStatus === 'PAYMENT_AUTHORIZING'
         ? "Checking whether the previous wallet authorization was unused before refreshing this order…"
@@ -1055,7 +1058,21 @@ export default function Dashboard({ user, onLogout }) {
     setPinMessage("");
     try {
       const savedHash = orderOverride.txHash || (() => { try { return sessionStorage.getItem(`pg-pin-purchase:${orderOverride.orderId}`) || ""; } catch { return ""; } })();
-      await submitPinOrderPayment({ ...orderOverride, txHash: savedHash });
+
+      // Re-read the order from the backend immediately before payment. The modal
+      // state can outlive an order refresh/cancel and must never be authoritative
+      // for payment status, chain, token, recipient, or amount.
+      const liveOrder = await apiRequest("/member/pins/pending", { cache: "no-store" });
+      if (!liveOrder?.orderId || String(liveOrder.orderId) !== String(orderOverride.orderId)) {
+        throw new Error("This PIN checkout is no longer the active order on the server. No payment was sent. Close this window and prepare a fresh PIN order.");
+      }
+      const canonicalOrder = {
+        ...orderOverride,
+        ...liveOrder,
+        txHash: liveOrder.txHash || savedHash || ""
+      };
+      setPinPaymentOrder(canonicalOrder);
+      await submitPinOrderPayment(canonicalOrder);
     } catch (error) {
       setPinMessage(isExplicitWalletRejection(error)
         ? "Wallet payment was cancelled. If the backend confirmed cancellation, you can start a new PIN purchase."
