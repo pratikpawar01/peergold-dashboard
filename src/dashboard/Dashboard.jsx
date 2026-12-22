@@ -587,6 +587,23 @@ export default function Dashboard({ user, onLogout }) {
   };
   const walletConnected = Boolean(walletAddress);
   const openWalletPicker = () => openWalletModal({ view: "Connect", namespace: "eip155" });
+  const handleWalletGuardAction = () => {
+    if (isWalletConnected) {
+      // Reuse the wallet control's own context-aware behavior: it opens
+      // ownership verification for an unlinked wallet, or the wallet selector
+      // when a different wallet is connected.
+      document.querySelector(".pg-wallet-connect")?.click();
+      return;
+    }
+    openWalletPicker();
+  };
+  const walletGuardActionLabel = !isWalletConnected
+    ? "Connect Wallet"
+    : !walletAddress
+      ? "Verify Wallet"
+      : String(connectedWalletAddress || "").toLowerCase() !== String(walletAddress || "").toLowerCase()
+        ? "Switch to Linked Wallet"
+        : "Review Wallet";
 
   const ensureWalletReadyForAction = async () => {
     setWalletGuardMessage("");
@@ -612,10 +629,9 @@ export default function Dashboard({ user, onLogout }) {
       setWalletGuardMessage("This wallet is not linked with your PEERGOLD account. Please switch to your linked wallet.");
       return false;
     }
-    if (!sessionStorage.getItem("peergold-wallet-session")) {
-      setWalletGuardMessage("Your wallet needs authorization. Please verify your linked wallet to continue.");
-      return false;
-    }
+    // Wallet ownership is permanently verified by the backend against the
+    // authenticated member and the live connected address. Do not require the
+    // obsolete short-lived peergold-wallet-session browser key here.
     return true;
   };
 
@@ -1959,7 +1975,7 @@ export default function Dashboard({ user, onLogout }) {
             <strong>{walletGuardMessage}</strong>
             <span>Wallet security is required before PIN purchases and PH actions can continue.</span>
           </div>
-          <button type="button" onClick={openWalletPicker}>{isWalletConnected ? "Switch Wallet" : "Connect Wallet"}</button>
+          <button type="button" onClick={handleWalletGuardAction}>{walletGuardActionLabel}</button>
           <button type="button" className="pg-wallet-action-alert-close" aria-label="Dismiss wallet message" onClick={() => setWalletGuardMessage("")}>×</button>
         </div>
       )}
@@ -3553,7 +3569,7 @@ export default function Dashboard({ user, onLogout }) {
                   {pinMessage && <p className="pg-wallet-message" role="status">{pinMessage}</p>}
                   <div className="pg-modal-actions">
                     <button type="button" className="pg-secondary-button" onClick={cancelPinPurchase} disabled={pinPaymentBusy || Boolean(pinPaymentOrder?.txHash)}>Cancel</button>
-                    <button type="button" className="pg-gold-button" onClick={payForPinOrder} disabled={pinPaymentBusy || ((pinPaymentOrder?.status === "PAYMENT_AUTHORIZING" || pinPaymentOrder?.status === "PAYMENT_SUBMITTED") && !pinPaymentOrder?.txHash) || (Number(mockUsdtBalance || 0) < Number(pinPaymentOrder?.totalAmount ?? pinTotal) && !pinPaymentOrder?.txHash)}>
+                    <button type="button" className="pg-gold-button" onClick={() => payForPinOrder()} disabled={pinPaymentBusy || ((pinPaymentOrder?.status === "PAYMENT_AUTHORIZING" || pinPaymentOrder?.status === "PAYMENT_SUBMITTED") && !pinPaymentOrder?.txHash) || (Number(mockUsdtBalance || 0) < Number(pinPaymentOrder?.totalAmount ?? pinTotal) && !pinPaymentOrder?.txHash)}>
                       {pinPaymentBusy ? "Processing…" : pinPaymentOrder?.txHash ? "Retry Payment Verification" : "Confirm Purchase"}
                     </button>
                   </div>

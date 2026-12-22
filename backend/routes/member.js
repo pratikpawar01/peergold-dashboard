@@ -1221,8 +1221,9 @@ router.post('/pins/confirm', async(req,res,next)=>{
       VALUES($1,$2,'PIN_PURCHASE',$3,'COMPLETED',$4::jsonb)
       ON CONFLICT(id) DO UPDATE SET status='COMPLETED',metadata=transactions.metadata || EXCLUDED.metadata`,
       [orderId,req.auth.sub,Number(order.total_amount),JSON.stringify({purchaseOrderId:orderId,quantity:Number(order.quantity),transactionHash:verified.transactionHash})]);
+    const wallet=await client.query("SELECT COUNT(*)::int AS available FROM pin_purchases WHERE member_id=$1::uuid AND status='AVAILABLE'",[req.auth.sub]);
     await client.query('COMMIT');
-    res.json({success:true,orderId,transactionHash:verified.transactionHash,quantity:Number(order.quantity),totalAmount:Number(order.total_amount),created,availablePinCount:created.length,message:`Payment verified. ${created.length} PIN(s) have been added to your PIN Wallet.`});
+    res.json({success:true,orderId,transactionHash:verified.transactionHash,quantity:Number(order.quantity),totalAmount:Number(order.total_amount),created,availablePinCount:Number(wallet.rows[0]?.available||0),message:`Payment verified. ${created.length} PIN(s) have been added to your PIN Wallet.`});
   }catch(error){if(client) try{await client.query('ROLLBACK')}catch(_){} if(error.code==='23505') return res.status(409).json({success:false,message:'This transaction has already been used for another purchase.'}); next(error);}
   finally{if(client)client.release();}
 });
