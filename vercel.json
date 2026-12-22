@@ -8,11 +8,5 @@
       "source": "/(.*)",
       "destination": "/index.html"
     }
-  ],
-  "crons": [
-    {
-      "path": "/api/cron/link-swap-expiry",
-      "schedule": "* * * * *"
-    }
   ]
 }
