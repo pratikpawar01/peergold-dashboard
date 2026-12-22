@@ -1,5 +1,6 @@
 const { pool } = require('../db');
 const linkAssignment = require('./linkAssignment');
+const { assertStreakMaintenanceOpen, getPhPaymentDeadline } = require('./phStreakDeadlines');
 
 const ACTIVE_LINK_STATUSES = ['PENDING', 'SLIP_UPLOADED'];
 const SWAPPABLE_SENDER_STATUSES = ['PENDING', 'SLIP_UPLOADED', 'EXPIRED', 'DISPUTED'];
@@ -43,6 +44,16 @@ async function audit(client, actor, action, linkId, details) {
      VALUES ($1,$2,$3,$4::jsonb)`,
     [actor, action, linkId || null, JSON.stringify(details || {})]
   );
+}
+
+async function assertPhBatchNotReserved(client, ph) {
+  if (!ph?.payment_batch_intent_id) return;
+  const result=await client.query(`SELECT status,expires_at FROM ph_payment_batch_intents WHERE id=$1 FOR UPDATE`,[ph.payment_batch_intent_id]);
+  const intent=result.rows[0];
+  if(intent && (intent.status==='SUBMITTED' || (intent.status==='PREPARED' && new Date(intent.expires_at).getTime()>Date.now()))) {
+    throw Object.assign(new Error('This PH request is reserved by an active Send All PH authorization. Wait for the wallet transaction to finish or the authorization to expire.'),{status:409});
+  }
+  await client.query(`UPDATE ph_requests SET payment_batch_intent_id=NULL WHERE id=$1 AND payment_batch_intent_id=$2`,[ph.id,ph.payment_batch_intent_id]);
 }
 async function hasEnough(client, available, needed) {
   const result = await client.query('SELECT $1::numeric >= $2::numeric AS enough', [available, needed]);
@@ -129,6 +140,8 @@ async function interceptLink({ phId, ghId, amount, adminEmail, reason = '', exte
     const ghResult = await client.query('SELECT * FROM gh_requests WHERE id=$1 FOR UPDATE', [ghId]);
     const ph = phResult.rows[0], gh = ghResult.rows[0];
     if (!ph) throw Object.assign(new Error('PH request not found.'), { status: 404 });
+    await assertPhBatchNotReserved(client,ph);
+    assertStreakMaintenanceOpen(ph);
     if (!gh) throw Object.assign(new Error('GH request not found.'), { status: 404 });
     if (!['Approved','Confirmed','PARTIALLY_MATCHED'].includes(ph.status) || !(await hasEnough(client, ph.unmatched_balance, matchAmount))) throw Object.assign(new Error('PH request is not eligible or has insufficient unmatched balance.'), { status: 409 });
     if (gh.status !== 'OPEN' || new Date(gh.eligible_at || 0).getTime() > Date.now() || !(await hasEnough(client, gh.unmatched_balance, matchAmount))) throw Object.assign(new Error('GH request is not open or has insufficient unmatched balance.'), { status: 409 });
@@ -163,19 +176,18 @@ async function interceptLink({ phId, ghId, amount, adminEmail, reason = '', exte
     await refreshPhStatus(client, phId); await refreshGhStatus(client, ghId);
     const inserted = await client.query(
       `INSERT INTO help_links(ph_id,gh_id,sender_id,receiver_id,system_wallet_profile_id,amount,status,expires_at)
-       VALUES($1,$2,$3,$4,$5,$6::numeric,'PENDING',NULL) RETURNING *`,
+       VALUES($1,$2,$3,$4,$5,$6::numeric,'PENDING',NOW()+INTERVAL '24 hours') RETURNING *`,
       [phId, ghId, ph.member_id, gh.member_id, gh.system_wallet_profile_id || null, matchAmount]
     );
-    // Start the member's 24-hour PH payment window only when the complete PH
-    // amount has been assigned and recipient details can be displayed.
+    // Start the PH payment grace deadline only when the full PH amount is
+    // assigned. Each GH link already has its own independent 24-hour expiry.
     const assigned = await client.query(`SELECT COALESCE(SUM(amount),0)::numeric AS total FROM help_links WHERE ph_id=$1 AND status IN ('PENDING','SLIP_UPLOADED','CONFIRMED')`, [phId]);
     if (Number(assigned.rows[0].total) >= Number(ph.amount)) {
-      await client.query(`UPDATE help_links SET expires_at=COALESCE(expires_at,NOW()+INTERVAL '24 hours')
-        WHERE ph_id=$1 AND status IN ('PENDING','SLIP_UPLOADED','CONFIRMED')`, [phId]);
+      const paymentDeadline = ph.ph_payment_deadline_at ? new Date(ph.ph_payment_deadline_at) : getPhPaymentDeadline(ph);
       await client.query(`UPDATE ph_requests SET recipient_details_visible_at=COALESCE(recipient_details_visible_at,NOW()),
-        ph_payment_deadline_at=COALESCE(ph_payment_deadline_at,NOW()+INTERVAL '24 hours'),
+        ph_payment_deadline_at=COALESCE(ph_payment_deadline_at,$2::timestamptz),
         status=CASE WHEN status IN ('Approved','PARTIALLY_MATCHED','Matched') THEN 'Awaiting PH Payment' ELSE status END
-        WHERE id=$1 AND payment_sent_at IS NULL AND expired_at IS NULL`, [phId]);
+        WHERE id=$1 AND payment_sent_at IS NULL AND expired_at IS NULL`, [phId, paymentDeadline]);
     }
     await audit(client, adminEmail, 'INTERCEPT_CREATE', inserted.rows[0].id, { phId, ghId, amount: matchAmount, reason: cleanReason });
     return { success: true, link: inserted.rows[0] };
@@ -198,7 +210,9 @@ async function swapReceiver({ linkId, newGhId, adminEmail, reason = '', extendHo
     const oldGh = gr.rows.find(x => x.id === link.gh_id), newGh = gr.rows.find(x => x.id === newGhId);
     if (!oldGh || !newGh) throw Object.assign(new Error('Old or replacement GH request not found.'), { status: 404 });
     if (newGh.status !== 'OPEN' || new Date(newGh.eligible_at || 0).getTime() > Date.now() || !(await hasEnough(client, newGh.unmatched_balance, link.amount))) throw Object.assign(new Error('Replacement GH request is not eligible or has insufficient balance.'), { status: 409 });
-    const senderPh = await client.query('SELECT metadata,created_at FROM ph_requests WHERE id=$1 FOR UPDATE', [link.ph_id]);
+    const senderPh = await client.query('SELECT * FROM ph_requests WHERE id=$1 FOR UPDATE', [link.ph_id]);
+    await assertPhBatchNotReserved(client,senderPh.rows[0]);
+    assertStreakMaintenanceOpen(senderPh.rows[0]);
     const senderCycle = String(senderPh.rows[0]?.metadata?.streakCycleStart || senderPh.rows[0]?.created_at || link.ph_id);
     const receiverExclusion = await client.query(
       'SELECT 1 FROM gh_assignment_exclusions WHERE gh_id=$1 AND ph_member_id=$2 AND ph_cycle_key=$3 LIMIT 1',
@@ -247,6 +261,9 @@ async function swapSender({ linkId, newPhId, adminEmail, blockOldSender = false,
     const pr = await client.query('SELECT * FROM ph_requests WHERE id = ANY($1::varchar[]) ORDER BY id FOR UPDATE', [ids]);
     const oldPh = pr.rows.find(x => x.id === old.ph_id), newPh = pr.rows.find(x => x.id === newPhId);
     if (!oldPh || !newPh) throw Object.assign(new Error('Old or replacement PH request not found.'), { status: 404 });
+    await assertPhBatchNotReserved(client,oldPh);
+    await assertPhBatchNotReserved(client,newPh);
+    assertStreakMaintenanceOpen(newPh);
     if (old.ph_id === newPhId) throw Object.assign(new Error('Choose a different PH request.'), { status: 400 });
     if (!['Approved','Confirmed','PARTIALLY_MATCHED'].includes(newPh.status) || !(await hasEnough(client, newPh.unmatched_balance, old.amount))) throw Object.assign(new Error('Replacement PH request is not eligible or has insufficient balance.'), { status: 409 });
     const newCycle = String(newPh.metadata?.streakCycleStart || newPh.created_at || newPh.id);
@@ -296,17 +313,16 @@ async function swapSender({ linkId, newPhId, adminEmail, blockOldSender = false,
     if (blockOldSender) await client.query("UPDATE members SET status='blocked',updated_at=NOW() WHERE id=$1", [old.sender_id]);
     const inserted = await client.query(
       `INSERT INTO help_links(ph_id,gh_id,sender_id,receiver_id,system_wallet_profile_id,amount,status,expires_at)
-       VALUES($1,$2,$3,$4,$5,$6::numeric,'PENDING',NULL) RETURNING *`,
+       VALUES($1,$2,$3,$4,$5,$6::numeric,'PENDING',NOW()+INTERVAL '24 hours') RETURNING *`,
       [newPh.id, old.gh_id, newPh.member_id, old.receiver_id, old.system_wallet_profile_id||null, old.amount]
     );
     const newAssigned = await client.query(`SELECT COALESCE(SUM(amount),0)::numeric AS total
       FROM help_links WHERE ph_id=$1 AND status IN ('PENDING','SLIP_UPLOADED','CONFIRMED')`, [newPh.id]);
     if (Number(newAssigned.rows[0].total) >= Number(newPh.amount)) {
-      await client.query(`UPDATE help_links SET expires_at=COALESCE(expires_at,NOW()+INTERVAL '24 hours')
-        WHERE ph_id=$1 AND status IN ('PENDING','SLIP_UPLOADED','CONFIRMED')`, [newPh.id]);
+      const paymentDeadline = newPh.ph_payment_deadline_at ? new Date(newPh.ph_payment_deadline_at) : getPhPaymentDeadline(newPh);
       await client.query(`UPDATE ph_requests SET recipient_details_visible_at=COALESCE(recipient_details_visible_at,NOW()),
-        ph_payment_deadline_at=COALESCE(ph_payment_deadline_at,NOW()+INTERVAL '24 hours'),
-        status='Awaiting PH Payment' WHERE id=$1 AND payment_sent_at IS NULL AND expired_at IS NULL`, [newPh.id]);
+        ph_payment_deadline_at=COALESCE(ph_payment_deadline_at,$2::timestamptz),
+        status='Awaiting PH Payment' WHERE id=$1 AND payment_sent_at IS NULL AND expired_at IS NULL`, [newPh.id, paymentDeadline]);
     }
     await audit(client, adminEmail, 'SENDER_SWAP', old.id, { replacementLinkId: inserted.rows[0].id, oldPhId: old.ph_id, newPhId, oldSenderId: old.sender_id, newSenderId: newPh.member_id, blockOldSender, reason: cleanReason });
     return { success: true, oldLinkId: old.id, newLink: inserted.rows[0] };
@@ -315,19 +331,27 @@ async function swapSender({ linkId, newPhId, adminEmail, blockOldSender = false,
 
 async function sweepExpiredLinks({ limit = 100, adminEmail = 'system' } = {}) {
   const safeLimit = Math.min(Math.max(Number(limit) || 100, 1), 500);
-  return withTransaction(async (client) => {
-    // First expire individual assigned links whose own deadline or parent PH
-    // payment deadline has elapsed. SKIP LOCKED makes concurrent invocations safe.
+  const result = await withTransaction(async (client) => {
+    // expires_at is the independent 24-hour GH assignment validity window.
+    // ph_payment_deadline_at is the separate daily-streak + 24-hour PH grace deadline.
     const expired = await client.query(
       `SELECT l.*, p.ph_payment_deadline_at, p.payment_sent_at, p.payment_tx_hash,
-              (p.ph_payment_deadline_at IS NOT NULL AND p.ph_payment_deadline_at <= NOW()) AS ph_window_expired
+              ((p.ph_payment_deadline_at IS NOT NULL AND p.ph_payment_deadline_at <= NOW()) OR
+               (p.metadata->>'streakCycleStart' IS NOT NULL AND
+                (p.metadata->>'streakCycleStart')::timestamptz + INTERVAL '48 hours' <= NOW())) AS ph_window_expired
        FROM help_links l
        JOIN ph_requests p ON p.id=l.ph_id
        WHERE l.status IN ('PENDING','SLIP_UPLOADED')
          AND (l.expires_at <= NOW()
-              OR (p.ph_payment_deadline_at IS NOT NULL AND p.ph_payment_deadline_at <= NOW()))
+              OR (p.ph_payment_deadline_at IS NOT NULL AND p.ph_payment_deadline_at <= NOW())
+              OR (p.metadata->>'streakCycleStart' IS NOT NULL AND
+                  (p.metadata->>'streakCycleStart')::timestamptz + INTERVAL '48 hours' <= NOW()))
          AND p.payment_sent_at IS NULL
-       ORDER BY LEAST(l.expires_at, COALESCE(p.ph_payment_deadline_at,l.expires_at)), l.id
+         AND (p.payment_batch_intent_id IS NULL OR NOT EXISTS (
+           SELECT 1 FROM ph_payment_batch_intents bi WHERE bi.id=p.payment_batch_intent_id
+             AND (bi.status='SUBMITTED' OR (bi.status='PREPARED' AND bi.expires_at>NOW()))
+         ))
+       ORDER BY COALESCE(LEAST(l.expires_at, p.ph_payment_deadline_at), (p.metadata->>'streakCycleStart')::timestamptz + INTERVAL '48 hours', l.expires_at), l.id
        LIMIT $1
        FOR UPDATE OF l SKIP LOCKED`, [safeLimit]
     );
@@ -340,7 +364,7 @@ async function sweepExpiredLinks({ limit = 100, adminEmail = 'system' } = {}) {
       // Lock PH then GH rows and re-check payment/deadline after acquiring locks.
       const phResult = await client.query(
         `SELECT id, member_id, amount, status, metadata, created_at, ph_payment_deadline_at,
-                payment_sent_at, payment_tx_hash, expired_at
+                payment_sent_at, payment_tx_hash, expired_at, payment_batch_intent_id
          FROM ph_requests WHERE id=$1 FOR UPDATE`, [link.ph_id]
       );
       const ph = phResult.rows[0];
@@ -350,8 +374,14 @@ async function sweepExpiredLinks({ limit = 100, adminEmail = 'system' } = {}) {
       );
       const gh = ghResult.rows[0];
 
-      // A concurrent payment confirmation wins over expiry.
+      // A concurrent payment confirmation or active batch authorization wins over expiry.
       if (!ph || ph.payment_sent_at || ph.payment_tx_hash || link.status === 'COMPLETED') continue;
+      if (ph.payment_batch_intent_id) {
+        const activeIntent=await client.query(`SELECT status,expires_at FROM ph_payment_batch_intents WHERE id=$1 FOR UPDATE`,[ph.payment_batch_intent_id]);
+        const intent=activeIntent.rows[0];
+        if(intent && (intent.status==='SUBMITTED' || (intent.status==='PREPARED' && new Date(intent.expires_at).getTime()>Date.now()))) continue;
+        await client.query(`UPDATE ph_requests SET payment_batch_intent_id=NULL WHERE id=$1 AND payment_batch_intent_id=$2`,[ph.id,ph.payment_batch_intent_id]);
+      }
 
       const parentDeadlinePassed = Boolean(link.ph_window_expired);
 
@@ -419,15 +449,19 @@ async function sweepExpiredLinks({ limit = 100, adminEmail = 'system' } = {}) {
         `UPDATE help_links SET status='EXPIRED',updated_at=NOW()
          WHERE id=$1 AND status IN ('PENDING','SLIP_UPLOADED')`, [link.id]
       );
-      // Preserve the existing PEERGOLD policy for senders whose assigned PH
-      // window expires; do not silently change this business rule in this patch.
-      await client.query(
-        "UPDATE members SET status='blocked',updated_at=NOW() WHERE id=$1 AND status='active'",
-        [link.sender_id]
-      );
+      // A missed GH assignment window alone does not penalize the PH sender:
+      // only expiry of the independent PH grace deadline retains the existing
+      // sender-block policy.
+      if (parentDeadlinePassed) {
+        await client.query(
+          "UPDATE members SET status='blocked',updated_at=NOW() WHERE id=$1 AND status='active'",
+          [link.sender_id]
+        );
+      }
       await audit(client, adminEmail, 'LINK_EXPIRED_REQUEUED', link.id, {
         phId: link.ph_id, ghId: link.gh_id, amount: link.amount,
-        senderBlocked: true, parentDeadlineExpired: parentDeadlinePassed
+        senderBlocked: parentDeadlinePassed, parentDeadlineExpired: parentDeadlinePassed,
+        expiryType: parentDeadlinePassed ? 'PH_GRACE_DEADLINE' : 'GH_ASSIGNMENT_24H'
       });
       processed++;
       if (parentDeadlinePassed) phExpired++;
@@ -481,8 +515,15 @@ async function sweepExpiredLinks({ limit = 100, adminEmail = 'system' } = {}) {
     const orphanExpiredPh = await client.query(
       `SELECT id,member_id,metadata FROM ph_requests
        WHERE payment_sent_at IS NULL AND payment_tx_hash IS NULL AND expired_at IS NULL
-         AND ph_payment_deadline_at IS NOT NULL AND ph_payment_deadline_at <= NOW()
-       ORDER BY ph_payment_deadline_at,id
+         AND ((ph_payment_deadline_at IS NOT NULL AND ph_payment_deadline_at <= NOW()) OR
+              (metadata->>'streakCycleStart' IS NOT NULL AND
+               (metadata->>'streakCycleStart')::timestamptz + INTERVAL '48 hours' <= NOW()))
+         AND NOT EXISTS (SELECT 1 FROM help_links l WHERE l.ph_id=ph_requests.id AND l.status IN ('PENDING','SLIP_UPLOADED'))
+         AND (payment_batch_intent_id IS NULL OR NOT EXISTS (
+           SELECT 1 FROM ph_payment_batch_intents bi WHERE bi.id=ph_requests.payment_batch_intent_id
+             AND (bi.status='SUBMITTED' OR (bi.status='PREPARED' AND bi.expires_at>NOW()))
+         ))
+       ORDER BY COALESCE(ph_payment_deadline_at,(metadata->>'streakCycleStart')::timestamptz + INTERVAL '48 hours'),id
        LIMIT $1 FOR UPDATE SKIP LOCKED`,
       [Math.max(1, safeLimit - processed)]
     );
@@ -518,6 +559,18 @@ async function sweepExpiredLinks({ limit = 100, adminEmail = 'system' } = {}) {
 
     return { success: true, processed, phExpired, ghRequeued };
   });
+  // Immediately try to refill re-queued GH demand with a different eligible PH.
+  // The existing scheduled worker remains a retry path if wallet/RPC checks fail.
+  if (result.ghRequeued > 0) {
+    try {
+      result.automaticAssignment = await linkAssignment.processAutomaticAssignments({
+        limit: Math.min(safeLimit, 100), actor: `post-expiry:${adminEmail}`
+      });
+    } catch (error) {
+      result.automaticAssignmentError = String(error?.message || 'Automatic GH reassignment could not run.');
+    }
+  }
+  return result;
 }
 
 async function assignBatch({ phIds, ghIds, adminEmail, reason = '' }) {
@@ -542,6 +595,7 @@ async function assignBatch({ phIds, ghIds, adminEmail, reason = '' }) {
     const created = [];
     for (const pair of pairs) {
       const ph=phMap.get(pair.phId), gh=ghMap.get(pair.ghId);
+      assertStreakMaintenanceOpen(ph);
       const phBalance = Number(ph.unmatched_balance);
       const ghBalance = Number(gh.unmatched_balance);
       const matchAmount = pair.splitAmount === null ? Math.min(phBalance, ghBalance) : pair.splitAmount;
@@ -574,13 +628,14 @@ async function assignBatch({ phIds, ghIds, adminEmail, reason = '' }) {
       await client.query("UPDATE gh_requests SET unmatched_balance=GREATEST(0,unmatched_balance-$1::numeric),priority=0,metadata=metadata || jsonb_build_object('requeuedAfter24h',false),status=CASE WHEN unmatched_balance-$1::numeric<=0 THEN 'MATCHED' ELSE 'OPEN' END WHERE id=$2",[matchAmountSql,gh.id]);
       await refreshPhStatus(client,ph.id);
       const link=await client.query(`INSERT INTO help_links(ph_id,gh_id,sender_id,receiver_id,system_wallet_profile_id,amount,status,expires_at)
-        VALUES($1,$2,$3,$4,$5,$6::numeric,'PENDING',NULL) RETURNING *`,
+        VALUES($1,$2,$3,$4,$5,$6::numeric,'PENDING',NOW()+INTERVAL '24 hours') RETURNING *`,
         [ph.id,gh.id,ph.member_id,gh.member_id,gh.system_wallet_profile_id||null,matchAmountSql]);
       const assigned=await client.query(`SELECT COALESCE(SUM(amount),0)::numeric AS total FROM help_links WHERE ph_id=$1 AND status IN ('PENDING','SLIP_UPLOADED','CONFIRMED')`,[ph.id]);
       if(Number(assigned.rows[0].total)>=Number(ph.amount)) {
-         await client.query(`UPDATE help_links SET expires_at=COALESCE(expires_at,NOW()+INTERVAL '24 hours')
-           WHERE ph_id=$1 AND status IN ('PENDING','SLIP_UPLOADED','CONFIRMED')`,[ph.id]);
-         await client.query(`UPDATE ph_requests SET recipient_details_visible_at=COALESCE(recipient_details_visible_at,NOW()),ph_payment_deadline_at=COALESCE(ph_payment_deadline_at,NOW()+INTERVAL '24 hours'),status='Awaiting PH Payment' WHERE id=$1 AND payment_sent_at IS NULL AND expired_at IS NULL`,[ph.id]);
+         const paymentDeadline=ph.ph_payment_deadline_at?new Date(ph.ph_payment_deadline_at):getPhPaymentDeadline(ph);
+         await client.query(`UPDATE ph_requests SET recipient_details_visible_at=COALESCE(recipient_details_visible_at,NOW()),
+           ph_payment_deadline_at=COALESCE(ph_payment_deadline_at,$2::timestamptz),status='Awaiting PH Payment'
+           WHERE id=$1 AND payment_sent_at IS NULL AND expired_at IS NULL`,[ph.id,paymentDeadline]);
        }
       await audit(client,adminEmail,splitSinglePh?'LINK_SPLIT_ASSIGN':'LINK_BATCH_ASSIGN',link.rows[0].id,{phId:ph.id,ghId:gh.id,amount:matchAmountSql,ghType:gh.gh_type||'PH_USER',splitSinglePh,reason:cleanReason});
       created.push(link.rows[0]);

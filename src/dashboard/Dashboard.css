@@ -1250,6 +1250,16 @@ body {
   color: #34D399 !important;
   border: 1px solid rgba(52, 211, 153, 0.48) !important;
 }
+.pg-shell .pg-pin-transfer-status.is-sent {
+  background: rgba(255,186,43,.12) !important;
+  color: #FFCF70 !important;
+  border-color: rgba(255,186,43,.38) !important;
+}
+.pg-shell .pg-pin-transfer-status.is-received {
+  background: rgba(16,185,129,.14) !important;
+  color: #34D399 !important;
+  border-color: rgba(52,211,153,.42) !important;
+}
 
 .pg-shell .pg-ph-status i {
   display: inline-block;
@@ -1497,8 +1507,23 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
+  min-height: 82px !important;
+  padding: 10px 12px !important;
+  border-radius: 12px !important;
+  border-top: 2px solid rgba(255,186,43,.72) !important;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.075), 0 5px 16px rgba(5,4,20,.12) !important;
 }
+.pg-shell .pg-rn-timer-card-grace { border-top-color: rgba(114,91,255,.78) !important; }
+.pg-shell .pg-ph-timer-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  width: min(100%, 650px);
+  max-width: 650px;
+  gap: 10px !important;
+}
+.pg-shell .pg-rn-timer-card > div { min-width: 0; display: grid; gap: 3px; }
+.pg-shell .pg-rn-timer-card .pg-eyebrow { margin: 0; font-size: .58rem !important; letter-spacing: .1em !important; }
+.pg-shell .pg-rn-timer-card small { font-size: .63rem !important; line-height: 1.25 !important; }
 .pg-shell .pg-rn-timer-clock {
   font-family: var(--font-mono);
   font-size: clamp(1.12rem, 2vw, 1.34rem);
@@ -2651,4 +2676,146 @@ body {
 @media (max-width: 520px) {
   .pg-shell .pg-pin-purchase-backdrop { padding: 12px !important; }
   .pg-shell .pg-pin-balance-card { align-items: flex-start; flex-direction: column; }
+}
+
+/* Compact initial PH streak commitment; preserves the existing theme and effects. */
+.pg-ph-streak-compact-commit { padding: 12px 14px; gap: 10px; }
+.pg-ph-streak-compact-commit .pg-ph-streak-upgrade-heading { margin-bottom: 0; }
+.pg-ph-streak-compact-commit .pg-ph-streak-commit-controls { gap: 10px; align-items: center; }
+.pg-ph-streak-compact-commit .pg-ph-streak-commit-controls label { margin: 0; }
+
+/* Match the Upgrade Your PH Streak panel to one dashboard stat-card footprint. */
+.pg-shell .pg-ph-streak-upgrade-card {
+  width: calc((100% - 36px) / 4);
+  min-width: 240px;
+  max-width: 340px;
+  align-self: flex-start;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  padding: 13px 14px;
+  gap: 9px;
+}
+.pg-shell .pg-ph-streak-upgrade-card .pg-ph-streak-upgrade-heading { width: 100%; }
+.pg-shell .pg-ph-streak-upgrade-card .pg-ph-streak-commit-controls {
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: stretch;
+  gap: 7px;
+}
+.pg-shell .pg-ph-streak-upgrade-card .pg-ph-streak-commit-controls select,
+.pg-shell .pg-ph-streak-upgrade-card .pg-ph-streak-commit-controls button { width: 100%; min-width: 0; }
+.pg-shell .pg-ph-streak-upgrade-note {
+  margin: 0;
+  color: var(--text-sub);
+  font-size: .68rem;
+  line-height: 1.45;
+}
+
+/* Send All PH batch payment summary */
+.pg-shell .pg-ph-send-all-panel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 16px 18px;
+  border: 1px solid rgba(255, 186, 43, 0.28);
+  background: linear-gradient(115deg, rgba(114, 91, 255, 0.12), rgba(255, 186, 43, 0.075));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.055), 0 8px 24px rgba(8, 6, 30, 0.16);
+}
+.pg-shell .pg-ph-send-all-copy {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.pg-shell .pg-ph-send-all-copy > strong {
+  color: var(--text-main);
+  font-size: 0.94rem;
+  font-weight: 800;
+}
+.pg-shell .pg-ph-send-all-copy > small {
+  color: var(--text-muted);
+  font-size: 0.73rem;
+  line-height: 1.45;
+}
+.pg-shell .pg-ph-send-all-action {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 14px;
+  flex-shrink: 0;
+}
+.pg-shell .pg-ph-send-all-total {
+  color: #FFCA57;
+  font-size: 1.12rem;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  text-shadow: 0 0 14px rgba(255, 186, 43, 0.2);
+}
+.pg-shell .pg-ph-send-all-button {
+  min-width: 126px;
+  min-height: 40px !important;
+  padding: 10px 16px !important;
+}
+
+
+/* PH's second deadline is a distinct 24-hour grace period after the IST streak cutoff. */
+.pg-shell .pg-ph-payment-timer.is-grace-period {
+  border-color: rgba(255, 90, 102, 0.55);
+  border-radius: 10px;
+  padding: 9px 11px;
+  background: rgba(255, 90, 102, 0.07);
+}
+.pg-shell .pg-ph-grace-tag {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 8px;
+  padding: 3px 7px;
+  border: 1px solid rgba(255, 90, 102, 0.55);
+  border-radius: 999px;
+  color: #ff5a66;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: .04em;
+  vertical-align: middle;
+}
+.pg-shell .pg-ph-payment-timer.is-grace-period strong { color: #ff5a66; }
+
+
+/* PIN Shop: clearly separated purchase and transfer workspaces */
+.pg-pin-shop-buy-section,
+.pg-pin-shop-transfer-section {
+  border: 1px solid var(--border-soft);
+  border-radius: 18px;
+  padding: 16px;
+  background: linear-gradient(145deg, rgba(255,186,43,.045), rgba(99,102,241,.035));
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.pg-pin-shop-transfer-section {
+  border-color: rgba(129,140,248,.28);
+  background: linear-gradient(145deg, rgba(99,102,241,.075), rgba(168,85,247,.035));
+}
+.pg-pin-shop-buy-section > .pg-rn-grid-2 { margin: 0; }
+
+
+/* PIN Shop master sections: each workflow is an independent top-level panel. */
+.pg-pin-shop-master {
+  width: 100%;
+  border: 1px solid var(--border-soft);
+  border-radius: 22px;
+  background: linear-gradient(145deg, rgba(255,255,255,.035), rgba(99,102,241,.025));
+}
+.pg-pin-shop-buy-master { border-color: rgba(255,186,43,.28); }
+.pg-pin-shop-transfer-master { border-color: rgba(129,140,248,.34); }
+.pg-pin-shop-history-master { border-color: rgba(168,85,247,.28); }
+.pg-pin-shop-master .pg-pin-shop-buy-section,
+.pg-pin-shop-master .pg-pin-shop-transfer-section {
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  background: transparent;
 }

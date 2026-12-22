@@ -1,10 +1,13 @@
 node_modules/
 dist/
-.vercel/
+
+# Environment files and credentials
 .env
 .env.*
 !.env.example
 backend/.env
 backend/.env.*
 !backend/.env.example
-*.log
+
+# Local deployment metadata
+.vercel/

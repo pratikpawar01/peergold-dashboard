@@ -13,6 +13,41 @@ CREATE TABLE IF NOT EXISTS members (
 );
 CREATE INDEX IF NOT EXISTS members_created_at_idx ON members (created_at DESC);
 CREATE INDEX IF NOT EXISTS members_sponsor_code_idx ON members (sponsor_code);
+
+-- Exactly one permanent referral root. Separate from admin login permissions.
+CREATE TABLE IF NOT EXISTS system_root_identity (
+  root_key SMALLINT PRIMARY KEY DEFAULT 1 CHECK (root_key = 1),
+  member_id UUID NOT NULL UNIQUE REFERENCES members(id) ON DELETE RESTRICT,
+  initialized_by VARCHAR(254) NOT NULL,
+  initialized_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE OR REPLACE FUNCTION peergold_protect_system_root_status() RETURNS trigger AS $$
+BEGIN
+  IF NEW.status <> 'active' AND EXISTS (
+    SELECT 1 FROM system_root_identity WHERE member_id=OLD.id
+  ) THEN
+    RAISE EXCEPTION 'The permanent ADMIN ID / root account cannot be deactivated';
+  END IF;
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+DROP TRIGGER IF EXISTS members_protect_system_root_status ON members;
+CREATE TRIGGER members_protect_system_root_status
+  BEFORE UPDATE OF status ON members
+  FOR EACH ROW EXECUTE FUNCTION peergold_protect_system_root_status();
+
+INSERT INTO system_root_identity(root_key,member_id,initialized_by)
+SELECT 1,id,'schema-migration:first-registered-member'
+FROM members
+ORDER BY created_at ASC,id ASC LIMIT 1
+ON CONFLICT(root_key) DO NOTHING;
+-- The permanent referral root is also the system Master Admin.
+UPDATE members
+   SET role='master_admin', updated_at=NOW()
+ WHERE id=(SELECT member_id FROM system_root_identity WHERE root_key=1)
+   AND role <> 'master_admin';
+
 ALTER TABLE members ADD COLUMN IF NOT EXISTS wallet_address TEXT NOT NULL DEFAULT '';
 ALTER TABLE members ADD COLUMN IF NOT EXISTS verified_wallet_address VARCHAR(42);
 ALTER TABLE members ADD COLUMN IF NOT EXISTS peergold_account_address VARCHAR(42);
@@ -53,6 +88,16 @@ CREATE TABLE IF NOT EXISTS member_income_ledger (
 );
 CREATE INDEX IF NOT EXISTS member_income_member_date_idx ON member_income_ledger(member_id, earned_at DESC);
 CREATE INDEX IF NOT EXISTS member_income_status_idx ON member_income_ledger(status, claimed_at DESC);
+
+CREATE TABLE IF NOT EXISTS member_direct_qualifications (
+  id BIGSERIAL PRIMARY KEY,
+  sponsor_member_id UUID NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+  direct_member_id UUID NOT NULL UNIQUE REFERENCES members(id) ON DELETE CASCADE,
+  first_ph_id VARCHAR(80) NOT NULL,
+  qualified_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE(sponsor_member_id,direct_member_id)
+);
+CREATE INDEX IF NOT EXISTS member_direct_qualifications_sponsor_idx ON member_direct_qualifications(sponsor_member_id,qualified_at ASC);
 
 CREATE TABLE IF NOT EXISTS pin_purchases (
   id VARCHAR(80) PRIMARY KEY,
@@ -212,7 +257,48 @@ ALTER TABLE ph_requests ADD COLUMN IF NOT EXISTS recipient_details_visible_at TI
 ALTER TABLE ph_requests ADD COLUMN IF NOT EXISTS ph_payment_deadline_at TIMESTAMPTZ;
 ALTER TABLE ph_requests ADD COLUMN IF NOT EXISTS expired_at TIMESTAMPTZ;
 ALTER TABLE ph_requests ADD COLUMN IF NOT EXISTS payment_tx_hash TEXT;
-CREATE UNIQUE INDEX IF NOT EXISTS ph_requests_payment_tx_hash_uidx ON ph_requests(LOWER(payment_tx_hash)) WHERE payment_tx_hash IS NOT NULL AND payment_tx_hash <> '';
+DROP INDEX IF EXISTS ph_requests_payment_tx_hash_uidx;
+      CREATE INDEX IF NOT EXISTS ph_requests_payment_tx_hash_idx ON ph_requests(LOWER(payment_tx_hash)) WHERE payment_tx_hash IS NOT NULL AND payment_tx_hash <> '';
+      CREATE TABLE IF NOT EXISTS ph_payment_batch_intents (
+        id VARCHAR(80) PRIMARY KEY,
+        member_id UUID NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+        owner_address VARCHAR(42) NOT NULL,
+        account_address VARCHAR(42) NOT NULL,
+        request_ids JSONB NOT NULL,
+        instructions JSONB NOT NULL,
+        status VARCHAR(16) NOT NULL DEFAULT 'PREPARED' CHECK(status IN ('PREPARED','SUBMITTED','CONFIRMED','FAILED','EXPIRED')),
+        transaction_hash VARCHAR(66),
+        expires_at TIMESTAMPTZ NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        confirmed_at TIMESTAMPTZ,
+        block_number BIGINT
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS ph_payment_batch_intents_active_member_uidx
+        ON ph_payment_batch_intents(member_id) WHERE status IN ('PREPARED','SUBMITTED');
+      CREATE INDEX IF NOT EXISTS ph_payment_batch_intents_member_date_idx ON ph_payment_batch_intents(member_id,created_at DESC);
+      ALTER TABLE ph_requests ADD COLUMN IF NOT EXISTS payment_batch_intent_id VARCHAR(80)
+        REFERENCES ph_payment_batch_intents(id) ON DELETE SET NULL;
+      CREATE TABLE IF NOT EXISTS ph_payment_tx_claims (
+        transaction_hash VARCHAR(66) PRIMARY KEY,
+        member_id UUID NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+        request_ids JSONB NOT NULL,
+        payment_kind VARCHAR(16) NOT NULL DEFAULT 'SINGLE' CHECK(payment_kind IN ('SINGLE','BATCH')),
+        status VARCHAR(16) NOT NULL DEFAULT 'SUBMITTED' CHECK(status IN ('SUBMITTED','CONFIRMED')),
+        block_number BIGINT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        confirmed_at TIMESTAMPTZ
+      );
+      CREATE INDEX IF NOT EXISTS ph_payment_tx_claims_member_idx ON ph_payment_tx_claims(member_id,created_at DESC);
+      INSERT INTO ph_payment_tx_claims(transaction_hash,member_id,request_ids,payment_kind,status,created_at,confirmed_at)
+      SELECT LOWER(payment_tx_hash),MIN(member_id::text)::uuid,jsonb_agg(id ORDER BY id),
+        CASE WHEN COUNT(*)>1 THEN 'BATCH' ELSE 'SINGLE' END,
+        CASE WHEN BOOL_AND(payment_sent_at IS NOT NULL) THEN 'CONFIRMED' ELSE 'SUBMITTED' END,
+        MIN(created_at),MAX(payment_sent_at)
+      FROM ph_requests
+      WHERE payment_tx_hash IS NOT NULL AND payment_tx_hash<>'' AND member_id IS NOT NULL
+      GROUP BY LOWER(payment_tx_hash)
+      HAVING COUNT(DISTINCT member_id)=1
+      ON CONFLICT(transaction_hash) DO NOTHING;
 ALTER TABLE pin_purchases ADD COLUMN IF NOT EXISTS transferred_at TIMESTAMPTZ;
 CREATE TABLE IF NOT EXISTS pin_transfer_logs (
   id BIGSERIAL PRIMARY KEY,
@@ -244,8 +330,14 @@ CREATE TABLE IF NOT EXISTS pin_purchase_orders (
   practice_reference VARCHAR(100), created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   metadata JSONB NOT NULL DEFAULT '{}'::jsonb
 );
+ALTER TABLE pin_purchase_orders ADD COLUMN IF NOT EXISTS recipient_wallet VARCHAR(42);
+ALTER TABLE pin_purchase_orders ADD COLUMN IF NOT EXISTS token_address VARCHAR(42);
+ALTER TABLE pin_purchase_orders ADD COLUMN IF NOT EXISTS chain_id INTEGER;
+ALTER TABLE pin_purchase_orders ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ;
 ALTER TABLE pin_purchases ADD COLUMN IF NOT EXISTS purchase_order_id VARCHAR(80) REFERENCES pin_purchase_orders(id) ON DELETE SET NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS pin_purchase_orders_tx_hash_uidx ON pin_purchase_orders(transaction_hash) WHERE transaction_hash IS NOT NULL;
 CREATE INDEX IF NOT EXISTS pin_purchase_orders_member_date_idx ON pin_purchase_orders(member_id,created_at DESC);
+CREATE INDEX IF NOT EXISTS pin_purchase_orders_active_member_idx ON pin_purchase_orders(member_id,created_at DESC) WHERE status IN ('PENDING','PAYMENT_AUTHORIZING','PAYMENT_SUBMITTED');
 INSERT INTO pin_purchase_orders(id,member_id,quantity,total_amount,status,practice_reference,created_at,metadata)
 SELECT 'LEGACY-'||pp.id,COALESCE((SELECT t.sender_member_id FROM pin_transfer_logs t WHERE t.pin_id=pp.id ORDER BY t.transferred_at ASC,t.id ASC LIMIT 1),pp.member_id),pp.quantity,pp.amount,'COMPLETED','LEGACY-'||pp.id,pp.created_at,jsonb_build_object('legacyBackfill',true,'sourcePinId',pp.id)
 FROM pin_purchases pp WHERE pp.purchase_order_id IS NULL AND pp.member_id IS NOT NULL AND pp.status IN ('AVAILABLE','REQUESTED','CONSUMED','BURNED','Paid','paid','Completed','completed','Success','success') ON CONFLICT(id) DO NOTHING;

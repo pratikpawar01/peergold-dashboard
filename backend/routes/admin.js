@@ -61,10 +61,20 @@ router.post("/login", async (req,res,next)=>{
         return res.json({success:true,admin,token:createToken(admin)});
       }
     }
-    const masterEmail=String(process.env.ADMIN_EMAIL||"").trim().toLowerCase();
-    const masterPassword=process.env.ADMIN_PASSWORD||"";
-    if(masterEmail && masterPassword.length>=16 && email===masterEmail && safeEqual(password,masterPassword)){
-      const admin={id:"peergold-master-admin",name:"Master Admin",email,role:"master_admin",departments:DEPARTMENTS};
+    // The permanent root ADMIN is the first member registered in the system.
+    // Authenticate against that member's normal password hash; no ADMIN_EMAIL
+    // or ADMIN_PASSWORD environment variables are used for root administration.
+    const rootResult=await pool.query(
+      `SELECT m.id,m.full_name,m.email,m.password_hash,m.status
+         FROM system_root_identity r
+         JOIN members m ON m.id=r.member_id
+        WHERE r.root_key=1 AND LOWER(m.email)=LOWER($1)
+        LIMIT 1`,
+      [email]
+    );
+    const root=rootResult.rows[0];
+    if(root && root.status==="active" && await bcrypt.compare(password,root.password_hash)){
+      const admin={id:root.id,name:root.full_name,email:root.email,role:"master_admin",departments:DEPARTMENTS};
       return res.json({success:true,admin,token:createToken(admin)});
     }
     const result=await pool.query("SELECT * FROM admin_accounts WHERE email=$1",[email]);
@@ -265,8 +275,8 @@ router.get("/members", requireDepartment("members"), async (req, res, next) => {
     if(req.query.from){values.push(req.query.from);where.push(`m.created_at >= $${values.length}::date`);}
     if(req.query.to){values.push(req.query.to);where.push(`m.created_at < ($${values.length}::date + INTERVAL '1 day')`);}
     if(req.query.status && ['active','blocked'].includes(req.query.status)){values.push(req.query.status);where.push(`m.status=$${values.length}`);}
-    const result = await pool.query(`SELECT m.id,m.user_code,m.full_name,m.email,m.verified_wallet_address,m.referral_code,m.sponsor_code,s.full_name AS sponsor_name,m.status,m.role,m.created_at FROM members m LEFT JOIN members s ON s.referral_code=m.sponsor_code ${where.length?'WHERE '+where.join(' AND '):''} ORDER BY m.created_at DESC LIMIT 1000`, values);
-    res.json({ success: true, members: result.rows.map((row) => ({ id: row.id, userId:row.user_code||row.referral_code, fullName: row.full_name, email: row.email, walletAddress: row.verified_wallet_address || "", referralCode: row.referral_code, sponsorCode: row.sponsor_code, sponsorName:row.sponsor_name||'', status: row.status, role: row.role, createdAt: row.created_at })) });
+    const result = await pool.query(`SELECT m.id,m.user_code,m.full_name,m.email,m.verified_wallet_address,m.referral_code,m.sponsor_code,s.full_name AS sponsor_name,m.status,m.role,m.created_at,(r.member_id IS NOT NULL) AS is_system_root FROM members m LEFT JOIN members s ON s.referral_code=m.sponsor_code LEFT JOIN system_root_identity r ON r.member_id=m.id ${where.length?'WHERE '+where.join(' AND '):''} ORDER BY m.created_at DESC LIMIT 1000`, values);
+    res.json({ success: true, members: result.rows.map((row) => ({ id: row.id, userId:row.user_code||row.referral_code, fullName: row.full_name, email: row.email, walletAddress: row.verified_wallet_address || "", referralCode: row.referral_code, sponsorCode: row.sponsor_code, sponsorName:row.sponsor_name||'', status: row.status, role: row.role, isSystemRoot: Boolean(row.is_system_root), createdAt: row.created_at })) });
   } catch (error) { next(error); }
 });
 
@@ -309,11 +319,17 @@ router.patch("/members/:id/status", requireDepartment("members"), async (req, re
     const nextStatus = req.body.status;
     if (!["active", "blocked"].includes(nextStatus)) return res.status(400).json({ success: false, message: "Invalid member status." });
     const result = await pool.query(
-      `UPDATE members SET status = $1, updated_at = NOW() WHERE id = $2
+      `UPDATE members SET status = $1, updated_at = NOW()
+        WHERE id = $2
+          AND NOT EXISTS (SELECT 1 FROM system_root_identity r WHERE r.member_id=members.id)
        RETURNING id, full_name, email, referral_code, sponsor_code, status, role, created_at`,
       [nextStatus, req.params.id]
     );
-    if (!result.rowCount) return res.status(404).json({ success: false, message: "Member not found." });
+    if (!result.rowCount) {
+      const exists = await pool.query("SELECT 1 FROM members WHERE id=$1",[req.params.id]);
+      if (!exists.rowCount) return res.status(404).json({ success: false, message: "Member not found." });
+      return res.status(409).json({ success:false, message:"The permanent ADMIN ID / root account cannot be blocked or deactivated." });
+    }
     const row = result.rows[0];
     res.json({ success: true, member: { id: row.id, fullName: row.full_name, email: row.email, referralCode: row.referral_code, sponsorCode: row.sponsor_code, status: row.status, role: row.role, createdAt: row.created_at } });
   } catch (error) { next(error); }
@@ -543,7 +559,7 @@ router.get('/compensation-settings', requireDepartment('system_settings'), async
     const saved=r.rows[0]?.value||{};
     const levelAmounts=Array.isArray(saved.levelAmounts)&&saved.levelAmounts.length===10
       ? saved.levelAmounts.map(Number) : Array(10).fill(0.5);
-    res.json({success:true,settings:{levelAmounts,levelUnlockDirects:Array(10).fill(1),enabled:saved.enabled===true,distributionTotal:levelAmounts.reduce((sum,n)=>sum+n,0)}});
+    res.json({success:true,settings:{levelAmounts,levelUnlockDirects:Array.from({length:10},(_,i)=>i+1),enabled:saved.enabled===true,distributionTotal:levelAmounts.reduce((sum,n)=>sum+n,0)}});
   }catch(e){next(e);}
 });
 router.put('/compensation-settings', requireDepartment('system_settings'), async(req,res,next)=>{
@@ -558,7 +574,7 @@ router.put('/compensation-settings', requireDepartment('system_settings'), async
       return res.status(400).json({success:false,message:`The ten generation amounts must total exactly 5.00 USDT. Current total: ${total.toFixed(6)} USDT.`});
     const existing=await pool.query("SELECT value FROM app_settings WHERE key='compensation'");
     const previous=existing.rows[0]?.value||{};
-    const settings={...previous,levelAmounts,levelUnlockDirects:Array(10).fill(1),enabled:s.enabled===true};
+    const settings={...previous,levelAmounts,levelUnlockDirects:Array.from({length:10},(_,i)=>i+1),enabled:s.enabled===true};
     await pool.query("INSERT INTO app_settings(key,value) VALUES('compensation',$1::jsonb) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value",[JSON.stringify(settings)]);
     await audit(req.auth.email,'level_income_settings_updated',null,{settings:{levelAmounts,levelUnlockDirects:settings.levelUnlockDirects,enabled:settings.enabled}});
     res.json({success:true,settings:{levelAmounts,levelUnlockDirects:settings.levelUnlockDirects,enabled:settings.enabled,distributionTotal:total}});
@@ -569,7 +585,7 @@ router.put('/compensation-settings', requireDepartment('system_settings'), async
 // PIN WALLET MANAGEMENT — shared receiving address pool for testnet PIN and restoration payments.
 const PIN_WALLET_SETTINGS_KEY = 'pin_wallet_management';
 router.get('/pin-wallet-management', requireDepartment('pin_management'), async (_req,res,next)=>{
-  try{res.json({success:true,settings:await readPinWalletSettings()});}catch(error){next(error);}
+  try{res.json({success:true,settings:await readPinWalletSettings(pool)});}catch(error){next(error);}
 });
 async function savePinWalletSlot(req,res,next) {
   try{
@@ -588,7 +604,7 @@ async function savePinWalletSlot(req,res,next) {
       const value={slots,rotationStartedAt:current.rotationStartedAt};
       await client.query("INSERT INTO app_settings(key,value) VALUES($1,$2::jsonb) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value",[PIN_WALLET_SETTINGS_KEY,JSON.stringify(value)]);
       await client.query('COMMIT');
-      updated=await readPinWalletSettings();
+      updated=await readPinWalletSettings(pool);
     }catch(error){try{await client.query('ROLLBACK')}catch(_){}throw error;}finally{client.release();}
     await audit(req.auth.email,'pin_wallet_slot_updated',null,{slot,addressConfigured:Boolean(address)});
     res.json({success:true,settings:updated,message:`Pin Wallet ${slot} saved successfully.`});

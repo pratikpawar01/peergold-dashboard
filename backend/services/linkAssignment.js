@@ -1,5 +1,6 @@
 const { pool } = require("../db");
 const blockchain = require("./peergoldBlockchain");
+const { assertStreakMaintenanceOpen, getPhPaymentDeadline } = require("./phStreakDeadlines");
 
 const PH_AMOUNT = 20;
 const GH_SLICE = 10;
@@ -78,13 +79,16 @@ async function processAutomaticAssignments({ limit = 40, actor = "automation" } 
   if (ghResult.rowCount < 2) return { enabled: true, assignedLinks: 0, reason: "Fewer than two eligible GH requests are available." };
 
   const phResult = await pool.query(
-    `SELECT p.id,p.member_id,p.amount,p.unmatched_balance,p.created_at,p.metadata,
+    `SELECT p.id,p.member_id,p.amount,p.unmatched_balance,p.created_at,p.metadata,p.ph_payment_deadline_at,
             m.verified_wallet_address,m.status AS member_status
      FROM ph_requests p
      JOIN members m ON m.id=p.member_id
      WHERE p.status IN ('Approved','Confirmed','PARTIALLY_MATCHED')
        AND p.unmatched_balance >= $1::numeric
        AND p.payment_sent_at IS NULL AND p.expired_at IS NULL
+       AND (p.ph_payment_deadline_at IS NULL OR p.ph_payment_deadline_at>NOW())
+       AND (p.metadata->>'streakCycleStart' IS NULL OR
+            (p.metadata->>'streakCycleStart')::timestamptz + INTERVAL '48 hours' > NOW())
        AND m.status='active'
        AND NULLIF(m.verified_wallet_address,'') IS NOT NULL
      ORDER BY
@@ -149,6 +153,14 @@ async function processAutomaticAssignments({ limit = 40, actor = "automation" } 
           !["Approved","Confirmed","PARTIALLY_MATCHED"].includes(ph.status) ||
           Number(ph.unmatched_balance) < PH_AMOUNT ||
           String(ph.verified_wallet_address || "").toLowerCase() !== phWallet) {
+        await client.query("ROLLBACK");
+        continue;
+      }
+      let paymentDeadline;
+      try {
+        assertStreakMaintenanceOpen(ph);
+        paymentDeadline = ph.ph_payment_deadline_at ? new Date(ph.ph_payment_deadline_at) : getPhPaymentDeadline(ph);
+      } catch {
         await client.query("ROLLBACK");
         continue;
       }
@@ -234,10 +246,10 @@ async function processAutomaticAssignments({ limit = 40, actor = "automation" } 
       await client.query(
         `UPDATE ph_requests SET unmatched_balance=unmatched_balance-$1::numeric,
           recipient_details_visible_at=COALESCE(recipient_details_visible_at,NOW()),
-          ph_payment_deadline_at=COALESCE(ph_payment_deadline_at,NOW()+INTERVAL '24 hours'),
+          ph_payment_deadline_at=COALESCE(ph_payment_deadline_at,$3::timestamptz),
           status='Awaiting PH Payment'
          WHERE id=$2`,
-        [PH_AMOUNT, ph.id]
+        [PH_AMOUNT, ph.id, paymentDeadline]
       );
       await client.query("COMMIT");
       // One PH is fully assigned by this two-link split; do not reuse it in this cycle.

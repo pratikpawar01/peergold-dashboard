@@ -23,15 +23,39 @@ export function clearMemberSession() {
 }
 
 export async function apiRequest(path, options = {}) {
+  const { timeoutMs = 30000, ...fetchOptions } = options;
   const session = readMemberSession();
   const headers = { ...(options.headers || {}) };
   if (options.body && !headers["Content-Type"]) headers["Content-Type"] = "application/json";
   if (session?.token) headers.Authorization = `Bearer ${session.token}`;
   const connectedWallet = sessionStorage.getItem("peergold-connected-wallet");
   if (connectedWallet && !headers["X-Connected-Wallet"]) headers["X-Connected-Wallet"] = connectedWallet;
-  const walletSession = sessionStorage.getItem("peergold-wallet-session");
-  if (walletSession && !headers["X-Wallet-Session"]) headers["X-Wallet-Session"] = walletSession;
-  const response = await fetch(`${API}${path}`, { ...options, headers });
+  const controller = new AbortController();
+  const externalSignal = fetchOptions.signal;
+  let timedOut = false;
+  const timeoutId = Number.isFinite(timeoutMs) && timeoutMs > 0
+    ? setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs)
+    : null;
+  const abortFromCaller = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) controller.abort();
+    else externalSignal.addEventListener("abort", abortFromCaller, { once: true });
+  }
+  let response;
+  try {
+    response = await fetch(`${API}${path}`, { ...fetchOptions, headers, signal: controller.signal });
+  } catch (error) {
+    if (timedOut) {
+      const timeoutError = new Error("The server is taking longer than expected. Please try again.");
+      timeoutError.code = "API_TIMEOUT";
+      throw timeoutError;
+    }
+    if (error?.name === "AbortError") throw new Error("Request cancelled.");
+    throw error;
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+    if (externalSignal) externalSignal.removeEventListener("abort", abortFromCaller);
+  }
   const contentType = response.headers.get("content-type") || "";
   const raw = await response.text();
   let data = {};

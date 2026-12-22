@@ -470,6 +470,22 @@ router.post("/register", registrationOtpLimiter, async (req, res, next) => {
       }
     }
 
+    const rootState = await pool.query(
+      `SELECT m.id,m.status,m.referral_code FROM system_root_identity r
+       JOIN members m ON m.id=r.member_id WHERE r.root_key=1`
+    );
+    if (!rootState.rowCount) {
+      const count = await pool.query("SELECT COUNT(*)::int AS total FROM members");
+      if (Number(count.rows[0]?.total || 0) > 0) {
+        return res.status(503).json({ success:false, message:"The existing PEERGOLD members need a one-time root ADMIN setup before registration can continue." });
+      }
+      if (sponsorCode) {
+        return res.status(400).json({ success:false, message:"The first PEERGOLD account does not need a referral code. Leave the sponsor field empty." });
+      }
+    } else if (rootState.rows[0].status !== "active") {
+      return res.status(503).json({ success:false, message:"The PEERGOLD root ADMIN ID is inactive. Registration is temporarily unavailable." });
+    }
+
     const testAlias = testMode && syntheticEmail;
 
     if (testAlias && !process.env.MASTER_TEST_EMAIL) {
@@ -627,25 +643,65 @@ router.post(
       const payload = challenge.payload;
       const id = crypto.randomUUID();
 
-      const referralCode =
-        `PG${crypto.randomBytes(5).toString("hex").toUpperCase()}`;
+      // The permanent root is stored in PostgreSQL, not in hosting environment variables.
+      // Serialize first-account creation and root lookup to prevent concurrent root claims.
+      await client.query("SELECT pg_advisory_xact_lock($1)", [734921807]);
+      const rootResult = await client.query(
+        `SELECT m.id,m.referral_code,m.status
+           FROM system_root_identity r
+           JOIN members m ON m.id=r.member_id
+          WHERE r.root_key=1
+          FOR UPDATE OF m`
+      );
+
+      const referralCode = `PG${crypto.randomBytes(5).toString("hex").toUpperCase()}`;
       const userCode = generateId("UID");
+      let resolvedSponsorCode = String(payload.sponsorCode || "").trim().toUpperCase();
+      let isInitialRoot = false;
+
+      if (!rootResult.rowCount) {
+        const memberCount = await client.query("SELECT COUNT(*)::int AS total FROM members");
+        if (Number(memberCount.rows[0]?.total || 0) !== 0) {
+          throw Object.assign(new Error("The existing PEERGOLD members need a one-time root ADMIN setup before registration can continue."), { status: 503 });
+        }
+        if (resolvedSponsorCode) {
+          throw Object.assign(new Error("The first PEERGOLD account does not need a referral code. Leave the sponsor field empty."), { status: 400 });
+        }
+        resolvedSponsorCode = "";
+        isInitialRoot = true;
+      } else {
+        const root = rootResult.rows[0];
+        if (root.status !== "active") {
+          throw Object.assign(new Error("The PEERGOLD root ADMIN ID is inactive. Registration is temporarily unavailable."), { status: 503 });
+        }
+        if (!resolvedSponsorCode) {
+          resolvedSponsorCode = String(root.referral_code).toUpperCase();
+        } else {
+          const sponsor = await client.query(
+            "SELECT referral_code FROM members WHERE referral_code=$1 AND status='active' FOR SHARE",
+            [resolvedSponsorCode]
+          );
+          if (!sponsor.rowCount) {
+            throw Object.assign(new Error("Referral code not found or inactive."), { status: 400 });
+          }
+        }
+      }
 
       const inserted = await client.query(
         `INSERT INTO members
-         (id,full_name,email,password_hash,referral_code,sponsor_code,user_code)
-         VALUES($1,$2,$3,$4,$5,$6,$7)
+         (id,full_name,email,password_hash,referral_code,sponsor_code,user_code,role)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8)
          RETURNING id,full_name,email,referral_code,sponsor_code,user_code,status,role,created_at`,
-        [
-          id,
-          payload.fullName,
-          challenge.email,
-          payload.passwordHash,
-          referralCode,
-          payload.sponsorCode || "",
-          userCode
-        ]
+        [id, payload.fullName, challenge.email, payload.passwordHash, referralCode, resolvedSponsorCode, userCode, isInitialRoot ? "master_admin" : "member"]
       );
+
+      if (isInitialRoot) {
+        await client.query(
+          `INSERT INTO system_root_identity(root_key,member_id,initialized_by,initialized_at)
+           VALUES(1,$1,$2,NOW())`,
+          [id, challenge.email]
+        );
+      }
 
       await client.query(
         "UPDATE otp_challenges SET consumed_at=NOW() WHERE id=$1",

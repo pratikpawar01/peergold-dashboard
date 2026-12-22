@@ -929,3 +929,120 @@
   .pg-pin-checkout-network b { width:100%; margin-left:16px; }
   .pg-pin-checkout-address { font-size:.66rem; }
 }
+
+
+/* ============================================================================
+   MOBILE-ONLY FIX: remove the periodic bright/fade flash from the button sheen.
+   Keep the same sheen beam, animation timing, halo, touch states and all theme
+   styling. The beam remains smoothly visible while it travels, instead of
+   abruptly appearing/disappearing during each animation cycle.
+   Desktop animation is intentionally unchanged.
+   ============================================================================ */
+@keyframes pg-rn-btn-sheen-mobile {
+  0% {
+    transform: translateX(-160%) skewX(-24deg);
+    opacity: 0.95;
+  }
+  100% {
+    transform: translateX(340%) skewX(-24deg);
+    opacity: 0.95;
+  }
+}
+
+@media (hover: none) and (pointer: coarse) {
+  .pg-shell .btn-saffron::after,
+  .pg-shell .pg-gold-button::after,
+  .pg-shell .pg-transfer-success-button::after,
+  .pg-shell .btn-indigo::after,
+  .pg-shell .pg-ph-request-button::after,
+  .pg-shell .pg-pin-verify-button::after,
+  .pg-shell .btn-outline::after,
+  .pg-shell .pg-secondary-button::after,
+  .pg-shell .pg-admin-outline::after,
+  .pg-shell .pg-team-chart-view::after,
+  .pg-shell .pg-icon-button::after,
+  .pg-shell .pg-pagination button::after,
+  .pg-shell .seg button::after,
+  .pg-shell .pg-ph-tabs button::after,
+  .pg-shell .pg-gh-tabs button::after,
+  .pg-shell .fx-pill::after,
+  .pg-shell .pg-ph-filter::after,
+  .pg-shell .pg-nav-item::after,
+  .pg-shell .pg-drawer-link::after,
+  .pg-shell .pg-wallet-action-alert button:not(.pg-wallet-action-alert-close)::after {
+    animation-name: pg-rn-btn-sheen-mobile !important;
+  }
+}
+
+@media (max-width: 640px) {
+  .pg-shell .pg-ph-send-all-panel {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 12px;
+    padding: 14px;
+  }
+  .pg-shell .pg-ph-send-all-action {
+    width: 100%;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .pg-shell .pg-ph-send-all-total {
+    font-size: 1.02rem;
+  }
+  .pg-shell .pg-ph-send-all-button {
+    min-width: 118px;
+    min-height: 40px !important;
+  }
+}
+
+
+/* Compact PH commitment upgrade card: same 2-column footprint as Total Profit on mobile. */
+@media (max-width: 720px) {
+  .pg-shell.pg-shell .pg-ph-streak-upgrade-card {
+    width: calc((100% - 8px) / 2) !important;
+    min-width: 0 !important;
+    max-width: none !important;
+    padding: 11px !important;
+    gap: 8px !important;
+  }
+  .pg-shell.pg-shell .pg-ph-streak-upgrade-card .pg-ph-streak-upgrade-heading {
+    align-items: flex-start;
+    gap: 6px;
+  }
+  .pg-shell.pg-shell .pg-ph-streak-upgrade-card .pg-ph-streak-upgrade-heading strong {
+    font-size: .82rem;
+    line-height: 1.25;
+  }
+  .pg-shell.pg-shell .pg-ph-streak-upgrade-card .pg-ph-streak-commit-controls label {
+    font-size: .57rem !important;
+  }
+  .pg-shell.pg-shell .pg-ph-streak-upgrade-card .pg-ph-streak-commit-controls select,
+  .pg-shell.pg-shell .pg-ph-streak-upgrade-card .pg-ph-streak-commit-controls button {
+    min-height: 36px;
+    font-size: .68rem;
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+  .pg-shell.pg-shell .pg-ph-streak-upgrade-note { font-size: .61rem; line-height: 1.4; }
+}
+@media (max-width: 360px) {
+  .pg-shell.pg-shell .pg-ph-streak-upgrade-card { width: 100% !important; }
+}
+
+
+/* Compact daily-cycle and grace timers to the dashboard stat-card footprint. */
+@media (max-width: 700px) {
+  .pg-shell.pg-shell .pg-ph-timer-grid { width: 100%; max-width: 100%; gap: 7px !important; }
+  .pg-shell.pg-shell .pg-rn-timer-card {
+    min-height: 72px !important;
+    height: auto !important;
+    padding: 8px 9px !important;
+    gap: 6px !important;
+    border-radius: 11px !important;
+    border-top-width: 2px !important;
+  }
+  .pg-shell.pg-shell .pg-rn-timer-clock { font-size: clamp(.86rem, 3.2vw, 1.02rem) !important; }
+  .pg-shell.pg-shell .pg-rn-timer-card .pg-eyebrow { font-size: .52rem !important; }
+  .pg-shell.pg-shell .pg-rn-timer-card small { font-size: .57rem !important; }
+  .pg-shell.pg-shell .pg-rn-timer-svg { width: 38px !important; height: 38px !important; }
+}

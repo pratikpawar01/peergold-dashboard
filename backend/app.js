@@ -58,9 +58,10 @@ app.get("/api/cron/link-swap-expiry", async (req, res) => {
   try {
     const linkSwap = require("./services/linkSwap");
     const linkAssignment = require("./services/linkAssignment");
+    const upgradeExpiry = await require("./services/phStreakUpgradeExpiry").expireUnrequestedPostCompletionUpgrades({ limit: 500 });
     const expiry = await linkSwap.sweepExpiredLinks({ limit: 500, adminEmail: "vercel-cron" });
-    const assignment = await linkAssignment.processAutomaticAssignments({ limit: 100, actor: "vercel-cron" });
-    res.json({ success: true, expiry, assignment });
+    const assignment = expiry.automaticAssignment || await linkAssignment.processAutomaticAssignments({ limit: 100, actor: "vercel-cron" });
+    res.json({ success: true, upgradeExpiry, expiry, assignment });
   } catch (error) {
     console.error("Scheduled link expiry failed:", error.message);
     res.status(500).json({ success: false, message: "Scheduled link expiry failed." });
@@ -118,10 +119,8 @@ app.use((err, req, res, _next) => {
 
   // Email connection failure
   if (
-    err.code === "ETIMEDOUT" ||
-    err.code === "ECONNECTION" ||
-    err.code === "ESOCKET" ||
-    err.code === "EDNS"
+    (err.code === "ETIMEDOUT" || err.code === "ECONNECTION" || err.code === "ESOCKET" || err.code === "EDNS") &&
+    (err.command || err.responseCode || /smtp|email|mailbox/i.test(String(err.message || "")))
   ) {
     return res.status(503).json({
       success: false,
@@ -129,10 +128,20 @@ app.use((err, req, res, _next) => {
     });
   }
 
+  // Blockchain RPC failures must remain retryable and must never be described as SMTP errors.
+  const blockchainRoute = /\/(pins\/(prepare|claim|submit|confirm|fail)|ph-requests\/(batch|[^/]+\/(prepare-payment|submit-tx|confirm-payment))|wallet\/contract-account)/.test(String(req.originalUrl || ""));
+  if (blockchainRoute && (err.code === "BLOCKCHAIN_RPC_UNAVAILABLE" || err.code === "TIMEOUT" || /request timeout|rpc endpoint.*unavailable|fetch failed/i.test(String(err.message || "")))) {
+    return res.status(503).json({
+      success: false,
+      code: "BLOCKCHAIN_RPC_UNAVAILABLE",
+      message: "BNB Testnet RPC is temporarily unavailable. The submitted payment has not been marked failed. Retry verification with the same transaction hash; do not send another payment."
+    });
+  }
+
   // Database connection failure
   if (
-    err.code === "ECONNREFUSED" ||
-    err.code === "ENOTFOUND"
+    (err.code === "ECONNREFUSED" && !blockchainRoute) ||
+    (err.code === "ENOTFOUND" && !blockchainRoute)
   ) {
     return res.status(503).json({
       success: false,

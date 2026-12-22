@@ -5,7 +5,7 @@ async function getSettings(client) {
   const result = await client.query("SELECT value FROM app_settings WHERE key='compensation'");
   return result.rows[0]?.value || {
     levelAmounts: Array(10).fill(0.5),
-    levelUnlockDirects: Array(10).fill(1),
+    levelUnlockDirects: Array.from({ length: 10 }, (_, index) => index + 1),
     enabled: false
   };
 }
@@ -26,18 +26,35 @@ async function getUplines(client, memberId, limit = 10) {
   return result.rows.map(row => ({ ...row, generation: Number(row.generation) - 1 }));
 }
 
-// Active Direct = active direct referral with at least one PH recorded as completed.
+// A direct becomes permanently qualified on their first successfully completed PH.
+// The qualification row is written in the same transaction as PH completion.
+async function recordDirectQualification(client, memberId, phId) {
+  const direct = await client.query(`
+    SELECT id, sponsor_code, status FROM members WHERE id=$1 FOR UPDATE
+  `, [memberId]);
+  const row = direct.rows[0];
+  if (!row || row.status !== 'active' || !row.sponsor_code) return null;
+  const sponsor = await client.query(
+    `SELECT id FROM members WHERE referral_code=$1 AND status='active' LIMIT 1`,
+    [row.sponsor_code]
+  );
+  if (!sponsor.rowCount) return null;
+  const inserted = await client.query(`
+    INSERT INTO member_direct_qualifications(sponsor_member_id,direct_member_id,first_ph_id)
+    VALUES($1,$2,$3)
+    ON CONFLICT(direct_member_id) DO NOTHING
+    RETURNING sponsor_member_id,direct_member_id,qualified_at
+  `, [sponsor.rows[0].id, memberId, String(phId)]);
+  return inserted.rows[0] || null;
+}
+
+// Count unique direct members who have qualified by completing their first PH.
+// Qualification is permanent after it is recorded.
 async function activeDirectCount(client, memberId) {
   const result = await client.query(`
     SELECT COUNT(*)::int AS total
-    FROM members child
-    JOIN members parent ON parent.referral_code=child.sponsor_code
-    WHERE parent.id=$1 AND child.status='active'
-      AND EXISTS (
-        SELECT 1 FROM ph_requests p
-        WHERE p.member_id=child.id
-          AND (p.payment_sent_at IS NOT NULL OR p.status IN ('Completed','COMPLETED','Payment Sent','SUCCESSFUL'))
-      )
+    FROM member_direct_qualifications
+    WHERE sponsor_member_id=$1
   `, [memberId]);
   return Number(result.rows[0]?.total || 0);
 }
@@ -64,6 +81,7 @@ async function recordCompletedPhIncome(client, { phId, memberId, phAmount, membe
     throw new Error('A valid completed PH ID, member ID and PH amount are required.');
   }
   const eventKey = `PH:${String(phId)}`;
+  await recordDirectQualification(client, memberId, phId);
   const settings = await getSettings(client);
   if (settings.enabled !== true) {
     return { duplicate: false, posted: [], commissionsDisabled: true };
@@ -84,7 +102,7 @@ async function recordCompletedPhIncome(client, { phId, memberId, phAmount, membe
   for (const upline of uplines) {
     const level = upline.generation;
     const reward = Number(levelAmounts[level - 1] || 0);
-    const required = 1;
+    const required = level;
     if (reward <= MONEY_EPSILON) continue;
 
     const activeDirects = await activeDirectCount(client, upline.id);
@@ -107,6 +125,7 @@ async function recordCompletedPhIncome(client, { phId, memberId, phAmount, membe
         commissionKind: 'level',
         level,
         requiredActiveDirects: required,
+        qualificationRule: 'progressive_unique_directs',
         activeDirectsAtCompletion: activeDirects
       }
     });
@@ -116,4 +135,4 @@ async function recordCompletedPhIncome(client, { phId, memberId, phAmount, membe
   return { duplicate: false, posted, commissionsDisabled: false };
 }
 
-module.exports = { recordCompletedPhIncome, getSettings, activeDirectCount };
+module.exports = { recordCompletedPhIncome, getSettings, activeDirectCount, recordDirectQualification };

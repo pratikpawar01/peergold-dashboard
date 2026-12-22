@@ -7,6 +7,7 @@ const { recordCompletedPhIncome } = require('../services/commissionEngine');
 const { sweepExpiredLinks } = require('../services/linkSwap');
 const blockchain = require('../services/peergoldBlockchain');
 const { getActivePinWallet } = require('../services/pinWalletRotation');
+const { expireUnrequestedPostCompletionUpgrades } = require('../services/phStreakUpgradeExpiry');
 const router = express.Router();
 
 router.use(requireAuth);
@@ -39,6 +40,58 @@ async function assertPhPinAllocated(db, { phId, memberId, pinId, lock = false })
   if (!result.rowCount) throw fail('This PH request does not have its own valid reserved PIN. It cannot proceed to payment.', 409);
   return result.rows[0];
 }
+
+async function getPhPaymentRecipients(db, phId) {
+  const links = await db.query(`SELECT l.id,l.amount,l.status,
+      COALESCE(NULLIF(m.wallet_address,''),m.verified_wallet_address,NULLIF(g.wallet_address,''),sw.wallet_address,'') AS recipient_wallet
+    FROM help_links l
+    LEFT JOIN gh_requests g ON g.id=l.gh_id
+    LEFT JOIN members m ON m.id=l.receiver_id
+    LEFT JOIN system_wallet_profiles sw ON sw.id=l.system_wallet_profile_id
+    WHERE l.ph_id=$1::varchar(80)
+      AND l.status IN ('PENDING','SLIP_UPLOADED','CONFIRMED')
+      AND COALESCE(g.status,'OPEN')<>'CANCELLED'
+    ORDER BY l.created_at ASC,l.id ASC`, [phId]);
+  const active = links.rows.filter((row) => Number(row.amount) > 0);
+  const total = active.reduce((sum, row) => sum + Number(row.amount), 0);
+  if (Math.abs(total - 20) > 0.000001) throw fail('This PH is not fully matched for the complete 20 USDT payment.', 409);
+  if (active.some((row) => !/^0x[a-fA-F0-9]{40}$/.test(String(row.recipient_wallet || '')))) {
+    throw fail('One or more assigned GH wallet addresses are missing or invalid.', 409);
+  }
+  if (active.length === 1 && Math.abs(Number(active[0].amount) - 20) < 0.000001) {
+    return { recipientA: active[0].recipient_wallet, recipientB: active[0].recipient_wallet, links: active };
+  }
+  if (active.length === 2 && active.every((row) => Math.abs(Number(row.amount) - 10) < 0.000001)) {
+    return { recipientA: active[0].recipient_wallet, recipientB: active[1].recipient_wallet, links: active };
+  }
+  throw fail('PH assignment must be one 20 USDT recipient or two 10 USDT recipients.', 409);
+}
+
+async function claimPhTransaction(client, { txHash, memberId, phRequestIds, paymentKind }) {
+  const normalizedHash = String(txHash).toLowerCase();
+  const idsJson = JSON.stringify(phRequestIds);
+  await client.query(`INSERT INTO ph_payment_tx_claims(transaction_hash,member_id,request_ids,payment_kind,status)
+    VALUES($1,$2::uuid,$3::jsonb,$4,'SUBMITTED') ON CONFLICT(transaction_hash) DO NOTHING`,
+    [normalizedHash, memberId, idsJson, paymentKind]);
+  const result = await client.query(`SELECT member_id,request_ids,payment_kind,status
+    FROM ph_payment_tx_claims WHERE transaction_hash=$1 FOR UPDATE`, [normalizedHash]);
+  const claim = result.rows[0];
+  if (!claim || claim.member_id !== memberId || claim.payment_kind !== paymentKind ||
+      JSON.stringify(claim.request_ids) !== JSON.stringify(phRequestIds)) {
+    throw fail('This blockchain transaction hash is already reserved for a different PEERGOLD PH payment.', 409);
+  }
+  return claim;
+}
+
+async function assertPhNotReservedByBatch(db, ph) {
+  if(!ph?.payment_batch_intent_id) return;
+  const result=await db.query(`SELECT status,expires_at FROM ph_payment_batch_intents WHERE id=$1 FOR UPDATE`,[ph.payment_batch_intent_id]);
+  const intent=result.rows[0];
+  if(intent&&(intent.status==='SUBMITTED'||(intent.status==='PREPARED'&&new Date(intent.expires_at).getTime()>Date.now()))) {
+    throw fail('This PH request is currently reserved by Send All PH. Finish or verify that batch before sending it individually.',409);
+  }
+  await db.query(`UPDATE ph_requests SET payment_batch_intent_id=NULL WHERE id=$1 AND payment_batch_intent_id=$2`,[ph.id,ph.payment_batch_intent_id]);
+}
 const getPlatformSettings = async (db=pool) => { const r=await db.query("SELECT value FROM app_settings WHERE key='platform_settings'"); const v=r.rows[0]?.value||{}; const days=Array.isArray(v.ghInstallmentDays)&&v.ghInstallmentDays.length===2?v.ghInstallmentDays.map(Number):[8,16]; return {pinPrice:Number(v.pinPrice??5),dailyPhLimit:Math.max(1,Math.min(1000,Math.floor(Number(v.dailyPhLimit??10)))),ghInstallmentDays:days,ghDueHours:Math.max(1,Math.min(168,Math.floor(Number(v.ghDueHours??24))))}; };
 
 
@@ -46,6 +99,7 @@ const getPlatformSettings = async (db=pool) => { const r=await db.query("SELECT 
 // Progressive PH streak API. Each upgrade creates an independent qualification group.
 router.get('/ph-streak', async (req,res,next) => {
   try {
+    await expireUnrequestedPostCompletionUpgrades({ memberId: req.auth.sub });
     const groups = await pool.query(`SELECT id,group_number,ph_quantity,successful_streak_count,qualified_at,created_at
       FROM ph_streak_commitment_groups WHERE member_id=$1 AND status='ACTIVE' ORDER BY group_number`,[req.auth.sub]);
     const total = groups.rows.reduce((n,g)=>n+Number(g.ph_quantity),0);
@@ -64,30 +118,38 @@ router.get('/ph-streak', async (req,res,next) => {
         ON CONFLICT(member_id,cycle_date) DO NOTHING RETURNING id,break_stage,break_total_ph,break_total_ph_value`,[req.auth.sub,total]);
       if (missed.rowCount) for (const group of groups.rows) await pool.query(`INSERT INTO ph_streak_cycle_groups(cycle_id,group_id) VALUES($1::uuid,$2::uuid) ON CONFLICT DO NOTHING`,[missed.rows[0].id,group.id]);
       await pool.query(`UPDATE ph_streak_daily_cycles SET status='RESTORATION',
-        restoration_deadline_at=COALESCE(restoration_deadline_at,(((cycle_date + 1)::timestamp) AT TIME ZONE 'Asia/Kolkata') + INTERVAL '24 hours'),
-        restore_available_at=COALESCE(restore_available_at,(((cycle_date + 1)::timestamp) AT TIME ZONE 'Asia/Kolkata') + INTERVAL '24 hours'),
-        restore_expires_at=COALESCE(restore_expires_at,(((cycle_date + 2)::timestamp) AT TIME ZONE 'Asia/Kolkata') + INTERVAL '24 hours'),
+        restoration_deadline_at=COALESCE(restoration_deadline_at,((cycle_date + 2)::timestamp) AT TIME ZONE 'Asia/Kolkata'),
+        restore_available_at=COALESCE(restore_available_at,((cycle_date + 2)::timestamp) AT TIME ZONE 'Asia/Kolkata'),
+        restore_expires_at=COALESCE(restore_expires_at,((cycle_date + 3)::timestamp) AT TIME ZONE 'Asia/Kolkata'),
         break_stage=CASE WHEN break_stage=0 THEN COALESCE((SELECT overall_successful_streak_count FROM ph_streak_member_state WHERE member_id=$1),0) ELSE break_stage END,
         break_total_ph=CASE WHEN break_total_ph=0 THEN COALESCE((SELECT COUNT(*)::int FROM ph_requests WHERE member_id=$1 AND payment_sent_at IS NOT NULL),0) ELSE break_total_ph END,
         break_total_ph_value=CASE WHEN break_total_ph_value=0 THEN COALESCE((SELECT SUM(amount) FROM ph_requests WHERE member_id=$1 AND payment_sent_at IS NOT NULL),0) ELSE break_total_ph_value END
-        WHERE member_id=$1 AND status='PENDING' AND cycle_date < (NOW() AT TIME ZONE 'Asia/Kolkata')::date`,[req.auth.sub]);
+        WHERE member_id=$1 AND status='PENDING' AND cycle_date < (NOW() AT TIME ZONE 'Asia/Kolkata')::date
+          AND ((cycle_date + 2)::timestamp AT TIME ZONE 'Asia/Kolkata') <= NOW()`,[req.auth.sub]);
       const restoreState=await pool.query(`SELECT restoration_attempts FROM ph_streak_member_state WHERE member_id=$1::uuid`,[req.auth.sub]);
+      const expiredBatchIntents=await pool.query(`SELECT id FROM ph_payment_batch_intents WHERE member_id=$1::uuid AND status='PREPARED' AND expires_at<=NOW()`,[req.auth.sub]);
+      for(const expiredIntent of expiredBatchIntents.rows){
+        await pool.query(`UPDATE ph_payment_batch_intents SET status='EXPIRED' WHERE id=$1 AND status='PREPARED'`,[expiredIntent.id]);
+        await pool.query(`UPDATE ph_requests SET payment_batch_intent_id=NULL WHERE member_id=$1::uuid AND payment_batch_intent_id=$2`,[req.auth.sub,expiredIntent.id]);
+      }
+      const activeBatchIntent=await pool.query(`SELECT id FROM ph_payment_batch_intents WHERE member_id=$1::uuid
+        AND (status='SUBMITTED' OR (status='PREPARED' AND expires_at>NOW())) LIMIT 1`,[req.auth.sub]);
       const thirdBreakCycle=await pool.query(`SELECT id,break_stage,break_total_ph,break_total_ph_value FROM ph_streak_daily_cycles
         WHERE member_id=$1::uuid AND status='RESTORATION' AND restored_at IS NULL ORDER BY cycle_date DESC LIMIT 1 FOR UPDATE`,[req.auth.sub]);
-      if(Number(restoreState.rows[0]?.restoration_attempts||0)>=2 && thirdBreakCycle.rowCount){
+      if(Number(restoreState.rows[0]?.restoration_attempts||0)>=2 && thirdBreakCycle.rowCount && !activeBatchIntent.rowCount){
         const broken=thirdBreakCycle.rows[0];
         await pool.query(`UPDATE ph_streak_commitment_groups SET status='ARCHIVED' WHERE member_id=$1 AND status='ACTIVE'`,[req.auth.sub]);
         await pool.query(`UPDATE gh_requests SET status='CANCELLED',unmatched_balance=0,metadata=metadata || jsonb_build_object('lapsedByStreakReset',true,'lapsedAt',NOW())
           WHERE member_id=$1 AND gh_type='PH_USER' AND metadata->>'source'='PH_STREAK' AND status NOT IN ('COMPLETED','CANCELLED')`,[req.auth.sub]);
         await pool.query(`UPDATE pin_purchases pp SET status='AVAILABLE' FROM ph_requests p
-          WHERE p.member_id=$1 AND p.payment_sent_at IS NULL AND p.payment_tx_hash IS NULL AND p.status NOT IN ('Completed','COMPLETED','EXPIRED')
+          WHERE p.member_id=$1 AND p.payment_sent_at IS NULL AND p.payment_tx_hash IS NULL AND p.payment_batch_intent_id IS NULL AND p.status NOT IN ('Completed','COMPLETED','EXPIRED')
             AND p.metadata->>'streakCycleId' IS NOT NULL AND p.metadata->>'pinId'=pp.id AND pp.member_id=$1 AND pp.status='REQUESTED'`,[req.auth.sub]);
         await pool.query(`UPDATE ph_requests SET status='EXPIRED',expired_at=COALESCE(expired_at,NOW()),unmatched_balance=0,
           metadata=metadata || jsonb_build_object('lapsedByStreakReset',true,'lapsedAt',NOW())
-          WHERE member_id=$1 AND payment_sent_at IS NULL AND payment_tx_hash IS NULL AND status NOT IN ('Completed','COMPLETED','EXPIRED') AND metadata->>'streakCycleId' IS NOT NULL`,[req.auth.sub]);
+          WHERE member_id=$1 AND payment_sent_at IS NULL AND payment_tx_hash IS NULL AND payment_batch_intent_id IS NULL AND status NOT IN ('Completed','COMPLETED','EXPIRED') AND metadata->>'streakCycleId' IS NOT NULL`,[req.auth.sub]);
         await pool.query(`UPDATE ph_streak_member_state SET overall_successful_streak_count=0,last_successful_cycle_date=NULL,streak_active=FALSE,
           last_break_stage=$2,updated_at=NOW() WHERE member_id=$1::uuid`,[req.auth.sub,broken.break_stage]);
-        await pool.query(`UPDATE ph_streak_daily_cycles SET status='MISSED' WHERE id=$1::uuid`,[broken.id]);
+        await pool.query(`UPDATE ph_streak_daily_cycles SET status='MISSED',post_completion_upgrade_pending=FALSE WHERE id=$1::uuid`,[broken.id]);
         await pool.query(`INSERT INTO ph_streak_event_history(member_id,cycle_id,event_key,event_type,streak_number,ph_quantity,ph_value,status,details)
           VALUES($1::uuid,$2::uuid,$3,'STREAK_RESET',$4,$5,$6,'RESET',$7::jsonb) ON CONFLICT(event_key) DO NOTHING`,
           [req.auth.sub,broken.id,`streak-reset:${broken.id}`,broken.break_stage,broken.break_total_ph,broken.break_total_ph_value,
@@ -100,50 +162,117 @@ router.get('/ph-streak', async (req,res,next) => {
         WHERE member_id=$1 AND status='RESTORATION' AND restored_at IS NULL
           AND restore_expires_at IS NOT NULL AND restore_expires_at<=NOW()
         ORDER BY cycle_date DESC LIMIT 1 FOR UPDATE`,[req.auth.sub]);
-      if (expiredRestore.rowCount) {
+      if (expiredRestore.rowCount && !activeBatchIntent.rowCount) {
         await pool.query(`UPDATE ph_streak_commitment_groups SET status='ARCHIVED' WHERE member_id=$1 AND status='ACTIVE'`,[req.auth.sub]);
         await pool.query(`UPDATE gh_requests SET status='CANCELLED',unmatched_balance=0,
           metadata=metadata || jsonb_build_object('lapsedByStreakReset',true,'lapsedAt',NOW())
           WHERE member_id=$1 AND gh_type='PH_USER' AND metadata->>'source'='PH_STREAK'
             AND status NOT IN ('COMPLETED','CANCELLED')`,[req.auth.sub]);
         await pool.query(`UPDATE pin_purchases pp SET status='AVAILABLE' FROM ph_requests p
-          WHERE p.member_id=$1 AND p.payment_sent_at IS NULL AND p.payment_tx_hash IS NULL AND p.status NOT IN ('Completed','COMPLETED','EXPIRED')
+          WHERE p.member_id=$1 AND p.payment_sent_at IS NULL AND p.payment_tx_hash IS NULL AND p.payment_batch_intent_id IS NULL AND p.status NOT IN ('Completed','COMPLETED','EXPIRED')
             AND p.metadata->>'streakCycleId' IS NOT NULL AND p.metadata->>'pinId'=pp.id AND pp.member_id=$1 AND pp.status='REQUESTED'`,[req.auth.sub]);
         await pool.query(`UPDATE ph_requests SET status='EXPIRED',expired_at=COALESCE(expired_at,NOW()),unmatched_balance=0,
           metadata=metadata || jsonb_build_object('lapsedByStreakReset',true,'lapsedAt',NOW())
-          WHERE member_id=$1 AND payment_sent_at IS NULL AND payment_tx_hash IS NULL AND status NOT IN ('Completed','COMPLETED','EXPIRED') AND metadata->>'streakCycleId' IS NOT NULL`,[req.auth.sub]);
+          WHERE member_id=$1 AND payment_sent_at IS NULL AND payment_tx_hash IS NULL AND payment_batch_intent_id IS NULL AND status NOT IN ('Completed','COMPLETED','EXPIRED') AND metadata->>'streakCycleId' IS NOT NULL`,[req.auth.sub]);
         await pool.query(`UPDATE ph_streak_member_state SET overall_successful_streak_count=0,last_successful_cycle_date=NULL,
           streak_active=FALSE,last_break_stage=$2,updated_at=NOW() WHERE member_id=$1`,[req.auth.sub,expiredRestore.rows[0].break_stage]);
         await pool.query(`INSERT INTO ph_streak_event_history(member_id,cycle_id,event_key,event_type,streak_number,ph_quantity,ph_value,status,details)
           VALUES($1::uuid,$2::uuid,$3,'STREAK_RESET',$4,$5,$6,'RESET',$7::jsonb) ON CONFLICT(event_key) DO NOTHING`,
           [req.auth.sub,expiredRestore.rows[0].id,`streak-reset:${expiredRestore.rows[0].id}`,expiredRestore.rows[0].break_stage,expiredRestore.rows[0].break_total_ph,expiredRestore.rows[0].break_total_ph_value,JSON.stringify({reason:'RESTORATION_WINDOW_EXPIRED',historyPreserved:true,unreceivedGhLapsed:true})]);
-        await pool.query(`UPDATE ph_streak_daily_cycles SET status='MISSED' WHERE id=$1::uuid`,[expiredRestore.rows[0].id]);
+        await pool.query(`UPDATE ph_streak_daily_cycles SET status='MISSED',post_completion_upgrade_pending=FALSE WHERE id=$1::uuid`,[expiredRestore.rows[0].id]);
         groups.rows=[]; groups.rowCount=0;
       }
     }
-    const current = await pool.query(`SELECT id,cycle_date,commitment_total,completed_quantity,status,restoration_deadline_at,restore_available_at,restore_expires_at,restored_at,break_stage,break_total_ph,break_total_ph_value
+    const current = await pool.query(`SELECT id,cycle_date,commitment_total,completed_quantity,status,restoration_deadline_at,restore_available_at,restore_expires_at,restored_at,break_stage,break_total_ph,break_total_ph_value,
+        post_completion_upgrade_pending,post_completion_upgrade_streak_before,post_completion_upgrade_requested_at,post_completion_upgrade_grace_deadline_at
       FROM ph_streak_daily_cycles WHERE member_id=$1 ORDER BY cycle_date DESC LIMIT 1`,[req.auth.sub]);
     const memberState=await pool.query(`SELECT overall_successful_streak_count,restoration_attempts,streak_active,last_break_stage FROM ph_streak_member_state WHERE member_id=$1`,[req.auth.sub]);
-    const history = await pool.query(`SELECT id,event_type,streak_number,ph_quantity,ph_value,status,transaction_hash,details,created_at
-      FROM ph_streak_event_history WHERE member_id=$1
-      ORDER BY created_at DESC LIMIT 100`,[req.auth.sub]);
+    // One PH-centric history row per submitted request. Status changes from
+    // REQUESTED to COMPLETED only after the verified 20 USDT payment is recorded.
+    // Internal reset, restoration, upgrade and GH events are deliberately hidden.
+    const history = await pool.query(`SELECT p.id,'PH_REQUEST'::text AS event_type,
+        COALESCE(c.successful_cycle_number,0)::int AS streak_number,
+        1::int AS ph_quantity,p.amount::numeric AS ph_value,
+        CASE WHEN p.payment_sent_at IS NOT NULL THEN 'COMPLETED' WHEN p.status='EXPIRED' THEN 'EXPIRED' ELSE 'REQUESTED' END AS status,
+        p.payment_tx_hash AS transaction_hash,
+        jsonb_build_object('phRequestId',p.id,'cycleDate',c.cycle_date,
+          'requestedAt',p.created_at,'completedAt',p.payment_sent_at) AS details,
+        COALESCE(p.payment_sent_at,p.created_at) AS created_at
+      FROM ph_streak_cycle_requests cr
+      JOIN ph_streak_daily_cycles c ON c.id=cr.cycle_id
+      JOIN ph_requests p ON p.id=cr.ph_id
+      WHERE c.member_id=$1::uuid
+      ORDER BY COALESCE(p.payment_sent_at,p.created_at) DESC,p.id DESC LIMIT 200`,[req.auth.sub]);
+    const todayCycleResult = await pool.query(`SELECT c.id,c.cycle_date,c.commitment_total,c.requested_quantity,
+        c.completed_quantity,c.status,c.successful_cycle_number,c.post_completion_upgrade_pending,
+        c.post_completion_upgrade_streak_before,c.post_completion_upgrade_requested_at,c.post_completion_upgrade_grace_deadline_at,
+        COUNT(DISTINCT cr.ph_id)::int AS requested_count
+      FROM ph_streak_daily_cycles c
+      LEFT JOIN ph_streak_cycle_requests cr ON cr.cycle_id=c.id
+      WHERE c.member_id=$1::uuid AND c.cycle_date=(NOW() AT TIME ZONE 'Asia/Kolkata')::date
+      GROUP BY c.id LIMIT 1`,[req.auth.sub]);
+    const cycleHistory = await pool.query(`SELECT id,cycle_date,successful_cycle_number,commitment_total,
+        requested_quantity,completed_quantity,status,completed_at
+      FROM ph_streak_daily_cycles
+      WHERE member_id=$1 AND status='COMPLETED' AND post_completion_upgrade_pending=FALSE
+      ORDER BY cycle_date DESC LIMIT 30`,[req.auth.sub]);
     const timer = await pool.query(`SELECT NOW() AS server_now,
-      (date_trunc('day', NOW() AT TIME ZONE 'Asia/Kolkata') + INTERVAL '1 day') AT TIME ZONE 'Asia/Kolkata' AS regular_deadline_at`);
+      ((date_trunc('day', NOW() AT TIME ZONE 'Asia/Kolkata') + INTERVAL '1 day') AT TIME ZONE 'Asia/Kolkata') AS regular_deadline_at,
+      (SELECT MIN((p.metadata->>'streakCycleStart')::timestamptz + INTERVAL '24 hours')
+       FROM ph_requests p WHERE p.member_id=$1::uuid AND p.payment_sent_at IS NULL AND p.expired_at IS NULL
+         AND p.metadata->>'memberSubmitted'='true' AND p.metadata->>'streakCycleStart' IS NOT NULL
+         AND (p.metadata->>'streakCycleStart')::timestamptz + INTERVAL '48 hours' > NOW()) AS grace_started_at,
+      (SELECT MIN((p.metadata->>'streakCycleStart')::timestamptz + INTERVAL '48 hours')
+       FROM ph_requests p WHERE p.member_id=$1::uuid AND p.payment_sent_at IS NULL AND p.expired_at IS NULL
+         AND p.metadata->>'memberSubmitted'='true' AND p.metadata->>'streakCycleStart' IS NOT NULL
+         AND (p.metadata->>'streakCycleStart')::timestamptz + INTERVAL '48 hours' > NOW()) AS grace_deadline_at`,[req.auth.sub]);
     const totals=await pool.query(`SELECT COUNT(*)::int AS total_ph,COALESCE(SUM(amount),0)::numeric AS total_ph_value FROM ph_requests WHERE member_id=$1 AND payment_sent_at IS NOT NULL`,[req.auth.sub]);
+    const firstPhRequest=await pool.query(`SELECT EXISTS(
+       SELECT 1
+       FROM ph_streak_cycle_group_requests cgr
+       JOIN ph_streak_commitment_groups g ON g.id=cgr.group_id
+       JOIN ph_requests p ON p.id=cgr.ph_id
+       WHERE g.member_id=$1::uuid
+         AND g.status='ACTIVE'
+         AND p.member_id=$1::uuid
+         AND p.metadata->>'memberSubmitted'='true'
+     ) AS has_submitted_first_ph`,[req.auth.sub]);
     const restorationWalletResult=await getActivePinWallet(pool).catch(()=>null);
     const activeCycle=current.rows[0]||null;
     const restorationAttempts=Number(memberState.rows[0]?.restoration_attempts||0);
     const restorationFee=restorationAttempts===0?5:10;
     const restoreWindowOpen=Boolean(activeCycle?.restore_available_at && activeCycle?.restore_expires_at && new Date(activeCycle.restore_available_at).getTime()<=Date.now() && new Date(activeCycle.restore_expires_at).getTime()>Date.now() && !activeCycle.restored_at && memberState.rows[0]?.streak_active!==false);
-    res.json({success:true,streak:(groups.rows.length||memberState.rowCount)?{
+    const todayCycle=todayCycleResult.rows[0]||null;
+    const todayRequestedCount=Number(todayCycle?.requested_count||0);
+    let remainingPhToRequest = todayCycle && !['PENDING','COMPLETED'].includes(todayCycle.status)
+      ? 0 : Math.max(0,total-todayRequestedCount);
+    if (!todayCycle && ((activeCycle?.status === 'RESTORATION' && !activeCycle?.restored_at) || activeCycle?.post_completion_upgrade_pending)) remainingPhToRequest = 0;
+    if (todayCycle?.status === 'COMPLETED') {
+      // A post-completion upgrade is optional until the user actually submits
+      // its extra PH request. Only unallocated PH in incremental groups is shown.
+      const incrementalRemaining = await pool.query(`SELECT COALESCE(SUM(GREATEST(g.ph_quantity-COALESCE(a.allocated,0),0)),0)::int AS remaining
+        FROM ph_streak_cycle_groups cg
+        JOIN ph_streak_commitment_groups g ON g.id=cg.group_id AND g.status='ACTIVE'
+        LEFT JOIN (
+          SELECT group_id,COUNT(*)::int AS allocated
+          FROM ph_streak_cycle_group_requests WHERE cycle_id=$1::uuid GROUP BY group_id
+        ) a ON a.group_id=g.id
+        WHERE cg.cycle_id=$1::uuid AND cg.is_incremental=TRUE`, [todayCycle.id]);
+      remainingPhToRequest = Number(incrementalRemaining.rows[0]?.remaining || 0);
+    }
+    res.json({success:true,hasSubmittedFirstPh:Boolean(firstPhRequest.rows[0]?.has_submitted_first_ph),streak:(groups.rows.length||memberState.rowCount)?{
       daily_ph_commitment:memberState.rows[0]?.streak_active===false?0:total,successful_streak_count:Number(memberState.rows[0]?.overall_successful_streak_count||0),
       restoration_attempts:restorationAttempts,streak_active:memberState.rows[0]?.streak_active!==false,
       total_ph_count:Number(totals.rows[0]?.total_ph||0),total_ph_usdt:Number(totals.rows[0]?.total_ph_value||0),
       last_break_stage:Number(activeCycle?.break_stage||memberState.rows[0]?.last_break_stage||0),
-      completed_ph_count:Number(current.rows[0]?.completed_quantity||0),status:current.rows[0]?.status||'ACTIVE',restoration_deadline_at:current.rows[0]?.restoration_deadline_at||null
+      completed_ph_count:Number(todayCycle?.completed_quantity||0),status:(todayCycle?.status==='RESTORATION'||current.rows[0]?.status==='RESTORATION')?'RESTORATION':((todayCycle?.post_completion_upgrade_pending||current.rows[0]?.post_completion_upgrade_pending)?'UPGRADE_PENDING':(todayCycle?.status||current.rows[0]?.status||'ACTIVE')),restoration_deadline_at:current.rows[0]?.restoration_deadline_at||null
     }:null,groups:groups.rows.map(g=>({...g,ph_quantity:Number(g.ph_quantity),successful_streak_count:Number(g.successful_streak_count)})),
-    streakStarted:groups.rows.length>0,lockedDailyPhCommitment:total||null,history:history.rows.reverse(),cycle:current.rows[0]||null,
-    timer:{...timer.rows[0],buffer_deadline_at:current.rows[0]?.restoration_deadline_at||null},
+    streakStarted:groups.rows.length>0,lockedDailyPhCommitment:total||null,
+    history:history.rows.reverse(),cycle:current.rows[0]||null,todayCycle,
+    streakReinstatementPending:Boolean(todayCycle?.post_completion_upgrade_pending || current.rows[0]?.post_completion_upgrade_pending),
+    streakReinstatementDeadline:todayCycle?.post_completion_upgrade_grace_deadline_at || current.rows[0]?.post_completion_upgrade_grace_deadline_at || null,
+    todayRequestedCount,remainingPhToRequest,cycleHistory:cycleHistory.rows.reverse(),
+    timer:{...timer.rows[0],buffer_deadline_at:timer.rows[0]?.grace_deadline_at||null},
     restoration:{walletAddress:restorationWalletResult?.address||null,attempts:restorationAttempts,fee:restorationFee,availableAt:activeCycle?.restore_available_at||null,expiresAt:activeCycle?.restore_expires_at||null,available:restoreWindowOpen,breakStage:Number(activeCycle?.break_stage||0),totalStreak:Number(activeCycle?.break_stage||0),totalPH:Number(activeCycle?.break_total_ph||0),totalPHUsdt:Number(activeCycle?.break_total_ph_value||0)}});
   } catch(error) { next(error); }
 });
@@ -152,12 +281,18 @@ router.post('/ph-streak/commit', async (req,res,next) => {
   const requested=Number(req.body?.dailyPhCommitment);
   if(!Number.isInteger(requested)||requested<1||requested>10)
     return res.status(400).json({success:false,message:'Choose a daily PH commitment between 1 and 10.'});
+  await expireUnrequestedPostCompletionUpgrades({ memberId: req.auth.sub }).catch((error) => { throw error; });
   const client=await pool.connect();
   try {
     await client.query('BEGIN');
-    await client.query('SELECT id FROM members WHERE id=$1 FOR UPDATE',[req.auth.sub]);
+    const member=await client.query("SELECT id,status FROM members WHERE id=$1::uuid FOR UPDATE",[req.auth.sub]);
+    if(!member.rowCount||member.rows[0].status!=='active') throw fail('Active member account required.',403);
     const pendingRestore=await client.query(`SELECT id FROM ph_streak_daily_cycles WHERE member_id=$1::uuid AND status='RESTORATION' AND restored_at IS NULL LIMIT 1 FOR UPDATE`,[req.auth.sub]);
     if(pendingRestore.rowCount) throw fail('Restore your streak before changing your daily PH commitment.',409);
+    const pendingUpgrade=await client.query(`SELECT id FROM ph_streak_daily_cycles
+      WHERE member_id=$1::uuid AND post_completion_upgrade_pending=TRUE AND restored_at IS NULL
+        AND post_completion_upgrade_grace_deadline_at>NOW() LIMIT 1 FOR UPDATE`,[req.auth.sub]);
+    if(pendingUpgrade.rowCount) throw fail('Complete the additional PH payment or let its grace period finish before upgrading again.',409);
     const existing=await client.query(`SELECT COALESCE(SUM(ph_quantity),0)::int AS total,COUNT(*)::int AS groups
       FROM ph_streak_commitment_groups WHERE member_id=$1 AND status='ACTIVE'`,[req.auth.sub]);
     const total=Number(existing.rows[0].total||0);
@@ -179,9 +314,33 @@ router.post('/ph-streak/commit', async (req,res,next) => {
     await client.query(`INSERT INTO ph_streak_event_history(member_id,group_id,event_key,event_type,ph_quantity,status,details)
       VALUES($1::uuid,$2::uuid,$3,'STREAK_STARTED',$4,'ACTIVE',$5::jsonb) ON CONFLICT(event_key) DO NOTHING`,
       [req.auth.sub,groupId,`streak-group-started:${groupId}`,increase,JSON.stringify({groupNumber,dailyCommitment:requested,startsNewGeneration:total===0})]);
+    // If today's original cycle was already completed, attach this newly created
+    // qualification group to that same date as an incremental-only group. Its PH
+    // completion can advance this group, but must never award a second daily streak.
+    const todayCycle=await client.query(`SELECT id,status FROM ph_streak_daily_cycles
+      WHERE member_id=$1::uuid AND cycle_date=(NOW() AT TIME ZONE 'Asia/Kolkata')::date FOR UPDATE`,[req.auth.sub]);
+    if(todayCycle.rowCount && todayCycle.rows[0].status==='PENDING')
+      throw fail('Complete your already-requested PH before upgrading. To include extra PH in today’s streak, upgrade before requesting PH.',409);
+    const temporaryPostCompletionUpgrade = Boolean(todayCycle.rowCount && todayCycle.rows[0].status==='COMPLETED');
+    if(temporaryPostCompletionUpgrade){
+      await client.query(`INSERT INTO ph_streak_cycle_groups(cycle_id,group_id,is_incremental)
+        VALUES($1::uuid,$2::uuid,TRUE) ON CONFLICT(cycle_id,group_id) DO UPDATE SET is_incremental=TRUE`,
+        [todayCycle.rows[0].id,groupId]);
+      await client.query(`UPDATE ph_streak_daily_cycles SET commitment_total=$2::smallint
+        WHERE id=$1::uuid AND status='COMPLETED'`,[todayCycle.rows[0].id,requested]);
+      const expiresAt = await client.query(`SELECT ((date_trunc('day',NOW() AT TIME ZONE 'Asia/Kolkata') + INTERVAL '1 day') AT TIME ZONE 'Asia/Kolkata') AS expires_at`);
+      await client.query(`INSERT INTO ph_streak_upgrade_intents(
+          id,member_id,cycle_id,group_id,previous_commitment,upgraded_commitment,status,expires_at
+        ) VALUES($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::smallint,$6::smallint,'PENDING',$7::timestamptz)
+        ON CONFLICT(group_id) DO NOTHING`,
+        [crypto.randomUUID(),req.auth.sub,todayCycle.rows[0].id,groupId,total,requested,expiresAt.rows[0].expires_at]);
+    }
     await client.query('COMMIT');
     res.status(total?200:201).json({success:true,groupId,dailyPhCommitment:requested,addedPH:increase,
-      message:total?`Commitment increased to ${requested} PH. Your additional ${increase} PH qualification group starts its own 7-success track.`:`Your initial commitment of ${requested} PH per day is active.`});
+      temporaryPostCompletionUpgrade,
+      message:temporaryPostCompletionUpgrade
+        ? `Temporary upgrade to ${requested} PH. If you do not request the additional PH before 12:00 AM IST, the upgrade will automatically revert. Your completed streak is protected.`
+        : total?`Commitment increased to ${requested} PH. Your additional ${increase} PH qualification group starts its own 7-success track.`:`Your initial commitment of ${requested} PH per day is active.`});
   } catch(error){try{await client.query('ROLLBACK')}catch(_){} next(error);} finally{client.release();}
 });
 
@@ -254,7 +413,7 @@ router.post('/ph-streak/restore', async (req,res,next) => {
     const verified=await blockchain.verifySystemFeeTransfer({txHash,senderAddress:sender,recipientAddress:intent.recipient_wallet,amount:Number(intent.amount)});
     const cfg=blockchain.config();
     if(String(intent.token_address).toLowerCase()!==cfg.tokenAddress.toLowerCase()||Number(intent.chain_id)!==97) throw fail('The payment intent token/network configuration is invalid.',409);
-    const cycleResult=await client.query(`SELECT id,restore_available_at,restore_expires_at,restored_at,break_stage,break_total_ph,break_total_ph_value
+    const cycleResult=await client.query(`SELECT id,restore_available_at,restore_expires_at,restored_at,break_stage,break_total_ph,break_total_ph_value,post_completion_upgrade_pending,post_completion_upgrade_streak_before
       FROM ph_streak_daily_cycles WHERE id=$1::uuid AND member_id=$2::uuid FOR UPDATE`,[intent.cycle_id,req.auth.sub]);
     const cycle=cycleResult.rows[0];
     if(!cycle||cycle.restored_at||new Date(cycle.restore_expires_at).getTime()<=Date.now()) throw fail('The restoration window has closed.',409);
@@ -263,8 +422,10 @@ router.post('/ph-streak/restore', async (req,res,next) => {
       [req.auth.sub,cycle.id,intent.attempt_number,intent.streak_generation,intent.amount,verified.transactionHash,verified.senderAddress,verified.recipientAddress,verified.blockNumber]);
     await client.query(`UPDATE ph_streak_restoration_intents SET status='COMPLETED' WHERE id=$1`,[intentId]);
     await client.query(`UPDATE ph_streak_member_state SET restoration_attempts=$2,streak_active=TRUE,
-      last_successful_cycle_date=(NOW() AT TIME ZONE 'Asia/Kolkata')::date - 1,updated_at=NOW() WHERE member_id=$1::uuid`,[req.auth.sub,intent.attempt_number]);
-    await client.query(`UPDATE ph_streak_daily_cycles SET restored_at=NOW() WHERE id=$1::uuid`,[cycle.id]);
+      overall_successful_streak_count=CASE WHEN $3::boolean THEN GREATEST(overall_successful_streak_count,$4::int) ELSE overall_successful_streak_count END,
+      last_successful_cycle_date=(NOW() AT TIME ZONE 'Asia/Kolkata')::date - 1,updated_at=NOW() WHERE member_id=$1::uuid`,
+      [req.auth.sub,intent.attempt_number,Boolean(cycle.post_completion_upgrade_pending),Number(cycle.post_completion_upgrade_streak_before||cycle.break_stage||0)]);
+    await client.query(`UPDATE ph_streak_daily_cycles SET restored_at=NOW(),post_completion_upgrade_pending=FALSE WHERE id=$1::uuid`,[cycle.id]);
     await client.query(`INSERT INTO ph_streak_event_history(member_id,cycle_id,event_key,event_type,streak_number,ph_quantity,ph_value,status,transaction_hash,details)
       VALUES($1::uuid,$2::uuid,$3,'STREAK_RESTORED',$4,$5,$6,'RESTORED',$7,$8::jsonb) ON CONFLICT(event_key) DO NOTHING`,
       [req.auth.sub,cycle.id,`streak-restored:${cycle.id}:${intent.attempt_number}`,cycle.break_stage,cycle.break_total_ph,cycle.break_total_ph_value,verified.transactionHash,
@@ -345,8 +506,7 @@ router.get('/team-overview', async (req,res,next)=>{
         ) ph ON TRUE
         LEFT JOIN LATERAL (
           SELECT SUM(amount) AS level_income FROM member_income_ledger
-          WHERE member_id=d.id AND source_type='LEVEL_INCOME'
-            AND metadata->>'sourceMemberId'=d.id::text AND status<>'reversed'
+          WHERE member_id=d.id AND source_type='LEVEL_INCOME' AND status<>'reversed'
         ) li ON TRUE
         LEFT JOIN LATERAL (
           SELECT COUNT(*)::integer AS pin_holding
@@ -370,10 +530,12 @@ router.get('/team-overview', async (req,res,next)=>{
       `,[memberId])
     ]);
     const members=team.rows.map(r=>({...r,level:Number(r.level),total_investment:Number(r.total_investment),total_ph:Number(r.total_ph),ph_qty:Number(r.ph_qty),level_income:Number(r.level_income),pin_holding:Number(r.pin_holding)}));
+    const qualifiedDirectsResult=await pool.query('SELECT COUNT(*)::int AS total FROM member_direct_qualifications WHERE sponsor_member_id=$1',[memberId]);
+    const qualifiedDirectCount=Number(qualifiedDirectsResult.rows[0]?.total||0);
     const levels=Array.from({length:10},(_,i)=>{
       const level=i+1, rows=members.filter(m=>m.level===level);
-      const required=1;
-      const directCount=members.filter(m=>m.level===1 && m.status==='active' && Number(m.total_ph)>0).length;
+      const required=level;
+      const directCount=qualifiedDirectCount;
       const unlocked=directCount>=required;
       return {level,requiredActiveDirects:required,unlocked,memberCount:rows.length,activeMembers:rows.filter(m=>m.status==='active').length,totalInvestment:rows.reduce((s,m)=>s+m.total_investment,0),totalPHQty:rows.reduce((s,m)=>s+m.ph_qty,0),totalPH:rows.reduce((s,m)=>s+m.total_ph,0),levelIncome:rows.reduce((s,m)=>s+m.level_income,0),members:rows};
     });
@@ -400,19 +562,36 @@ router.get('/team-overview', async (req,res,next)=>{
       workingGroups.set(groupId,group);
     }
     workingIncome.history = [...workingGroups.values()].sort((a,b)=>new Date(b.created_at)-new Date(a.created_at));
-    res.json({success:true,workingIncome,team:{members,levels,totalMembers:members.length,directMembers:members.filter(m=>m.level===1).length,activeDirectMembers:members.filter(m=>m.level===1 && m.status==='active' && Number(m.total_ph)>0).length,activeMembers:members.filter(m=>m.status==='active').length,unlockedLevels:levels.filter(l=>l.unlocked).length},income:Object.fromEntries(Object.entries(totals).map(([k,v])=>[k,Number(v||0)])),levelUnlockDirects:Array(10).fill(1)});
+    res.json({success:true,workingIncome,team:{members,levels,totalMembers:members.length,directMembers:members.filter(m=>m.level===1).length,activeDirectMembers:qualifiedDirectCount,activeMembers:members.filter(m=>m.status==='active').length,unlockedLevels:levels.filter(l=>l.unlocked).length},income:Object.fromEntries(Object.entries(totals).map(([k,v])=>[k,Number(v||0)])),levelUnlockDirects:Array.from({length:10},(_,i)=>i+1)});
   } catch(error){next(error);}
 });
 
 router.get('/income-history', async(req,res,next)=>{
   try{
-    const result=await pool.query(`SELECT id,source_type,source_reference,amount,status,earned_at,claimed_at,metadata
-      FROM member_income_ledger
-      WHERE member_id=$1 AND source_type='LEVEL_INCOME' AND status<>'reversed'
-      ORDER BY earned_at DESC,id DESC LIMIT 1000`,[req.auth.sub]);
-    const rows=result.rows.map(row=>({...row,amount:Number(row.amount),incomeType:'LEVEL_INCOME'}));
-    const summary={LEVEL_INCOME:rows.reduce((acc,row)=>acc+row.amount,0)};
-    res.json({success:true,history:rows,summary});
+    const page=Math.max(1,Math.min(100000,Number.parseInt(req.query.page,10)||1));
+    const pageSize=10;
+    const offset=(page-1)*pageSize;
+    const countResult=await pool.query(`SELECT COUNT(*)::int AS total FROM member_income_ledger WHERE member_id=$1 AND source_type='LEVEL_INCOME' AND status<>'reversed'`,[req.auth.sub]);
+    const total=Number(countResult.rows[0]?.total||0);
+    const result=await pool.query(`
+      SELECT l.id,l.source_type,l.source_reference,l.amount,l.status,l.earned_at,l.claimed_at,l.metadata,
+             COALESCE(NULLIF(src.user_code,''),src.referral_code,l.metadata->>'sourceMemberId') AS source_member_user_id,
+             COALESCE(src.full_name,l.metadata->>'sourceMemberName','Member') AS source_member_name,
+             COALESCE(ph_meta.ph_quantity,1)::int AS ph_quantity,
+             COALESCE(ph_meta.ph_value::text,l.metadata->>'phAmount',l.metadata->>'baseAmount','0')::numeric AS ph_value
+      FROM member_income_ledger l
+      LEFT JOIN members src ON src.id=NULLIF(l.metadata->>'sourceMemberId','')::uuid
+      LEFT JOIN LATERAL (
+        SELECT COALESCE(NULLIF(p.metadata->>'quantity','')::int,1) AS ph_quantity,
+               p.amount AS ph_value
+        FROM ph_requests p WHERE p.id=l.source_reference LIMIT 1
+      ) ph_meta ON TRUE
+      WHERE l.member_id=$1 AND l.source_type='LEVEL_INCOME' AND l.status<>'reversed'
+      ORDER BY l.earned_at DESC,l.id DESC LIMIT $2 OFFSET $3
+    `,[req.auth.sub,pageSize,offset]);
+    const rows=result.rows.map(row=>({...row,amount:Number(row.amount),ph_quantity:Number(row.ph_quantity||1),ph_value:Number(row.ph_value||0),incomeType:'LEVEL_INCOME'}));
+    const summaryResult=await pool.query(`SELECT COALESCE(SUM(amount),0)::numeric AS total FROM member_income_ledger WHERE member_id=$1 AND source_type='LEVEL_INCOME' AND status<>'reversed'`,[req.auth.sub]);
+    res.json({success:true,history:rows,summary:{LEVEL_INCOME:Number(summaryResult.rows[0]?.total||0)},page,pageSize,total,pages:Math.max(1,Math.ceil(total/pageSize))});
   }catch(error){next(error);}
 });
 
@@ -433,13 +612,16 @@ router.get('/activity', async (req, res, next) => {
     // create one 12–24h GH entitlement after the full committed PH count is verified.
     // Release this member's scheduled PH-user entitlements when their own due time arrives.
     await pool.query("UPDATE gh_requests SET status='OPEN' WHERE member_id=$1::uuid AND gh_type='PH_USER' AND status='SCHEDULED' AND eligible_at<=NOW()",[memberId]);
-    const [pins, ph, gh, counts, wallet, matchedLinks, pinTransfers, availablePins] = await Promise.all([
+    const [pins, ph, gh, counts, wallet, matchedLinks, pinTransfers, availablePins, totalProfit] = await Promise.all([
       pool.query('SELECT id,quantity,amount,status,created_at,metadata FROM pin_purchases WHERE member_id=$1::uuid ORDER BY created_at DESC LIMIT 100', [memberId]),
-      pool.query('SELECT id,member_id,member_name,amount,status,created_at,approved_at,rejected_at,payment_sent_at,metadata,unmatched_balance,recipient_details_visible_at,ph_payment_deadline_at,expired_at,payment_tx_hash FROM ph_requests WHERE member_id=$1::uuid ORDER BY created_at DESC LIMIT 100', [memberId]),
+      pool.query(`SELECT id,member_id,member_name,amount,status,created_at,approved_at,rejected_at,payment_sent_at,metadata,unmatched_balance,recipient_details_visible_at,ph_payment_deadline_at,expired_at,payment_tx_hash,
+          CASE WHEN metadata->>'streakCycleStart' IS NOT NULL THEN (metadata->>'streakCycleStart')::timestamptz + INTERVAL '24 hours' ELSE NULL END AS streak_regular_deadline_at,
+          CASE WHEN metadata->>'streakCycleStart' IS NOT NULL THEN (metadata->>'streakCycleStart')::timestamptz + INTERVAL '48 hours' ELSE ph_payment_deadline_at END AS streak_grace_deadline_at
+        FROM ph_requests WHERE member_id=$1::uuid ORDER BY created_at DESC LIMIT 100`, [memberId]),
       pool.query(`SELECT g.id,g.requested_amount,g.unmatched_balance,g.status,g.created_at,g.eligible_at,g.gh_type,g.source_ph_id,g.source_installment,g.metadata,
           COALESCE(linked.gh_user_id,'') AS gh_user_id, COALESCE(linked.gh_username,'') AS gh_username,
           COALESCE(linked.gh_wallet_address,'') AS gh_wallet_address,
-          linked.completed_at,
+          linked.completed_at,linked.assignment_expires_at,linked.payment_submitted,
           CASE
             WHEN g.status='COMPLETED' THEN 'COMPLETED'
             WHEN NOW() < g.eligible_at THEN 'UPCOMING'
@@ -454,6 +636,9 @@ router.get('/activity', async (req, res, next) => {
             STRING_AGG(DISTINCT COALESCE(NULLIF(m.full_name,''),'Member'), ', ' ORDER BY COALESCE(NULLIF(m.full_name,''),'Member')) AS gh_username,
             STRING_AGG(DISTINCT COALESCE(NULLIF(m.wallet_address,''),''), ', ') AS gh_wallet_address,
             BOOL_OR(l.id IS NOT NULL) AS has_match,
+            MIN(l.expires_at) FILTER (WHERE l.status IN ('PENDING','SLIP_UPLOADED') AND p.payment_tx_hash IS NULL AND p.payment_sent_at IS NULL) AS assignment_expires_at,
+            BOOL_AND(p.payment_tx_hash IS NOT NULL OR p.payment_sent_at IS NOT NULL)
+              FILTER (WHERE l.status IN ('PENDING','SLIP_UPLOADED')) AS payment_submitted,
             MAX(p.payment_sent_at) FILTER (WHERE p.payment_sent_at IS NOT NULL) AS completed_at
           FROM help_links l
           LEFT JOIN members m ON m.id=l.sender_id
@@ -467,26 +652,39 @@ router.get('/activity', async (req, res, next) => {
           AND (created_at AT TIME ZONE 'Asia/Kolkata')::date=(NOW() AT TIME ZONE 'Asia/Kolkata')::date`, [memberId]),
       pool.query('SELECT wallet_address FROM members WHERE id=$1::uuid',[memberId]),
       pool.query(`SELECT l.id,l.ph_id,l.gh_id,l.amount,l.status,l.expires_at,l.created_at,
+                         p.payment_tx_hash,p.payment_sent_at,
                          g.gh_type,g.member_name AS gh_member_name,
                          CASE WHEN sw.id IS NOT NULL THEN CASE WHEN COALESCE(sw.full_name,'') ~* '^System ID:' THEN 'PEERGOLD Receiver' ELSE COALESCE(NULLIF(sw.full_name,''),'PEERGOLD Receiver') END ELSE COALESCE(NULLIF(m.full_name,''),NULLIF(g.member_name,''),'Member') END AS receiver_name,
                          COALESCE(NULLIF(m.user_code,''),NULLIF(m.referral_code,''),NULLIF(sw.public_uid,''),g.system_id,'—') AS receiver_user_id,
                          COALESCE(NULLIF(m.wallet_address,''),m.verified_wallet_address,NULLIF(g.wallet_address,''),sw.wallet_address,'') AS receiver_wallet
                   FROM help_links l
+                  LEFT JOIN ph_requests p ON p.id=l.ph_id
                   LEFT JOIN gh_requests g ON g.id=l.gh_id
                   LEFT JOIN members m ON m.id=l.receiver_id
                   LEFT JOIN system_wallet_profiles sw ON sw.id=l.system_wallet_profile_id
                   WHERE l.sender_id=$1::uuid AND l.status NOT IN ('SWAPPED','EXPIRED')
                   ORDER BY l.created_at DESC`, [memberId]),
       pool.query(`SELECT b.transfer_id AS id,b.transfer_id,b.quantity,b.transferred_at,b.status,
-          CASE WHEN b.sender_member_id=$1::uuid THEN rm.user_code ELSE sm.user_code END AS counterparty_user_id,
-          CASE WHEN b.sender_member_id=$1::uuid THEN rm.full_name ELSE sm.full_name END AS counterparty_name,
+          CASE WHEN b.sender_member_id=$1::uuid THEN COALESCE(NULLIF(rm.user_code,''),NULLIF(rm.referral_code,''))
+               ELSE COALESCE(NULLIF(sm.user_code,''),NULLIF(sm.referral_code,'')) END AS counterparty_user_id,
+          CASE WHEN b.sender_member_id=$1::uuid THEN COALESCE(NULLIF(rm.full_name,''),'Member')
+               ELSE COALESCE(NULLIF(sm.full_name,''),'Member') END AS counterparty_name,
           CASE WHEN b.sender_member_id=$1::uuid THEN 'SENT' ELSE 'RECEIVED' END AS direction
         FROM pin_transfer_batches b
         JOIN members sm ON sm.id=b.sender_member_id
         JOIN members rm ON rm.id=b.receiver_member_id
         WHERE b.sender_member_id=$1::uuid OR b.receiver_member_id=$1::uuid
         ORDER BY b.transferred_at ${historySort} LIMIT $2::int OFFSET $3::int`,[memberId,historyPageSize,historyOffset]),
-      pool.query(`SELECT COUNT(*)::int AS available FROM pin_purchases WHERE member_id=$1::uuid AND status='AVAILABLE'`,[memberId])
+      pool.query(`SELECT COUNT(*)::int AS available FROM pin_purchases WHERE member_id=$1::uuid AND status='AVAILABLE'`,[memberId]),
+      // Lifetime profit is the face value of PH_STREAK GH requests the member has
+      // actually received and confirmed as COMPLETED. Keep this aggregate independent
+      // of the paginated/limited GH activity list so older receipts are never omitted.
+      pool.query(`SELECT COALESCE(SUM(requested_amount),0)::numeric AS total_profit
+        FROM gh_requests
+        WHERE member_id=$1::uuid
+          AND gh_type='PH_USER'
+          AND metadata->>'source'='PH_STREAK'
+          AND status='COMPLETED'`,[memberId])
     ]);
     // Keep PH_USER streak-linked GH separate from WORKING_INCOME GH requests.
     const timeBasedGhRows = gh.rows.filter(row => row.gh_type === 'PH_USER' && row.metadata?.source === 'PH_STREAK');
@@ -513,6 +711,8 @@ router.get('/activity', async (req, res, next) => {
       releasedAtStreak: Number(row.metadata?.releasedAtStreak || 0),
       amount: Number(row.requested_amount || 0), ghUserId: new Date(row.eligible_at).getTime() <= Date.now() ? (row.gh_user_id || '') : '', ghUsername: new Date(row.eligible_at).getTime() <= Date.now() ? (row.gh_username || '') : '', ghWallet: new Date(row.eligible_at).getTime() <= Date.now() ? (row.gh_wallet_address || '') : '',
       dueAt: row.eligible_at, deadlineAt: new Date(new Date(row.eligible_at).getTime() + platformSettings.ghDueHours*60*60*1000).toISOString(),
+      assignmentExpiresAt: row.assignment_expires_at || null,
+      paymentSubmitted: Boolean(row.payment_submitted),
       status: row.activity_status
     }));
     const ghHistory = timeBasedGhRows.filter(row => row.status === 'COMPLETED').map(row => ({
@@ -572,14 +772,117 @@ router.get('/activity', async (req, res, next) => {
       phRequestsRemaining:Math.max(0,platformSettings.dailyPhLimit-counts.rows[0].today),
       dailyPhLimit:platformSettings.dailyPhLimit,pinPrice:platformSettings.pinPrice,
       availablePinCount:availablePins.rows[0].available,
+      totalProfitUsdt:Number(totalProfit.rows[0]?.total_profit||0),
       pinCountToday:counts.rows[0].today,
       walletAddress:wallet.rows[0]?.wallet_address||''
     });
   } catch (error) { next(error); }
 });
 
-// Prepare a real BNB Testnet USDT PIN purchase. The receiving address is
-// snapshotted on the order so the four-hour rotation cannot change its destination.
+// Cancel an abandoned wallet authorization only after its sender's pending
+// nonce has not advanced since the claim. If nonce evidence is missing or has
+// advanced, preserve the order for transaction-hash reconciliation.
+function getPinClaimChainId(order, configuredChainId) {
+  const recorded = Number(order?.metadata?.paymentClaimChainId);
+  if (Number.isSafeInteger(recorded) && recorded > 0) {
+    // paymentClaimChainId is captured from the wallet/provider at the moment
+    // authorization starts. It is the authoritative network for nonce recovery.
+    // The order's chain_id may be stale legacy checkout metadata; requiring it
+    // to equal the claim-time chain would make an otherwise verifiable abandoned
+    // authorization permanently unrecoverable after a configuration migration.
+    return recorded;
+  }
+  // Backward compatibility: the previous claim implementation always queried
+  // the configured BNB Testnet provider (chain 97). Only infer that legacy
+  // value when the order itself also belongs to the currently configured chain.
+  if (Number(order?.chain_id) === Number(configuredChainId) && Number(configuredChainId) === 97) {
+    return Number(configuredChainId);
+  }
+  return null;
+}
+
+async function recoverAbandonedPinAuthorization(db, order, memberId, senderAddress) {
+  if (!order || order.status !== 'PAYMENT_AUTHORIZING' || order.transaction_hash) return order;
+
+  const cfg = blockchain.config();
+  const claimedAt = Date.parse(String(order.metadata?.paymentClaimedAt || ''));
+  const baselineNonce = Number(order.metadata?.paymentClaimNonce);
+  const claimToken = String(order.metadata?.paymentClaimToken || '');
+  const claimWallet = String(order.metadata?.paymentClaimWallet || '');
+  const claimChainId = getPinClaimChainId(order, cfg.chainId);
+  const ageMs = Date.now() - claimedAt;
+
+  // Never use the current network's nonce as evidence for a checkout claimed
+  // on another network. Missing legacy chain evidence is fail-closed.
+  if (!Number.isFinite(claimedAt) || ageMs < 10 * 60 * 1000 ||
+      !Number.isSafeInteger(baselineNonce) || baselineNonce < 0 || !claimToken ||
+      !senderAddress || !claimWallet ||
+      claimWallet.toLowerCase() !== String(senderAddress).toLowerCase() ||
+      claimChainId !== cfg.chainId || cfg.chainId !== 97) return order;
+
+  const currentNonce = await blockchain.getPendingTransactionCount(claimWallet,{minResponses:2});
+  // Equality is required. A higher nonce may indicate a submitted payment; a
+  // lower nonce can indicate RPC inconsistency/reorg. Neither is safe to cancel.
+  if (currentNonce !== baselineNonce) return order;
+
+  const released = await db.query(`UPDATE pin_purchase_orders
+    SET status='CANCELLED',metadata=metadata || $4::jsonb
+    WHERE id=$1 AND member_id=$2::uuid AND status='PAYMENT_AUTHORIZING' AND transaction_hash IS NULL
+      AND metadata->>'paymentClaimToken'=$3 RETURNING *`,
+    [order.id,memberId,claimToken,JSON.stringify({
+      cancelledAt:new Date().toISOString(),
+      cancelReason:'ABANDONED_WALLET_AUTHORIZATION_NONCE_UNCHANGED',
+      recoveryNonce:currentNonce,
+      recoveryChainId:claimChainId
+    })]);
+  if (released.rows[0]) return released.rows[0];
+  const latest = await db.query('SELECT * FROM pin_purchase_orders WHERE id=$1 AND member_id=$2::uuid',[order.id,memberId]);
+  return latest.rows[0] || order;
+}
+
+// Restore the member's active checkout so a reload cannot silently start a second payment.
+router.get('/pins/pending', async (req,res,next) => {
+  // Never restore a stale payment authorization/order from browser or proxy cache.
+  res.set('Cache-Control','no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.set('Pragma','no-cache');
+  res.set('Expires','0');
+  try {
+    const result = await pool.query(`SELECT id,quantity,total_amount,status,transaction_hash,recipient_wallet,token_address,chain_id,expires_at,metadata
+      FROM pin_purchase_orders
+      WHERE member_id=$1::uuid AND status IN ('PENDING','PAYMENT_AUTHORIZING','PAYMENT_SUBMITTED')
+        AND (status IN ('PAYMENT_SUBMITTED','PAYMENT_AUTHORIZING') OR transaction_hash IS NOT NULL OR expires_at IS NULL OR expires_at>NOW())
+      ORDER BY CASE WHEN status='PAYMENT_SUBMITTED' THEN 0 WHEN status='PAYMENT_AUTHORIZING' THEN 1 ELSE 2 END,created_at DESC LIMIT 1`, [req.auth.sub]);
+    if (!result.rowCount) return res.json({ success:true, orderId:null });
+    let row=result.rows[0];
+    if(row.status==='PAYMENT_AUTHORIZING' && !row.transaction_hash){
+      const member=await pool.query("SELECT verified_wallet_address FROM members WHERE id=$1::uuid AND status='active'",[req.auth.sub]);
+      try { row=await recoverAbandonedPinAuthorization(pool,row,req.auth.sub,member.rows[0]?.verified_wallet_address); }
+      catch(error) { /* RPC uncertainty is fail-closed: keep the authorization locked. */ }
+    }
+    if(row.status==='CANCELLED') return res.json({success:true,orderId:null,message:'The previous unpaid PIN checkout was safely cancelled. You can start a new purchase.'});
+    if(row.status==='PENDING' && !row.transaction_hash){
+      const cfg=blockchain.config();
+      const staleConfig=Number(row.chain_id)!==cfg.chainId || String(row.token_address||'').toLowerCase()!==cfg.tokenAddress.toLowerCase();
+      const expired=row.expires_at && new Date(row.expires_at).getTime()<=Date.now();
+      if(staleConfig || expired){
+        await pool.query(`UPDATE pin_purchase_orders SET status='EXPIRED',metadata=metadata || $2::jsonb
+          WHERE id=$1 AND member_id=$3::uuid AND status='PENDING' AND transaction_hash IS NULL`,
+          [row.id,JSON.stringify({expiredReason:staleConfig?'TOKEN_CONFIGURATION_CHANGED':'PAYMENT_ORDER_EXPIRED',expiredAt:new Date().toISOString()}),req.auth.sub]);
+        return res.json({success:true,orderId:null,message:'The old unpaid PIN order was safely closed. Prepare a fresh order with the current BNB Testnet configuration.'});
+      }
+    }
+    const recoveryMessage = row.status==='PAYMENT_AUTHORIZING' && !row.transaction_hash
+      ? 'This wallet authorization is still protected. The backend can release it only after the original BNB Testnet wallet nonce is verified unchanged. If this order was created on another network or its original nonce evidence is missing, it must be reconciled before another payment can start.'
+      : '';
+    res.json({ success:true,orderId:row.id,quantity:Number(row.quantity),totalAmount:Number(row.total_amount),
+      unitPrice:Number(row.metadata?.unitPrice || (Number(row.total_amount)/Number(row.quantity))),
+      recipientAddress:row.recipient_wallet,tokenAddress:row.token_address,chainId:Number(row.chain_id),
+      expiresAt:row.expires_at,txHash:row.transaction_hash || '',status:row.status,recoveryMessage });
+  } catch(error){ next(error); }
+});
+
+// Prepare one real BNB Testnet USDT PIN purchase. Serialize by member and reuse
+// any active checkout rather than creating a second payable order.
 router.post('/pins/prepare', async (req,res,next) => {
   const quantity=Number(req.body?.quantity);
   if(!Number.isSafeInteger(quantity)||quantity<1||quantity>5000)
@@ -591,7 +894,53 @@ router.post('/pins/prepare', async (req,res,next) => {
     if(!member.rowCount||member.rows[0].status!=='active') throw fail('Active member account required.',403);
     const sender=String(member.rows[0].verified_wallet_address||'');
     if(!sender||sender.toLowerCase()!==String(req.verifiedWalletAddress||'').toLowerCase()) throw fail('Your connected wallet does not match your verified member wallet.',403);
+
     const cfg=blockchain.config();
+    const active=await client.query(`SELECT * FROM pin_purchase_orders
+      WHERE member_id=$1::uuid AND status IN ('PENDING','PAYMENT_AUTHORIZING','PAYMENT_SUBMITTED')
+      ORDER BY CASE WHEN status='PAYMENT_SUBMITTED' THEN 0 WHEN status='PAYMENT_AUTHORIZING' THEN 1 ELSE 2 END,created_at DESC
+      FOR UPDATE`,[req.auth.sub]);
+    // Submitted transactions are immutable recovery records. An unpaid PENDING order
+    // created with a previous token/network is expired and replaced with the current config.
+    for (const candidate of active.rows) {
+      if(candidate.status==='PAYMENT_AUTHORIZING' && !candidate.transaction_hash){
+        try {
+          const recovered=await recoverAbandonedPinAuthorization(client,candidate,req.auth.sub,sender);
+          if(recovered && ['PENDING','CANCELLED'].includes(recovered.status)) candidate.status=recovered.status;
+        } catch(error) {
+          // An RPC outage must never release a wallet authorization automatically.
+        }
+      }
+      if(candidate.status==='PAYMENT_SUBMITTED' && !candidate.transaction_hash) {
+        throw fail('This PIN order is marked submitted but has no saved transaction hash. Do not pay again; contact support for reconciliation.',409);
+      }
+      const staleUnpaid = candidate.status==='PENDING' && !candidate.transaction_hash &&
+        (Number(candidate.chain_id)!==cfg.chainId || String(candidate.token_address||'').toLowerCase()!==cfg.tokenAddress.toLowerCase());
+      const expiredUnpaid = candidate.status==='PENDING' && !candidate.transaction_hash &&
+        candidate.expires_at && new Date(candidate.expires_at).getTime()<Date.now();
+      if(staleUnpaid || expiredUnpaid) {
+        await client.query("UPDATE pin_purchase_orders SET status='EXPIRED',metadata=metadata || $2::jsonb WHERE id=$1 AND status='PENDING' AND transaction_hash IS NULL",
+          [candidate.id,JSON.stringify({expiredReason:staleUnpaid?'TOKEN_CONFIGURATION_CHANGED':'PAYMENT_ORDER_EXPIRED',expiredAt:new Date().toISOString()})]);
+        candidate.status='EXPIRED';
+      }
+      if(candidate.status==='PAYMENT_AUTHORIZING' && !candidate.transaction_hash &&
+         (Number(candidate.chain_id)!==cfg.chainId || String(candidate.token_address||'').toLowerCase()!==cfg.tokenAddress.toLowerCase())) {
+        throw fail('This older PIN checkout is still protected because its wallet authorization could not be proven unused on the original network. Do not pay again. The original network/nonce must be reconciled before a new checkout can be opened.',409);
+      }
+    }
+    const existing=active.rows.find(row => row.status==='PAYMENT_SUBMITTED' || row.transaction_hash ||
+      (row.status==='PAYMENT_AUTHORIZING') ||
+      (row.status==='PENDING' && Number(row.chain_id)===cfg.chainId && String(row.token_address||'').toLowerCase()===cfg.tokenAddress.toLowerCase() &&
+       !(row.expires_at && new Date(row.expires_at).getTime()<Date.now())));
+    if(existing){
+      await client.query('COMMIT');
+      return res.json({success:true,reused:true,orderId:existing.id,quantity:Number(existing.quantity),
+        unitPrice:Number(existing.metadata?.unitPrice || (Number(existing.total_amount)/Number(existing.quantity))),
+        totalAmount:Number(existing.total_amount),recipientAddress:existing.recipient_wallet,tokenAddress:existing.token_address,
+        chainId:Number(existing.chain_id),expiresAt:existing.expires_at,txHash:existing.transaction_hash || '',status:existing.status,
+        message:existing.transaction_hash ? 'An existing payment was already submitted. Resume verification; do not pay again.' : 'An unfinished order already exists. Reuse it instead of creating another order.'});
+    }
+
     const receiving=await getActivePinWallet(client);
     const unitPrice=(await getPlatformSettings(client)).pinPrice;
     if(!Number.isFinite(unitPrice)||unitPrice<=0) throw fail('PIN price is not configured correctly.',503);
@@ -604,8 +953,188 @@ router.post('/pins/prepare', async (req,res,next) => {
        JSON.stringify({unitPrice,recipientSlot:receiving.slot,rotationNextAt:receiving.nextRotationAt,paymentMethod:'BNB_TESTNET_USDT'})]);
     await client.query('COMMIT');
     res.status(201).json({success:true,orderId,quantity,unitPrice,totalAmount,recipientAddress:receiving.address,
-      tokenAddress:cfg.tokenAddress,chainId:cfg.chainId,expiresAt,message:'Payment details prepared. Complete the USDT transfer from your connected wallet.'});
+      tokenAddress:cfg.tokenAddress,chainId:cfg.chainId,expiresAt,txHash:'',status:'PENDING',message:'Payment details prepared. Complete the USDT transfer from your connected wallet.'});
   } catch(error){try{await client.query('ROLLBACK')}catch(_){} next(error);}
+  finally{client.release();}
+});
+
+// A per-tab checkout claim prevents another tab/session from opening a second wallet prompt for the same order.
+router.post('/pins/claim', async(req,res,next)=>{
+  const orderId=String(req.body?.orderId||'').trim();
+  const checkoutToken=String(req.body?.checkoutToken||'').trim();
+  if(!orderId||!/^[a-zA-Z0-9-]{16,100}$/.test(checkoutToken)) return res.status(400).json({success:false,message:'A valid order ID and checkout session token are required.'});
+  const client=await pool.connect();
+  try{
+    await client.query('BEGIN');
+    await client.query('SELECT id FROM members WHERE id=$1::uuid FOR UPDATE',[req.auth.sub]);
+    const found=await client.query('SELECT * FROM pin_purchase_orders WHERE id=$1 AND member_id=$2::uuid FOR UPDATE',[orderId,req.auth.sub]);
+    if(!found.rowCount) throw fail('PIN purchase order was not found.',404);
+    const order=found.rows[0];
+    if(order.status==='PAYMENT_SUBMITTED' && order.transaction_hash){await client.query('COMMIT');return res.json({success:true,alreadySubmitted:true,txHash:order.transaction_hash,orderId});}
+    if(order.status==='PAYMENT_AUTHORIZING')
+      throw fail('This PIN order is already claimed by a checkout session. Do not open another wallet prompt. If no payment was approved, refresh after 10 minutes so the backend can verify the wallet nonce before releasing it; if a transfer was submitted, reconcile its transaction hash first.',409);
+    if(order.status!=='PENDING') throw fail('This purchase order is not available for payment.',409);
+    if(order.expires_at&&new Date(order.expires_at).getTime()<Date.now()) throw fail('This payment order expired. Prepare a new order.',410);
+    const cfg=blockchain.config();
+    if(Number(order.chain_id)!==cfg.chainId ||
+       String(order.token_address||'').toLowerCase()!==cfg.tokenAddress.toLowerCase()) {
+      throw fail('This unpaid PIN order belongs to an older network or token configuration. It must be safely closed before payment can be authorized. Prepare a fresh order.',409);
+    }
+    const paymentClaimNonce=await blockchain.getPendingTransactionCount(req.verifiedWalletAddress,{minResponses:2});
+    await client.query(`UPDATE pin_purchase_orders SET status='PAYMENT_AUTHORIZING',metadata=metadata || $2::jsonb WHERE id=$1 AND status='PENDING'`,
+      [orderId,JSON.stringify({
+        paymentClaimToken:checkoutToken,
+        paymentClaimedAt:new Date().toISOString(),
+        paymentClaimNonce,
+        paymentClaimWallet:req.verifiedWalletAddress,
+        paymentClaimChainId:cfg.chainId,
+        paymentClaimTokenAddress:cfg.tokenAddress
+      })]);
+    await client.query('COMMIT');res.json({success:true,claimed:true,orderId});
+  }catch(error){try{await client.query('ROLLBACK')}catch(_){} next(error);}
+  finally{client.release();}
+});
+
+router.post('/pins/release', async(req,res,next)=>{
+  const orderId=String(req.body?.orderId||'').trim();
+  const checkoutToken=String(req.body?.checkoutToken||'').trim();
+  if(!orderId||!checkoutToken) return res.status(400).json({success:false,message:'Order and checkout session are required.'});
+  const client=await pool.connect();
+  try{
+    await client.query('BEGIN');
+    const found=await client.query(`SELECT * FROM pin_purchase_orders
+      WHERE id=$1 AND member_id=$2::uuid FOR UPDATE`,[orderId,req.auth.sub]);
+    if(!found.rowCount) throw fail('PIN purchase order was not found.',404);
+    const order=found.rows[0];
+    if(order.status!=='PAYMENT_AUTHORIZING' || order.transaction_hash ||
+       String(order.metadata?.paymentClaimToken||'')!==checkoutToken){
+      await client.query('COMMIT');
+      return res.json({success:true,released:false,orderId,message:'The payment claim is no longer releasable.'});
+    }
+    const baselineNonce=Number(order.metadata?.paymentClaimNonce);
+    const claimWallet=String(order.metadata?.paymentClaimWallet||'');
+    const claimChainId=getPinClaimChainId(order,blockchain.config().chainId);
+    if(!Number.isSafeInteger(baselineNonce)||baselineNonce<0||!claimWallet||
+       claimWallet.toLowerCase()!==String(req.verifiedWalletAddress||'').toLowerCase()||
+       claimChainId!==blockchain.config().chainId){
+      throw fail('The checkout has no verifiable nonce snapshot for its original network. Keep it locked for payment reconciliation.',409);
+    }
+    const currentNonce=await blockchain.getPendingTransactionCount(claimWallet,{minResponses:2});
+    if(currentNonce!==baselineNonce){
+      throw fail('The wallet nonce changed or RPC responses disagree with the original snapshot. The order was not released; reconcile the payment before trying again.',409);
+    }
+    const result=await client.query(`UPDATE pin_purchase_orders
+      SET status='CANCELLED',metadata=metadata || $4::jsonb
+      WHERE id=$1 AND member_id=$2::uuid AND status='PAYMENT_AUTHORIZING' AND transaction_hash IS NULL
+        AND metadata->>'paymentClaimToken'=$3 RETURNING id`,[orderId,req.auth.sub,checkoutToken,JSON.stringify({cancelledAt:new Date().toISOString(),cancelReason:'WALLET_REJECTED_NONCE_UNCHANGED'})]);
+    await client.query('COMMIT');
+    res.json({success:true,released:Boolean(result.rowCount),cancelled:Boolean(result.rowCount),orderId,status:result.rowCount?'CANCELLED':'PAYMENT_AUTHORIZING'});
+  }catch(error){try{await client.query('ROLLBACK')}catch(_){} next(error);}
+  finally{client.release();}
+});
+
+// Explicit member cancellation for an unpaid PIN order. A claimed wallet
+// authorization is cancelled only after a two-endpoint nonce quorum confirms
+// that the verified wallet has not broadcast a transaction since the claim.
+router.post('/pins/cancel', async(req,res,next)=>{
+  const orderId=String(req.body?.orderId||'').trim();
+  if(!orderId) return res.status(400).json({success:false,message:'A PIN order ID is required.'});
+  const client=await pool.connect();
+  try{
+    await client.query('BEGIN');
+    const found=await client.query('SELECT * FROM pin_purchase_orders WHERE id=$1 AND member_id=$2::uuid FOR UPDATE',[orderId,req.auth.sub]);
+    if(!found.rowCount) throw fail('PIN purchase order was not found.',404);
+    const order=found.rows[0];
+    if(['CANCELLED','EXPIRED','FAILED'].includes(order.status)){
+      await client.query('COMMIT');
+      return res.json({success:true,cancelled:true,alreadyClosed:true,orderId,status:order.status});
+    }
+    if(['COMPLETED','SUCCESS'].includes(order.status) || order.transaction_hash || order.status==='PAYMENT_SUBMITTED'){
+      await client.query('COMMIT');
+      return res.status(409).json({success:false,cancelled:false,requiresReconciliation:true,orderId,message:'A transaction may already have been submitted. This order cannot be cancelled; retry payment verification and do not pay again.'});
+    }
+    if(order.status==='PAYMENT_AUTHORIZING'){
+      const baselineNonce=Number(order.metadata?.paymentClaimNonce);
+      const claimWallet=String(order.metadata?.paymentClaimWallet||'');
+      const claimChainId=getPinClaimChainId(order,blockchain.config().chainId);
+      if(!Number.isSafeInteger(baselineNonce)||baselineNonce<0||!claimWallet||
+         claimWallet.toLowerCase()!==String(req.verifiedWalletAddress||'').toLowerCase()||
+         claimChainId!==blockchain.config().chainId)
+        throw fail('The wallet authorization has no verifiable nonce snapshot for its original network. Keep this order for payment reconciliation.',409);
+      const currentNonce=await blockchain.getPendingTransactionCount(claimWallet,{minResponses:2});
+      if(currentNonce!==baselineNonce){
+        await client.query('COMMIT');
+        return res.status(409).json({success:false,cancelled:false,requiresReconciliation:true,orderId,message:'The wallet nonce changed or RPC responses disagree with the original snapshot. A transaction may have been broadcast, so this order remains protected for verification.'});
+      }
+    } else if(order.status!=='PENDING') {
+      throw fail('This PIN order cannot be cancelled from its current state.',409);
+    }
+    const updated=await client.query(`UPDATE pin_purchase_orders SET status='CANCELLED',metadata=metadata || $3::jsonb
+      WHERE id=$1 AND member_id=$2::uuid AND status IN ('PENDING','PAYMENT_AUTHORIZING') AND transaction_hash IS NULL RETURNING id`,
+      [orderId,req.auth.sub,JSON.stringify({cancelledAt:new Date().toISOString(),cancelReason:'MEMBER_CANCELLED'})]);
+    if(!updated.rowCount) throw fail('The PIN order changed while cancellation was being processed. Refresh its status before continuing.',409);
+    await client.query('COMMIT');
+    res.json({success:true,cancelled:true,orderId,status:'CANCELLED',message:'PIN purchase cancelled. You can start a new order.'});
+  }catch(error){try{await client.query('ROLLBACK')}catch(_){} next(error);}
+  finally{client.release();}
+});
+
+// Persist the wallet's transaction hash immediately after broadcast. This makes
+// refreshes and verification retries resume the same payment instead of prompting again.
+router.post('/pins/submit', async(req,res,next)=>{
+  const orderId=String(req.body?.orderId||'').trim();
+  const txHash=String(req.body?.txHash||'').trim();
+  const checkoutToken=String(req.body?.checkoutToken||'').trim();
+  if(!orderId||!/^0x[0-9a-fA-F]{64}$/.test(txHash)) return res.status(400).json({success:false,message:'A valid order ID and BNB Testnet transaction hash are required.'});
+  const client=await pool.connect();
+  try{
+    await client.query('BEGIN');
+    await client.query('SELECT id FROM members WHERE id=$1::uuid FOR UPDATE',[req.auth.sub]);
+    const found=await client.query('SELECT * FROM pin_purchase_orders WHERE id=$1 AND member_id=$2::uuid FOR UPDATE',[orderId,req.auth.sub]);
+    if(!found.rowCount) throw fail('PIN purchase order was not found.',404);
+    const order=found.rows[0];
+    if(['COMPLETED','SUCCESS'].includes(order.status)){
+      if(String(order.transaction_hash||'').toLowerCase()===txHash.toLowerCase()){await client.query('COMMIT');return res.json({success:true,alreadyCompleted:true,orderId,txHash});}
+      throw fail('This purchase order has already been completed.',409);
+    }
+    // Do not reject a submitted hash solely because legacy order metadata has a
+    // stale chain_id. /pins/confirm verifies the hash on the configured BNB
+    // Testnet RPC against the saved sender, recipient, token and exact amount.
+    // This route only persists the candidate hash; it never credits PINs.
+    if(order.transaction_hash && String(order.transaction_hash).toLowerCase()!==txHash.toLowerCase())
+      throw fail('A different transaction is already attached to this order. Do not submit another payment.',409);
+    if(!['PENDING','PAYMENT_AUTHORIZING','PAYMENT_SUBMITTED'].includes(order.status)) throw fail('This purchase order is no longer awaiting payment.',409);
+    if(order.status==='PAYMENT_AUTHORIZING' && String(order.metadata?.paymentClaimToken||'')!==checkoutToken) throw fail('This checkout session does not own the active payment authorization.',409);
+    if(order.status==='PENDING' && order.expires_at && new Date(order.expires_at).getTime()<Date.now())
+      throw fail('This payment order expired before a transaction was submitted. Create a new order.',410);
+    await client.query(`UPDATE pin_purchase_orders SET status='PAYMENT_SUBMITTED',transaction_hash=$2,
+      metadata=metadata || $3::jsonb WHERE id=$1 AND status IN ('PENDING','PAYMENT_AUTHORIZING','PAYMENT_SUBMITTED')`,
+      [orderId,txHash,JSON.stringify({submittedAt:new Date().toISOString(),submittedByWallet:req.verifiedWalletAddress})]);
+    await client.query('COMMIT');
+    res.json({success:true,orderId,txHash,status:'PAYMENT_SUBMITTED',message:'Transaction hash saved. Retry verification for this order if needed; do not pay again.'});
+  }catch(error){try{await client.query('ROLLBACK')}catch(_){} if(error.code==='23505') return res.status(409).json({success:false,message:'This transaction has already been attached to another PIN purchase.'}); next(error);}
+  finally{client.release();}
+});
+
+router.post('/pins/fail', async(req,res,next)=>{
+  const orderId=String(req.body?.orderId||'').trim();
+  const txHash=String(req.body?.txHash||'').trim();
+  if(!orderId||!/^0x[0-9a-fA-F]{64}$/.test(txHash)) return res.status(400).json({success:false,message:'A valid order ID and transaction hash are required.'});
+  const client=await pool.connect();
+  try{
+    await client.query('BEGIN');
+    await client.query('SELECT id FROM members WHERE id=$1::uuid FOR UPDATE',[req.auth.sub]);
+    const found=await client.query('SELECT * FROM pin_purchase_orders WHERE id=$1 AND member_id=$2::uuid FOR UPDATE',[orderId,req.auth.sub]);
+    if(!found.rowCount) throw fail('PIN purchase order was not found.',404);
+    const order=found.rows[0];
+    if(order.status==='FAILED' && String(order.transaction_hash||'').toLowerCase()===txHash.toLowerCase()){await client.query('COMMIT');return res.json({success:true,status:'FAILED',orderId});}
+    if(order.status!=='PAYMENT_SUBMITTED'||String(order.transaction_hash||'').toLowerCase()!==txHash.toLowerCase()) throw fail('This order does not match the submitted transaction.',409);
+    const receipt=await blockchain.getSystemFeeTransferReceiptStatus(txHash);
+    if(!receipt.found||receipt.status!==0) throw fail('The blockchain has not confirmed this transaction as failed. Keep this order and retry verification; do not pay again.',409);
+    await client.query("UPDATE pin_purchase_orders SET status='FAILED',metadata=metadata || $2::jsonb WHERE id=$1 AND status='PAYMENT_SUBMITTED'",[orderId,JSON.stringify({failedAt:new Date().toISOString(),failureReceipt:receipt.transactionHash})]);
+    await client.query('COMMIT');
+    res.json({success:true,status:'FAILED',orderId,message:'The blockchain confirmed that this payment reverted. You may create a new PIN purchase order.'});
+  }catch(error){try{await client.query('ROLLBACK')}catch(_){} next(error);}
   finally{client.release();}
 });
 
@@ -613,27 +1142,68 @@ router.post('/pins/confirm', async(req,res,next)=>{
   const orderId=String(req.body?.orderId||'').trim();
   const txHash=String(req.body?.txHash||'').trim();
   if(!orderId||!/^0x[0-9a-fA-F]{64}$/.test(txHash)) return res.status(400).json({success:false,message:'A valid order ID and BNB Testnet transaction hash are required.'});
-  const client=await pool.connect();
+  let client;
   try{
+    // Read the immutable checkout snapshot first, then verify the blockchain receipt
+    // without holding PostgreSQL row locks during potentially slow RPC requests.
+    const previewResult=await pool.query(`SELECT * FROM pin_purchase_orders WHERE id=$1 AND member_id=$2::uuid`,[orderId,req.auth.sub]);
+    if(!previewResult.rowCount) throw fail('PIN purchase order was not found.',404);
+    const preview=previewResult.rows[0];
+    if(preview.status==='COMPLETED'||preview.status==='SUCCESS'){
+      if(String(preview.transaction_hash||'').toLowerCase()!==txHash.toLowerCase()) throw fail('This purchase order has already been completed.',409);
+      const balance=await pool.query("SELECT COUNT(*)::int AS available FROM pin_purchases WHERE member_id=$1::uuid AND status='AVAILABLE'",[req.auth.sub]);
+      return res.json({success:true,alreadyCompleted:true,quantity:Number(preview.quantity),totalAmount:Number(preview.total_amount),availablePinCount:Number(balance.rows[0]?.available||0),orderId,message:'This PIN purchase has already been completed.'});
+    }
+    if(!['PENDING','PAYMENT_AUTHORIZING','PAYMENT_SUBMITTED'].includes(preview.status)) throw fail('This purchase order is not awaiting payment verification.',409);
+    if(preview.transaction_hash && String(preview.transaction_hash).toLowerCase()!==txHash.toLowerCase()) throw fail('This order is locked to a different submitted transaction. Do not pay again.',409);
+    if(preview.status==='PENDING' && !preview.transaction_hash && preview.expires_at && new Date(preview.expires_at).getTime()<Date.now()){
+      await pool.query("UPDATE pin_purchase_orders SET status='EXPIRED' WHERE id=$1 AND member_id=$2::uuid AND status='PENDING' AND transaction_hash IS NULL",[orderId,req.auth.sub]);
+      throw fail('This payment order expired before payment was submitted. Create a new order.',410);
+    }
+    const paymentNetwork=blockchain.config();
+    if(Number(paymentNetwork.chainId)!==97) throw fail('PIN payment verification is not configured for BNB Testnet. No PINs were issued.',503);
+    if(!preview.token_address || !/^0x[0-9a-fA-F]{40}$/.test(String(preview.token_address)) ||
+       !preview.recipient_wallet || !/^0x[0-9a-fA-F]{40}$/.test(String(preview.recipient_wallet)) ||
+       !Number.isFinite(Number(preview.total_amount)) || Number(preview.total_amount)<=0 ||
+       !Number.isSafeInteger(Number(preview.quantity)) || Number(preview.quantity)<1) {
+      throw fail('This PIN order is missing valid payment details required for safe transaction recovery. Contact support; do not pay again.',409);
+    }
+    // The saved chain_id is historical metadata, not proof of the transaction's
+    // network. Verify the actual receipt on the configured BNB Testnet provider.
+    // This safely recovers a valid testnet transfer even if the old order's
+    // chain_id was stored incorrectly; a transaction from another chain will not
+    // exist on this provider and cannot pass the receipt/log checks.
+    const memberPreview=await pool.query("SELECT verified_wallet_address FROM members WHERE id=$1::uuid AND status='active'",[req.auth.sub]);
+    const sender=String(memberPreview.rows[0]?.verified_wallet_address||'');
+    if(!sender||sender.toLowerCase()!==String(req.verifiedWalletAddress||'').toLowerCase()) throw fail('Your connected wallet does not match your verified member wallet.',403);
+
+    const verified=await blockchain.verifySystemFeeTransfer({
+      txHash,senderAddress:sender,recipientAddress:preview.recipient_wallet,
+      amount:Number(preview.total_amount),tokenAddress:preview.token_address,chainId:paymentNetwork.chainId
+    });
+
+    client=await pool.connect();
     await client.query('BEGIN');
     await client.query('SELECT id FROM members WHERE id=$1::uuid FOR UPDATE',[req.auth.sub]);
-    const orderResult=await client.query(`SELECT * FROM pin_purchase_orders WHERE id=$1 AND member_id=$2::uuid FOR UPDATE`,[orderId,req.auth.sub]);
-    if(!orderResult.rowCount) throw fail('PIN purchase order was not found.',404);
-    const order=orderResult.rows[0];
-    if(order.status==='COMPLETED'||order.status==='SUCCESS') {
-      if(String(order.transaction_hash||'').toLowerCase()===txHash.toLowerCase()){await client.query('COMMIT');return res.json({success:true,alreadyCompleted:true,quantity:order.quantity,totalAmount:Number(order.total_amount),orderId,message:'This PIN purchase has already been completed.'});}
-      throw fail('This purchase order has already been completed.',409);
+    const lockedResult=await client.query(`SELECT * FROM pin_purchase_orders WHERE id=$1 AND member_id=$2::uuid FOR UPDATE`,[orderId,req.auth.sub]);
+    if(!lockedResult.rowCount) throw fail('PIN purchase order was not found.',404);
+    const order=lockedResult.rows[0];
+    if(order.status==='COMPLETED'||order.status==='SUCCESS'){
+      if(String(order.transaction_hash||'').toLowerCase()!==txHash.toLowerCase()) throw fail('This purchase order has already been completed.',409);
+      const balance=await client.query("SELECT COUNT(*)::int AS available FROM pin_purchases WHERE member_id=$1::uuid AND status='AVAILABLE'",[req.auth.sub]);
+      await client.query('COMMIT');
+      return res.json({success:true,alreadyCompleted:true,quantity:Number(order.quantity),totalAmount:Number(order.total_amount),availablePinCount:Number(balance.rows[0]?.available||0),orderId,message:'This PIN purchase has already been completed.'});
     }
-    if(order.status!=='PENDING') throw fail('This purchase order is not awaiting payment.',409);
-    if(order.expires_at&&new Date(order.expires_at).getTime()<Date.now()) { await client.query("UPDATE pin_purchase_orders SET status='EXPIRED' WHERE id=$1",[orderId]); await client.query('COMMIT'); throw fail('This payment order expired. Create a new order; do not pay to the old address.',410); }
-    const member=await client.query("SELECT verified_wallet_address FROM members WHERE id=$1::uuid AND status='active'",[req.auth.sub]);
-    const sender=String(member.rows[0]?.verified_wallet_address||'');
-    if(!sender||sender.toLowerCase()!==String(req.verifiedWalletAddress||'').toLowerCase()) throw fail('Your connected wallet does not match your verified member wallet.',403);
-    const verified=await blockchain.verifySystemFeeTransfer({txHash,senderAddress:sender,recipientAddress:order.recipient_wallet,amount:Number(order.total_amount)});
-    const cfg=blockchain.config();
-    if(String(order.token_address).toLowerCase()!==cfg.tokenAddress.toLowerCase()||Number(order.chain_id)!==97) throw fail('The payment order token/network configuration is no longer valid.',409);
+    if(!['PENDING','PAYMENT_AUTHORIZING','PAYMENT_SUBMITTED'].includes(order.status)) throw fail('This purchase order is no longer awaiting payment verification.',409);
+    if(String(order.token_address||'').toLowerCase()!==String(preview.token_address||'').toLowerCase() ||
+       Number(order.chain_id)!==Number(preview.chain_id) || String(order.recipient_wallet||'').toLowerCase()!==String(preview.recipient_wallet||'').toLowerCase() ||
+       Number(order.total_amount)!==Number(preview.total_amount) || Number(order.quantity)!==Number(preview.quantity))
+      throw fail('PIN order details changed during blockchain verification. Retry the same transaction for reconciliation.',409);
+    if(order.transaction_hash && String(order.transaction_hash).toLowerCase()!==txHash.toLowerCase()) throw fail('This order is locked to a different submitted transaction. Do not pay again.',409);
     const txUpdate=await client.query(`UPDATE pin_purchase_orders SET status='COMPLETED',transaction_hash=$2,metadata=metadata || $3::jsonb
-      WHERE id=$1 AND status='PENDING' RETURNING id`,[orderId,verified.transactionHash,JSON.stringify({verifiedAt:new Date().toISOString(),blockNumber:verified.blockNumber,senderWallet:verified.senderAddress})]);
+      WHERE id=$1 AND status IN ('PENDING','PAYMENT_AUTHORIZING','PAYMENT_SUBMITTED')
+        AND (transaction_hash IS NULL OR LOWER(transaction_hash)=LOWER($2)) RETURNING id`,
+      [orderId,verified.transactionHash,JSON.stringify({verifiedAt:new Date().toISOString(),blockNumber:verified.blockNumber,senderWallet:verified.senderAddress,verifiedTokenAddress:preview.token_address,verifiedChainId:paymentNetwork.chainId,originalOrderChainId:preview.chain_id,chainMetadataReconciled:Number(preview.chain_id)!==Number(paymentNetwork.chainId)})]);
     if(!txUpdate.rowCount) throw fail('Purchase order changed while payment was being verified.',409);
     const created=[];
     const unitPrice=Number(order.total_amount)/Number(order.quantity);
@@ -653,8 +1223,8 @@ router.post('/pins/confirm', async(req,res,next)=>{
       [orderId,req.auth.sub,Number(order.total_amount),JSON.stringify({purchaseOrderId:orderId,quantity:Number(order.quantity),transactionHash:verified.transactionHash})]);
     await client.query('COMMIT');
     res.json({success:true,orderId,transactionHash:verified.transactionHash,quantity:Number(order.quantity),totalAmount:Number(order.total_amount),created,availablePinCount:created.length,message:`Payment verified. ${created.length} PIN(s) have been added to your PIN Wallet.`});
-  }catch(error){try{await client.query('ROLLBACK')}catch(_){} if(error.code==='23505') return res.status(409).json({success:false,message:'This transaction has already been used for another purchase.'}); next(error);}
-  finally{client.release();}
+  }catch(error){if(client) try{await client.query('ROLLBACK')}catch(_){} if(error.code==='23505') return res.status(409).json({success:false,message:'This transaction has already been used for another purchase.'}); next(error);}
+  finally{if(client)client.release();}
 });
 
 // Legacy practice endpoint is intentionally disabled so no PIN can be credited without on-chain verification.
@@ -669,65 +1239,175 @@ router.post('/wallet', async (req,res,next)=>{
 // 10 PH requests per Asia/Kolkata calendar day; PIN purchases are unlimited.
 router.post('/ph-requests/request-batch', async (req,res,next)=>{
   const quantity=Number(req.body?.quantity);
-  if(!Number.isSafeInteger(quantity)||quantity<1||quantity>1000) return res.status(400).json({success:false,message:'Choose a valid PH request quantity.'});
-  
+  if(!Number.isSafeInteger(quantity)||quantity<1||quantity>10) return res.status(400).json({success:false,message:'Choose a valid remaining PH request quantity.'});
+  await expireUnrequestedPostCompletionUpgrades({ memberId: req.auth.sub });
   const client=await pool.connect();
-  try{ await client.query('BEGIN');
+  try{
+    await client.query('BEGIN');
     const platformSettings=await getPlatformSettings(client);
     if(quantity>platformSettings.dailyPhLimit) throw fail(`The current system-wide daily PH limit is ${platformSettings.dailyPhLimit}.`,400);
-    const member=await client.query("SELECT id,status FROM members WHERE id=$1 FOR UPDATE",[req.auth.sub]);
+    const member=await client.query("SELECT id,status FROM members WHERE id=$1::uuid FOR UPDATE",[req.auth.sub]);
     if(!member.rowCount||member.rows[0].status!=='active') throw fail('Active member account required.',403);
-    const streakState=await client.query(`SELECT streak_active FROM ph_streak_member_state WHERE member_id=$1 FOR UPDATE`,[req.auth.sub]);
+    const streakState=await client.query(`SELECT streak_active,overall_successful_streak_count,last_successful_cycle_date FROM ph_streak_member_state WHERE member_id=$1::uuid FOR UPDATE`,[req.auth.sub]);
     if(streakState.rowCount && streakState.rows[0].streak_active===false) throw fail('Your previous streak has ended. Start a new streak before requesting PH again.',409);
-    const pendingRestore=await client.query(`SELECT id FROM ph_streak_daily_cycles WHERE member_id=$1::uuid AND status='RESTORATION' AND restored_at IS NULL LIMIT 1`,[req.auth.sub]);
-    if(pendingRestore.rowCount) throw fail('Your streak is awaiting restoration. Wait for the restoration window and complete restoration before requesting PH again.',409);
-    const groups=await client.query(`SELECT id,ph_quantity,group_number FROM ph_streak_commitment_groups
-      WHERE member_id=$1 AND status='ACTIVE' ORDER BY group_number FOR UPDATE`,[req.auth.sub]);
-    const commitmentTotal=groups.rows.reduce((sum,g)=>sum+Number(g.ph_quantity),0);
-    if(!commitmentTotal) throw fail('Commit your daily PH count before submitting PH requests.',409);
-    if(quantity!==commitmentTotal) throw fail(`Your current daily commitment is ${commitmentTotal} PH. Submit exactly that count.`,409);
+    const pendingRestore=await client.query(`SELECT id FROM ph_streak_daily_cycles WHERE member_id=$1::uuid AND status='RESTORATION' AND restored_at IS NULL LIMIT 1 FOR UPDATE`,[req.auth.sub]);
+    if(pendingRestore.rowCount) throw fail('Your streak is awaiting restoration. Complete the restoration process before requesting PH again.',409);
+    const pendingUpgrade=await client.query(`SELECT id FROM ph_streak_daily_cycles
+      WHERE member_id=$1::uuid AND post_completion_upgrade_pending=TRUE AND restored_at IS NULL
+        AND post_completion_upgrade_grace_deadline_at>NOW() LIMIT 1 FOR UPDATE`,[req.auth.sub]);
+    if(pendingUpgrade.rowCount) throw fail('Your additional PH is still pending. Complete its payment before requesting the next daily PH cycle.',409);
+
     const istCycle=await client.query(`SELECT (NOW() AT TIME ZONE 'Asia/Kolkata')::date AS cycle_date,
       (date_trunc('day',NOW() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata') AS cycle_start`);
     const cycleDate=istCycle.rows[0].cycle_date;
-    const existingCycle=await client.query(`SELECT id FROM ph_streak_daily_cycles WHERE member_id=$1 AND cycle_date=$2 FOR UPDATE`,[req.auth.sub,cycleDate]);
-    if(existingCycle.rowCount) throw fail('You have already submitted today’s PH commitment. Complete the current cycle before starting another.',409);
-    const cycleId=crypto.randomUUID();
-    await client.query(`INSERT INTO ph_streak_daily_cycles(id,member_id,cycle_date,commitment_total,requested_quantity)
-      VALUES($1::uuid,$2::uuid,$3,$4,$4)`,[cycleId,req.auth.sub,cycleDate,commitmentTotal]);
-    for(const group of groups.rows) await client.query(`INSERT INTO ph_streak_cycle_groups(cycle_id,group_id)
-      VALUES($1::uuid,$2::uuid)`,[cycleId,group.id]);
+    const existingCycleResult=await client.query(`SELECT id,status,commitment_total,requested_quantity,completed_quantity,successful_cycle_number,
+        post_completion_upgrade_pending,post_completion_upgrade_streak_before
+      FROM ph_streak_daily_cycles WHERE member_id=$1::uuid AND cycle_date=$2::date FOR UPDATE`,[req.auth.sub,cycleDate]);
+    const existingCycle=existingCycleResult.rows[0]||null;
+    if(existingCycle && !['PENDING','COMPLETED'].includes(existingCycle.status))
+      throw fail('Today’s PH cycle is in restoration or is no longer eligible for new PH requests.',409);
+
+    const groups=await client.query(`SELECT g.id,g.ph_quantity,g.group_number,COALESCE(cg.is_incremental,FALSE) AS is_incremental
+      FROM ph_streak_commitment_groups g
+      LEFT JOIN ph_streak_cycle_groups cg ON cg.group_id=g.id AND cg.cycle_id=$2::uuid
+      WHERE g.member_id=$1::uuid AND g.status='ACTIVE'
+      ORDER BY g.group_number FOR UPDATE OF g`,[req.auth.sub,existingCycle?.id||null]);
+    if(existingCycle?.status==='COMPLETED' && !groups.rows.some(group=>group.is_incremental))
+      throw fail('Today’s completed commitment has no additional PH commitment awaiting submission.',409);
+    const commitmentTotal=groups.rows.reduce((sum,g)=>sum+Number(g.ph_quantity),0);
+    if(!commitmentTotal) throw fail('Commit your daily PH count before submitting PH requests.',409);
+    const allocatedByGroup=existingCycle
+      ? await client.query(`SELECT group_id,COUNT(*)::int AS allocated
+          FROM ph_streak_cycle_group_requests WHERE cycle_id=$1::uuid
+          GROUP BY group_id`,[existingCycle.id])
+      : {rows:[]};
+    const allocatedMap=new Map(allocatedByGroup.rows.map(row=>[row.group_id,Number(row.allocated||0)]));
+    const allocations=[];
+    for(const group of groups.rows){
+      const missing=Math.max(0,Number(group.ph_quantity)-Number(allocatedMap.get(group.id)||0));
+      for(let i=0;i<missing;i++) allocations.push(group.id);
+    }
+    const remainingQuantity=allocations.length;
+    if(!remainingQuantity) throw fail('All PH requests for today’s current commitment have already been submitted.',409);
+    if(quantity!==remainingQuantity)
+      throw fail(`You have ${remainingQuantity} remaining PH request(s) to submit for today’s commitment.`,409);
+
     const used=await client.query(`SELECT COUNT(*)::int AS total FROM ph_requests
-      WHERE member_id=$1 AND metadata->>'memberSubmitted'='true'
+      WHERE member_id=$1::uuid AND metadata->>'memberSubmitted'='true'
         AND (created_at AT TIME ZONE 'Asia/Kolkata')::date=(NOW() AT TIME ZONE 'Asia/Kolkata')::date`,[req.auth.sub]);
-    const remaining=Math.max(0,platformSettings.dailyPhLimit-used.rows[0].total);
-    if(quantity>remaining) throw fail(`Daily PH request limit reached. You can submit ${remaining} more PH request(s) before 12:00 AM IST.`,409);
+    const remainingDaily=Math.max(0,platformSettings.dailyPhLimit-Number(used.rows[0].total||0));
+    if(quantity>remainingDaily) throw fail(`Daily PH request limit reached. You can submit ${remainingDaily} more PH request(s) before 12:00 AM IST.`,409);
+
     const available=await client.query(`SELECT pp.id AS pin_id,pr.id AS ph_id
       FROM pin_purchases pp
       JOIN ph_requests pr ON pr.metadata->>'pinId'=pp.id
-      WHERE pp.member_id=$1 AND pp.status='AVAILABLE' AND pr.member_id=$1 AND pr.status='Not Requested'
+      WHERE pp.member_id=$1::uuid AND pp.status='AVAILABLE'
+        AND pr.member_id=$1::uuid AND pr.status='Not Requested'
       ORDER BY pp.created_at ASC,pp.id ASC
-      FOR UPDATE OF pp,pr LIMIT $2`,[req.auth.sub,quantity]);
-    if(available.rowCount<quantity) throw fail(`Only ${available.rowCount} unused PIN(s) are available for PH.`,409);
+      FOR UPDATE OF pp,pr LIMIT $2::int`,[req.auth.sub,quantity]);
+    if(available.rowCount<quantity) throw fail(`Only ${available.rowCount} unused PIN(s) are available. ${quantity} PIN(s) are required for the remaining PH requests.`,409);
+
+    const cycleId=existingCycle?.id||crypto.randomUUID();
+    if(existingCycle){
+      await client.query(`UPDATE ph_streak_daily_cycles
+        SET commitment_total=$2::smallint,requested_quantity=$3::smallint
+        WHERE id=$1::uuid AND status IN ('PENDING','COMPLETED')`,
+        [cycleId,commitmentTotal,Array.from(allocatedMap.values()).reduce((sum,count)=>sum+Number(count||0),0)+quantity]);
+    }else{
+      await client.query(`INSERT INTO ph_streak_daily_cycles(id,member_id,cycle_date,commitment_total,requested_quantity)
+        VALUES($1::uuid,$2::uuid,$3::date,$4::smallint,$5::smallint)`,
+        [cycleId,req.auth.sub,cycleDate,commitmentTotal,quantity]);
+    }
+    for(const group of groups.rows){
+      if(Number(group.ph_quantity)>Number(allocatedMap.get(group.id)||0)){
+        await client.query(`INSERT INTO ph_streak_cycle_groups(cycle_id,group_id,is_incremental)
+          VALUES($1::uuid,$2::uuid,$3::boolean) ON CONFLICT(cycle_id,group_id) DO NOTHING`,
+          [cycleId,group.id,existingCycle?.status==='COMPLETED']);
+      }
+    }
+
     const requests=[];
-    const groupAllocation=groups.rows.flatMap(group=>Array.from({length:Number(group.ph_quantity)},()=>group.id));
     for(let requestIndex=0;requestIndex<available.rows.length;requestIndex++){
       const item=available.rows[requestIndex];
-      const pin=await client.query(`UPDATE pin_purchases SET status='REQUESTED' WHERE id=$1 AND member_id=$2 AND status='AVAILABLE' RETURNING id`,[item.pin_id,req.auth.sub]);
+      const groupId=allocations[requestIndex];
+      const pin=await client.query(`UPDATE pin_purchases SET status='REQUESTED'
+        WHERE id=$1 AND member_id=$2::uuid AND status='AVAILABLE' RETURNING id`,
+        [item.pin_id,req.auth.sub]);
       if(!pin.rowCount) throw fail('A selected PIN is no longer available. Refresh and try again.',409);
-      await client.query(`INSERT INTO pin_wallet_ledger(pin_id,member_id,event_type,reference_id) VALUES($1,$2,'PH_ALLOCATED',$3)`,[item.pin_id,req.auth.sub,item.ph_id]);
+      await client.query(`INSERT INTO pin_wallet_ledger(pin_id,member_id,event_type,reference_id)
+        VALUES($1,$2::uuid,'PH_ALLOCATED',$3)`,[item.pin_id,req.auth.sub,item.ph_id]);
       const request=await client.query(`UPDATE ph_requests
         SET status='Approved',approved_at=NOW(),unmatched_balance=amount,created_at=NOW(),
-            metadata=metadata || jsonb_build_object('memberSubmitted',true,'practiceMode',false,'blockchainMode',true,'submittedAt',NOW(),'autoConfirmed',true,'queueReleasedAt',NOW(),'streakCycleId',$3::text,'streakCycleStart',$4::text)
-        WHERE id=$1 AND member_id=$2 AND status='Not Requested'
-        RETURNING id,status,amount,created_at,metadata`,[item.ph_id,req.auth.sub,cycleId,istCycle.rows[0].cycle_start]);
-      await client.query(`INSERT INTO ph_streak_cycle_requests(cycle_id,ph_id) VALUES($1::uuid,$2)`,[cycleId,item.ph_id]);
-      await client.query(`INSERT INTO ph_streak_cycle_group_requests(cycle_id,group_id,ph_id) VALUES($1::uuid,$2::uuid,$3)`,[cycleId,groupAllocation[requestIndex],item.ph_id]);
+            metadata=metadata || jsonb_build_object('memberSubmitted',true,'practiceMode',false,
+              'blockchainMode',true,'submittedAt',NOW(),'autoConfirmed',true,'queueReleasedAt',NOW(),
+              'streakCycleId',$3::text,'streakCycleStart',$4::text,'streakGroupId',$5::text)
+        WHERE id=$1 AND member_id=$2::uuid AND status='Not Requested'
+        RETURNING id,status,amount,created_at,metadata`,
+        [item.ph_id,req.auth.sub,cycleId,istCycle.rows[0].cycle_start,groupId]);
       if(!request.rowCount) throw fail('A selected PH record is no longer available. Refresh and try again.',409);
+      await client.query(`INSERT INTO ph_streak_cycle_requests(cycle_id,ph_id)
+        VALUES($1::uuid,$2) ON CONFLICT(cycle_id,ph_id) DO NOTHING`,[cycleId,item.ph_id]);
+      await client.query(`INSERT INTO ph_streak_cycle_group_requests(cycle_id,group_id,ph_id)
+        VALUES($1::uuid,$2::uuid,$3)`,[cycleId,groupId,item.ph_id]);
+      await client.query(`UPDATE ph_streak_upgrade_intents SET status='REQUESTED',requested_at=COALESCE(requested_at,NOW())
+        WHERE member_id=$1::uuid AND cycle_id=$2::uuid AND group_id=$3::uuid AND status='PENDING'`,
+        [req.auth.sub,cycleId,groupId]);
+      await client.query(`INSERT INTO ph_streak_event_history(member_id,cycle_id,group_id,event_key,event_type,
+          streak_number,ph_quantity,ph_value,status,details)
+        VALUES($1::uuid,$2::uuid,$3::uuid,$4,'PH_REQUESTED',0,1,$5,'REQUESTED',$6::jsonb)
+        ON CONFLICT(event_key) DO NOTHING`,
+        [req.auth.sub,cycleId,groupId,`ph-requested:${item.ph_id}`,Number(request.rows[0].amount||20),
+          JSON.stringify({phRequestId:item.ph_id,pinId:item.pin_id,groupNumber:Number(groups.rows.find(g=>g.id===groupId)?.group_number||0)})]);
       requests.push(request.rows[0]);
     }
+    let streakReinstatementPending = Boolean(existingCycle?.post_completion_upgrade_pending);
+    if (existingCycle?.status === 'COMPLETED' && !existingCycle.post_completion_upgrade_pending) {
+      const upgradeIntent = await client.query(`SELECT id FROM ph_streak_upgrade_intents
+        WHERE member_id=$1::uuid AND cycle_id=$2::uuid AND status='REQUESTED' LIMIT 1`,[req.auth.sub,cycleId]);
+      if (upgradeIntent.rowCount) {
+        const streakBefore = Number(existingCycle.successful_cycle_number || streakState.rows[0]?.overall_successful_streak_count || 0);
+        const currentStateCount = Number(streakState.rows[0]?.overall_successful_streak_count || 0);
+        const currentStateDate = streakState.rows[0]?.last_successful_cycle_date ? String(streakState.rows[0].last_successful_cycle_date).slice(0,10) : null;
+        if (streakBefore < 1 || currentStateCount !== streakBefore || currentStateDate !== String(cycleDate).slice(0,10))
+          throw fail('Your completed streak state changed. Refresh PH Activity before requesting the upgraded PH.',409);
+        const graceDeadline = await client.query(`SELECT ((($1::date + 2)::timestamp) AT TIME ZONE 'Asia/Kolkata') AS deadline`,[cycleDate]);
+        await client.query(`UPDATE ph_streak_daily_cycles SET post_completion_upgrade_pending=TRUE,
+            post_completion_upgrade_streak_before=$2::int,post_completion_upgrade_requested_at=NOW(),
+            post_completion_upgrade_grace_deadline_at=$3::timestamptz,break_stage=$2::int
+          WHERE id=$1::uuid AND status='COMPLETED' AND post_completion_upgrade_pending=FALSE`,
+          [cycleId,streakBefore,graceDeadline.rows[0].deadline]);
+        // Suspend the just-counted day immediately. Preserve the prior completed
+        // streak stage so successful PH or the existing restoration workflow can reinstate it.
+        const previousCycle = await client.query(`SELECT MAX(cycle_date) AS cycle_date
+          FROM ph_streak_daily_cycles WHERE member_id=$1::uuid AND status='COMPLETED'
+            AND cycle_date<$2::date AND successful_cycle_number=$3::int-1`,[req.auth.sub,cycleDate,streakBefore]);
+        await client.query(`UPDATE ph_streak_member_state SET
+            overall_successful_streak_count=GREATEST(0,$2::int-1),
+            last_successful_cycle_date=$3::date,updated_at=NOW()
+          WHERE member_id=$1::uuid AND overall_successful_streak_count=$2::int AND last_successful_cycle_date=$4::date`,
+          [req.auth.sub,streakBefore,previousCycle.rows[0]?.cycle_date||null,cycleDate]);
+        const suspendedState = await client.query(`SELECT overall_successful_streak_count,last_successful_cycle_date
+          FROM ph_streak_member_state WHERE member_id=$1::uuid`,[req.auth.sub]);
+        if (Number(suspendedState.rows[0]?.overall_successful_streak_count||0) !== Math.max(0,streakBefore-1))
+          throw fail('Could not safely suspend the completed streak for the additional PH request. Please refresh and retry.',409);
+        await client.query(`INSERT INTO ph_streak_event_history(member_id,cycle_id,event_key,event_type,streak_number,ph_quantity,status,details)
+          VALUES($1::uuid,$2::uuid,$3,'STREAK_SUSPENDED_FOR_EXTRA_PH',$4,$5,'PENDING',$6::jsonb)
+          ON CONFLICT(event_key) DO NOTHING`,[req.auth.sub,cycleId,`streak-upgrade-suspended:${cycleId}`,streakBefore,quantity,
+          JSON.stringify({reason:'POST_COMPLETION_EXTRA_PH_REQUESTED',graceStartsAt:graceDeadline.rows[0].deadline,
+            graceDeadlineAt:graceDeadline.rows[0].deadline,originalStreakStage:streakBefore,originalPHHistoryPreserved:true})]);
+        streakReinstatementPending = true;
+      }
+    }
     await client.query('COMMIT');
-    res.status(201).json({success:true,requests,requested:requests.length,phRequestsToday:used.rows[0].total+requests.length,phRequestsRemaining:Math.max(0,platformSettings.dailyPhLimit-used.rows[0].total-requests.length),message:`${requests.length} PH request(s) confirmed automatically and released to Link Swap assignment.`});
-  }catch(error){try{await client.query('ROLLBACK')}catch(_){} next(error);}finally{client.release();}
+    res.status(201).json({success:true,cycleId,requests,requested:requests.length,streakReinstatementPending,
+      phRequestsToday:Number(used.rows[0].total||0)+requests.length,
+      phRequestsRemaining:Math.max(0,platformSettings.dailyPhLimit-Number(used.rows[0].total||0)-requests.length),
+      remainingPhToRequest:0,
+      message:streakReinstatementPending
+        ? `Additional PH requested. Complete payment by the end of the grace period to reinstate your streak.`
+        : `${requests.length} remaining PH request(s) submitted and released to Link Swap assignment.`});
+  }catch(error){try{await client.query('ROLLBACK')}catch(_){} next(error);}
+  finally{client.release();}
 });
 
 // Backward-compatible one-PIN request endpoint; it uses the same daily quota.
@@ -739,15 +1419,284 @@ router.post('/ph-requests/:id/payment-sent', async (_req,res)=>{
   return res.status(410).json({success:false,code:'BLOCKCHAIN_PAYMENT_REQUIRED',message:'Simulated PH completion is disabled. Use the on-chain Send 20 USDT flow.'});
 });
 
+// Recover a submitted batch after a browser refresh or lost client-side session state.
+router.get('/ph-requests/batch/pending', async(req,res,next)=>{
+  try{
+    const result=await pool.query(`SELECT id AS batch_id,request_ids,transaction_hash,status,expires_at,created_at
+      FROM ph_payment_batch_intents WHERE member_id=$1::uuid AND status='SUBMITTED'
+      ORDER BY created_at DESC LIMIT 1`,[req.auth.sub]);
+    const row=result.rows[0];
+    res.json({success:true,pendingBatch:row?{batchId:row.batch_id,phRequestIds:row.request_ids,txHash:row.transaction_hash,status:row.status,expiresAt:row.expires_at}:null});
+  }catch(error){next(error);}
+});
+
+// Prepare one atomic batch for 1-10 PH requests that are already fully matched.
+// The backend re-reads every PH and GH assignment; the frontend cannot supply recipient addresses.
+router.post('/ph-requests/batch/prepare-payment', async (req,res,next)=>{
+  const requestedIds = Array.isArray(req.body?.phRequestIds) ? req.body.phRequestIds.map((id)=>String(id||'').trim()) : [];
+  if (requestedIds.length < 1 || requestedIds.length > 10 || requestedIds.some((id)=>!id) || new Set(requestedIds).size !== requestedIds.length) {
+    return res.status(400).json({success:false,message:'Select between 1 and 10 unique PH requests for one batch.'});
+  }
+  const client=await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const member=await client.query(`SELECT verified_wallet_address,peergold_account_address FROM members
+      WHERE id=$1::uuid AND status='active' FOR UPDATE`,[req.auth.sub]);
+    const ownerAddress=String(member.rows[0]?.verified_wallet_address||'').trim();
+    const accountAddress=String(member.rows[0]?.peergold_account_address||'').trim();
+    if(!ownerAddress || ownerAddress.toLowerCase()!==String(req.verifiedWalletAddress||'').toLowerCase()) throw fail('Your connected wallet does not match your verified member wallet.',403);
+    if(!accountAddress) throw fail('Your individual PEERGOLD smart account has not been created yet.',409);
+    const currentConfig=blockchain.config();
+
+    const activeIntentResult=await client.query(`SELECT * FROM ph_payment_batch_intents
+      WHERE member_id=$1::uuid AND status IN ('PREPARED','SUBMITTED') ORDER BY created_at DESC LIMIT 1 FOR UPDATE`,[req.auth.sub]);
+    if(activeIntentResult.rowCount){
+      const activeIntent=activeIntentResult.rows[0];
+      if(activeIntent.status==='SUBMITTED') throw fail('A previous Send All PH transaction is awaiting blockchain reconciliation. Verify that same transaction before preparing another batch.',409);
+      const savedInstructions=Array.isArray(activeIntent.instructions)?activeIntent.instructions:[];
+      const snapshotMatches=Boolean(savedInstructions[0]?.tokenAddress && savedInstructions[0]?.factoryAddress &&
+        String(savedInstructions[0].tokenAddress).toLowerCase()===currentConfig.tokenAddress.toLowerCase() &&
+        String(savedInstructions[0].factoryAddress).toLowerCase()===currentConfig.factoryAddress.toLowerCase() &&
+        Number(savedInstructions[0].chainId)===97);
+      if(new Date(activeIntent.expires_at).getTime()>Date.now() && snapshotMatches){
+        if(JSON.stringify(activeIntent.request_ids)!==JSON.stringify(requestedIds) || activeIntent.owner_address.toLowerCase()!==ownerAddress.toLowerCase() || activeIntent.account_address.toLowerCase()!==accountAddress.toLowerCase())
+          throw fail('Another Send All PH authorization is still active. Complete or wait for that authorization to expire before preparing a different batch.',409);
+        await client.query('COMMIT');
+        return res.json({success:true,batchId:activeIntent.id,chainId:97,accountAddress,ownerAddress,
+          factoryAddress:currentConfig.factoryAddress,tokenAddress:currentConfig.tokenAddress,
+          phCount:savedInstructions.length,recipientCount:savedInstructions.length*2,totalAmount:savedInstructions.length*20,instructions:savedInstructions,
+          expiresAt:activeIntent.expires_at,reused:true});
+      }
+      // A prepared authorization from a previous Factory/token deployment cannot be reused.
+      await client.query(`UPDATE ph_payment_batch_intents SET status='EXPIRED' WHERE id=$1 AND status='PREPARED'`,[activeIntent.id]);
+      await client.query(`UPDATE ph_requests SET payment_batch_intent_id=NULL WHERE payment_batch_intent_id=$1`,[activeIntent.id]);
+    }
+
+    const found=await client.query(`SELECT id,member_id,amount,status,metadata,ph_payment_deadline_at,payment_sent_at,payment_tx_hash,payment_batch_intent_id
+      FROM ph_requests WHERE id=ANY($1::varchar(80)[]) AND member_id=$2::uuid ORDER BY id FOR UPDATE`,[requestedIds,req.auth.sub]);
+    if(found.rowCount!==requestedIds.length) throw fail('One or more selected PH requests were not found for your account.',404);
+    const byId=new Map(found.rows.map((row)=>[row.id,row]));
+    const instructions=[];
+    for(const phId of requestedIds){
+      const ph=byId.get(phId);
+      if(ph.payment_batch_intent_id) throw fail(`PH ${ph.id} is reserved by another active batch authorization. Retry in a few minutes.`,409);
+      if(ph.status==='EXPIRED'||ph.metadata?.lapsedByStreakReset) throw fail(`PH ${ph.id} has expired and cannot be included in Send All PH.`,409);
+      if(ph.payment_sent_at) throw fail(`PH ${ph.id} has already been paid. Refresh your PH Activity.`,409);
+      if(ph.payment_tx_hash) throw fail(`PH ${ph.id} already has a submitted transaction awaiting reconciliation. Verify it before sending another batch.`,409);
+      if(Math.abs(Number(ph.amount)-20)>0.000001) throw fail(`PH ${ph.id} is not a 20 USDT request.`,409);
+      if(!ph.ph_payment_deadline_at || new Date(ph.ph_payment_deadline_at).getTime()<=Date.now()) throw fail(`PH ${ph.id} has no active payment window.`,409);
+      await assertPhPinAllocated(client,{phId:ph.id,memberId:req.auth.sub,pinId:ph.metadata?.pinId,lock:true});
+      const assigned=await getPhPaymentRecipients(client,ph.id);
+      const deadline=Math.min(Math.floor(new Date(ph.ph_payment_deadline_at).getTime()/1000),Math.floor(Date.now()/1000)+300);
+      instructions.push({phRequestId:ph.id,recipientA:assigned.recipientA,recipientB:assigned.recipientB,deadline});
+    }
+    const signed=await blockchain.signPHBatchAuthorizations({accountAddress,ownerAddress,instructions});
+    const batchId=`PHB-${crypto.randomBytes(12).toString('hex').toUpperCase()}`;
+    const expiresAt=new Date(Math.min(...signed.map((item)=>item.deadline))*1000).toISOString();
+    await client.query(`INSERT INTO ph_payment_batch_intents(id,member_id,owner_address,account_address,request_ids,instructions,status,expires_at)
+      VALUES($1,$2::uuid,$3,$4,$5::jsonb,$6::jsonb,'PREPARED',$7::timestamptz)`,
+      [batchId,req.auth.sub,ownerAddress,accountAddress,JSON.stringify(requestedIds),JSON.stringify(signed),expiresAt]);
+    const reserved=await client.query(`UPDATE ph_requests SET payment_batch_intent_id=$2
+      WHERE id=ANY($1::varchar(80)[]) AND member_id=$3::uuid AND payment_sent_at IS NULL AND payment_tx_hash IS NULL AND payment_batch_intent_id IS NULL`,
+      [requestedIds,batchId,req.auth.sub]);
+    if(reserved.rowCount!==requestedIds.length) throw fail('One or more PH requests changed while the batch authorization was being prepared. Refresh and try again.',409);
+    await client.query('COMMIT');
+    res.json({success:true,batchId,chainId:97,accountAddress,ownerAddress,
+      factoryAddress:currentConfig.factoryAddress,tokenAddress:currentConfig.tokenAddress,
+      phCount:signed.length,recipientCount:signed.length*2,totalAmount:signed.length*20,instructions:signed,expiresAt});
+  }catch(error){try{await client.query('ROLLBACK')}catch(_){} next(error);}
+  finally{client.release();}
+});
+
+// Record one submitted transaction against every PH included in the atomic batch.
+router.post('/ph-requests/batch/submit-tx', async(req,res,next)=>{
+  const txHash=String(req.body?.txHash||'').trim();
+  const batchId=String(req.body?.batchId||'').trim();
+  const phRequestIds=Array.isArray(req.body?.phRequestIds)?req.body.phRequestIds.map((id)=>String(id||'').trim()):[];
+  if(!/^0x[0-9a-fA-F]{64}$/.test(txHash)||!/^PHB-[A-F0-9]{24}$/.test(batchId)||phRequestIds.length<1||phRequestIds.length>10||phRequestIds.some((id)=>!id)||new Set(phRequestIds).size!==phRequestIds.length)
+    return res.status(400).json({success:false,message:'A valid batch ID, transaction hash and 1–10 unique PH request IDs are required.'});
+  const client=await pool.connect();
+  try{
+    await client.query('BEGIN');
+    const intentResult=await client.query(`SELECT * FROM ph_payment_batch_intents WHERE id=$1 AND member_id=$2::uuid FOR UPDATE`,[batchId,req.auth.sub]);
+    const intent=intentResult.rows[0];
+    if(!intent||JSON.stringify(intent.request_ids)!==JSON.stringify(phRequestIds)) throw fail('The batch authorization does not match these PH requests.',409);
+    if(['SUBMITTED','CONFIRMED'].includes(intent.status)&&String(intent.transaction_hash||'').toLowerCase()===txHash.toLowerCase()){
+      await client.query('COMMIT');return res.json({success:true,alreadySubmitted:true,batchId,txHash,phRequestIds});
+    }
+    if(intent.status!=='PREPARED') throw fail('This batch authorization is no longer available. Refresh PH Activity and prepare a new batch.',409);
+    const member=await client.query(`SELECT verified_wallet_address FROM members WHERE id=$1::uuid AND status='active' FOR UPDATE`,[req.auth.sub]);
+    const owner=String(member.rows[0]?.verified_wallet_address||'');
+    if(!owner||owner.toLowerCase()!==String(req.verifiedWalletAddress||'').toLowerCase()) throw fail('Verified wallet is missing or does not match this member.',403);
+    if(intent.owner_address.toLowerCase()!==owner.toLowerCase()) throw fail('The batch authorization belongs to a different verified wallet.',409);
+    const rows=await client.query(`SELECT id,payment_sent_at,payment_tx_hash,payment_batch_intent_id FROM ph_requests
+      WHERE id=ANY($1::varchar(80)[]) AND member_id=$2::uuid ORDER BY id FOR UPDATE`,[phRequestIds,req.auth.sub]);
+    if(rows.rowCount!==phRequestIds.length) throw fail('One or more PH requests were not found for your account.',404);
+    if(rows.rows.every((row)=>row.payment_sent_at&&String(row.payment_tx_hash||'').toLowerCase()===txHash.toLowerCase())){
+      await claimPhTransaction(client,{txHash,memberId:req.auth.sub,phRequestIds,paymentKind:'BATCH'});
+      await client.query('COMMIT');
+      return res.json({success:true,alreadySubmitted:true,txHash,phRequestIds});
+    }
+    if(rows.rows.some((row)=>row.payment_sent_at)) throw fail('Some PH requests in this batch have already been completed. Refresh before sending.',409);
+    if(rows.rows.some((row)=>row.payment_batch_intent_id!==batchId)) throw fail('One or more PH requests are no longer reserved by this batch authorization.',409);
+    if(rows.rows.some((row)=>row.payment_tx_hash&&String(row.payment_tx_hash).toLowerCase()!==txHash.toLowerCase())) throw fail('A selected PH already has a different transaction awaiting reconciliation. Do not send again.',409);
+    const provider=blockchain.getProvider();
+    const transaction=await provider.getTransaction(txHash);
+    if(!transaction) throw fail('The batch transaction is not visible on BNB Testnet yet. Retry with the same transaction hash.',409);
+    if(String(transaction.from||'').toLowerCase()!==owner.toLowerCase()||String(transaction.to||'').toLowerCase()!==String(intent.account_address||'').toLowerCase()) throw fail('Batch transaction sender or destination does not match the prepared PEERGOLD account.',400);
+    await claimPhTransaction(client,{txHash,memberId:req.auth.sub,phRequestIds,paymentKind:'BATCH'});
+    const updated=await client.query(`UPDATE ph_requests SET payment_tx_hash=$2,
+      metadata=metadata || jsonb_build_object('batchPayment',true,'batchPaymentTxHash',$2::text,'batchPaymentRequestIds',$3::jsonb,'batchPaymentSubmittedAt',NOW())
+      WHERE id=ANY($1::varchar(80)[]) AND member_id=$4::uuid AND payment_sent_at IS NULL`,
+      [phRequestIds,txHash,JSON.stringify(phRequestIds),req.auth.sub]);
+    if(updated.rowCount!==phRequestIds.length) throw fail('Could not reserve every PH request for the submitted batch. Retry verification with the same transaction hash.',409);
+    await client.query(`UPDATE ph_payment_batch_intents SET status='SUBMITTED',transaction_hash=$2 WHERE id=$1 AND status='PREPARED'`,[batchId,txHash]);
+    await client.query('COMMIT');
+    res.json({success:true,recorded:true,txHash,phRequestIds,message:'Batch transaction recorded for all selected PH requests. Waiting for blockchain confirmation.'});
+  }catch(error){try{await client.query('ROLLBACK')}catch(_){} next(error);}
+  finally{client.release();}
+});
+
+// Release a batch reservation only after BNB Testnet proves that exact transaction reverted.
+router.post('/ph-requests/batch/fail-tx', async(req,res,next)=>{
+  const txHash=String(req.body?.txHash||'').trim();
+  const batchId=String(req.body?.batchId||'').trim();
+  const phRequestIds=Array.isArray(req.body?.phRequestIds)?req.body.phRequestIds.map((id)=>String(id||'').trim()):[];
+  if(!/^0x[0-9a-fA-F]{64}$/.test(txHash)||!/^PHB-[A-F0-9]{24}$/.test(batchId)||phRequestIds.length<1||phRequestIds.length>10||phRequestIds.some((id)=>!id)||new Set(phRequestIds).size!==phRequestIds.length)
+    return res.status(400).json({success:false,message:'A valid batch ID, transaction hash and 1–10 unique PH request IDs are required.'});
+  const client=await pool.connect();
+  try{
+    await client.query('BEGIN');
+    const member=await client.query(`SELECT verified_wallet_address FROM members WHERE id=$1::uuid AND status='active' FOR UPDATE`,[req.auth.sub]);
+    const owner=String(member.rows[0]?.verified_wallet_address||'');
+    const intentResult=await client.query(`SELECT * FROM ph_payment_batch_intents WHERE id=$1 AND member_id=$2::uuid FOR UPDATE`,[batchId,req.auth.sub]);
+    const intent=intentResult.rows[0];
+    if(!owner||owner.toLowerCase()!==String(req.verifiedWalletAddress||'').toLowerCase()||!intent) throw fail('Verified wallet or batch authorization is missing.',403);
+    if(intent.owner_address.toLowerCase()!==owner.toLowerCase() || intent.status!=='SUBMITTED' || String(intent.transaction_hash||'').toLowerCase()!==txHash.toLowerCase() || JSON.stringify(intent.request_ids)!==JSON.stringify(phRequestIds))
+      throw fail('Only the exact transaction already recorded against this submitted batch can release its PH reservations.',409);
+    const transaction=await blockchain.getProvider().getTransaction(txHash);
+    if(!transaction || String(transaction.from||'').toLowerCase()!==owner.toLowerCase() || String(transaction.to||'').toLowerCase()!==String(intent.account_address||'').toLowerCase())
+      throw fail('The submitted transaction sender or destination does not match this batch authorization.',409);
+    const receipt=await blockchain.getSystemFeeTransferReceiptStatus(txHash);
+    if(!receipt.found||receipt.status!==0) throw fail('The blockchain has not confirmed this exact batch transaction as reverted. Keep the batch reserved and retry verification; do not pay again.',409);
+    const rows=await client.query(`SELECT id,payment_batch_intent_id,payment_tx_hash FROM ph_requests WHERE id=ANY($1::varchar(80)[]) AND member_id=$2::uuid FOR UPDATE`,[phRequestIds,req.auth.sub]);
+    if(rows.rowCount!==phRequestIds.length || rows.rows.some(row=>row.payment_batch_intent_id!==batchId || String(row.payment_tx_hash||'').toLowerCase()!==txHash.toLowerCase()))
+      throw fail('The PH reservations no longer match this submitted transaction. Manual reconciliation is required.',409);
+    await client.query(`UPDATE ph_requests SET payment_tx_hash=NULL,payment_batch_intent_id=NULL
+      WHERE id=ANY($1::varchar(80)[]) AND member_id=$2::uuid AND payment_batch_intent_id=$3 AND LOWER(payment_tx_hash)=LOWER($4)`,[phRequestIds,req.auth.sub,batchId,txHash]);
+    await client.query(`DELETE FROM ph_payment_tx_claims WHERE transaction_hash=$1 AND member_id=$2::uuid AND status='SUBMITTED'`,[txHash.toLowerCase(),req.auth.sub]);
+    await client.query(`UPDATE ph_payment_batch_intents SET status='FAILED' WHERE id=$1 AND member_id=$2::uuid AND status='SUBMITTED'`,[batchId,req.auth.sub]);
+    await client.query('COMMIT');
+    res.json({success:true,released:true,batchId,txHash,message:'The exact batch transaction was confirmed reverted. Its PH reservations have been released; you may retry Send All PH.'});
+  }catch(error){try{await client.query('ROLLBACK')}catch(_){} next(error);}
+  finally{client.release();}
+});
+
+// Verify the entire batch receipt once, then reconcile all PH/PIN/streak ledgers atomically.
+router.post('/ph-requests/batch/confirm-payment', async(req,res,next)=>{
+  const txHash=String(req.body?.txHash||'').trim();
+  const batchId=String(req.body?.batchId||'').trim();
+  const phRequestIds=Array.isArray(req.body?.phRequestIds)?req.body.phRequestIds.map((id)=>String(id||'').trim()):[];
+  if(!/^0x[0-9a-fA-F]{64}$/.test(txHash)||!/^PHB-[A-F0-9]{24}$/.test(batchId)||phRequestIds.length<1||phRequestIds.length>10||phRequestIds.some((id)=>!id)||new Set(phRequestIds).size!==phRequestIds.length)
+    return res.status(400).json({success:false,message:'A valid batch ID, transaction hash and 1–10 unique PH request IDs are required.'});
+  const client=await pool.connect();
+  try{
+    await client.query('BEGIN');
+    const intentResult=await client.query(`SELECT * FROM ph_payment_batch_intents WHERE id=$1 AND member_id=$2::uuid FOR UPDATE`,[batchId,req.auth.sub]);
+    const intent=intentResult.rows[0];
+    if(!intent||JSON.stringify(intent.request_ids)!==JSON.stringify(phRequestIds)||
+       (intent.transaction_hash && String(intent.transaction_hash).toLowerCase()!==txHash.toLowerCase())||
+       !['PREPARED','SUBMITTED','CONFIRMED'].includes(intent.status)) throw fail('The transaction does not match a valid PEERGOLD batch authorization.',409);
+    const rowsResult=await client.query(`SELECT id,member_id,member_name,amount,status,metadata,ph_payment_deadline_at,payment_sent_at,payment_tx_hash,payment_batch_intent_id
+      FROM ph_requests WHERE id=ANY($1::varchar(80)[]) AND member_id=$2::uuid ORDER BY id FOR UPDATE`,[phRequestIds,req.auth.sub]);
+    if(rowsResult.rowCount!==phRequestIds.length) throw fail('One or more PH requests were not found for your account.',404);
+    const byId=new Map(rowsResult.rows.map((row)=>[row.id,row]));
+    const phRows=phRequestIds.map((id)=>byId.get(id));
+    if(phRows.every((ph)=>ph.payment_sent_at&&String(ph.payment_tx_hash||'').toLowerCase()===txHash.toLowerCase())){
+      await claimPhTransaction(client,{txHash,memberId:req.auth.sub,phRequestIds,paymentKind:'BATCH'});
+      await client.query('COMMIT');
+      return res.json({success:true,alreadyConfirmed:true,txHash,phRequestIds,amount:phRows.length*20,requestCount:phRows.length,message:'This PH batch was already verified.'});
+    }
+    if(phRows.some((ph)=>ph.payment_sent_at)) throw fail('Some PH requests in this batch were already completed with another transaction.',409);
+    if(phRows.some((ph)=>ph.payment_batch_intent_id!==batchId)) throw fail('One or more PH requests are no longer reserved by this batch authorization.',409);
+    if(phRows.some((ph)=>ph.payment_tx_hash&&String(ph.payment_tx_hash).toLowerCase()!==txHash.toLowerCase())) throw fail('A selected PH has a different submitted transaction awaiting reconciliation. Do not send again.',409);
+
+    const member=await client.query(`SELECT verified_wallet_address FROM members
+      WHERE id=$1::uuid AND status='active'`,[req.auth.sub]);
+    const ownerAddress=String(member.rows[0]?.verified_wallet_address||'');
+    const accountAddress=String(intent.account_address||'');
+    if(!ownerAddress||ownerAddress.toLowerCase()!==String(req.verifiedWalletAddress||'').toLowerCase()||!accountAddress) throw fail('Verified wallet or prepared smart account is missing.',403);
+    if(intent.owner_address.toLowerCase()!==ownerAddress.toLowerCase()) throw fail('The batch authorization belongs to a different verified wallet.',409);
+
+    const savedInstructions=Array.isArray(intent.instructions)?intent.instructions:[];
+    if(savedInstructions.length!==phRows.length) throw fail('The stored batch authorization is incomplete. Do not retry payment; contact support for reconciliation.',409);
+    const instructions=[];
+    const allocatedPins=new Map();
+    for(let index=0;index<phRows.length;index++){
+      const ph=phRows[index];
+      const saved=savedInstructions[index];
+      if(ph.id!==phRequestIds[index]||saved.phRequestId!==ph.id) throw fail('Stored batch authorization order does not match the selected PH requests.',409);
+      if(ph.status==='EXPIRED'||ph.metadata?.lapsedByStreakReset) throw fail(`PH ${ph.id} expired before its payment was submitted.`,409);
+      if(Math.abs(Number(ph.amount)-20)>0.000001) throw fail(`PH ${ph.id} is not a 20 USDT request.`,409);
+      const pin=await assertPhPinAllocated(client,{phId:ph.id,memberId:req.auth.sub,pinId:ph.metadata?.pinId,lock:true});
+      allocatedPins.set(ph.id,pin);
+      const assigned=await getPhPaymentRecipients(client,ph.id);
+      if(assigned.recipientA.toLowerCase()!==String(saved.recipientA).toLowerCase()||assigned.recipientB.toLowerCase()!==String(saved.recipientB).toLowerCase()) throw fail(`GH assignment for PH ${ph.id} changed after authorization. Manual transaction reconciliation is required.`,409);
+      instructions.push({phRequestId:ph.id,phRequestBytes32:saved.phRequestBytes32,recipientA:saved.recipientA,recipientB:saved.recipientB});
+    }
+    const verified=await blockchain.verifyBatchPHTransaction({txHash,accountAddress,ownerAddress,instructions,
+      tokenAddress:savedInstructions[0]?.tokenAddress || undefined});
+    await claimPhTransaction(client,{txHash,memberId:req.auth.sub,phRequestIds,paymentKind:'BATCH'});
+
+    for(const ph of phRows){
+      const sent=await client.query(`UPDATE ph_requests SET payment_sent_at=NOW(),status='Completed',payment_tx_hash=$2,
+        metadata=metadata || jsonb_build_object('blockchainMode',true,'practiceMode',false,'paymentSubmittedByMember',true,
+          'verifiedChainId',97,'verifiedBlockNumber',$3::bigint,'batchPayment',true,'batchPaymentTxHash',$2::text,'batchPaymentRequestIds',$4::jsonb,'batchPaymentIntentId',$5::text)
+        WHERE id=$1::varchar(80) AND payment_sent_at IS NULL AND payment_batch_intent_id=$5 RETURNING payment_sent_at,amount`,
+        [ph.id,verified.transactionHash,verified.blockNumber,JSON.stringify(phRequestIds),batchId]);
+      if(!sent.rowCount) throw fail(`PH ${ph.id} changed during batch verification. Refresh and reconcile the same transaction.`,409);
+      await client.query(`UPDATE help_links SET status='CONFIRMED',updated_at=NOW() WHERE ph_id=$1::varchar(80) AND status IN ('PENDING','SLIP_UPLOADED')`,[ph.id]);
+      await client.query(`INSERT INTO link_swap_logs(actor_email,action,link_id,details)
+        SELECT $1::varchar(254),'ONCHAIN_PH_BATCH_PAYMENT_VERIFIED',l.id,
+          jsonb_build_object('phId',$2::varchar(80),'txHash',$3::text,'chainId',97,'amount',20,'batchCount',$4::int)
+        FROM help_links l WHERE l.ph_id=$2::varchar(80) AND l.status='CONFIRMED'`,
+        [req.auth.email||'member',ph.id,verified.transactionHash,phRows.length]);
+      await require('../services/commissionEngine').recordCompletedPhIncome(client,{phId:ph.id,memberId:ph.member_id,phAmount:sent.rows[0].amount,memberName:ph.member_name||''});
+      const consumedPin=await client.query(`UPDATE pin_purchases SET status='CONSUMED'
+        WHERE id=$1::varchar(80) AND member_id=$2::uuid AND status='REQUESTED' RETURNING id`,[allocatedPins.get(ph.id).id,req.auth.sub]);
+      if(!consumedPin.rowCount) throw fail(`The reserved PIN for PH ${ph.id} changed during batch completion. Manual reconciliation is required.`,409);
+      await client.query(`INSERT INTO pin_wallet_ledger(pin_id,member_id,event_type,reference_id)
+        SELECT $1::varchar(80),$2::uuid,'USED',$3::varchar(80)
+        WHERE NOT EXISTS(SELECT 1 FROM pin_wallet_ledger WHERE pin_id=$1::varchar(80) AND event_type='USED' AND reference_id=$3::varchar(80))`,
+        [allocatedPins.get(ph.id).id,req.auth.sub,ph.id]);
+      await require('../services/phStreakEngine').recordVerifiedPH(client,{ph,memberId:req.auth.sub,transactionHash:verified.transactionHash,verifiedAt:verified.blockTimestamp});
+    }
+    await client.query(`UPDATE ph_payment_tx_claims SET status='CONFIRMED',block_number=$2::bigint,confirmed_at=NOW()
+      WHERE transaction_hash=$1 AND member_id=$3::uuid`,[txHash.toLowerCase(),verified.blockNumber,req.auth.sub]);
+    await client.query(`UPDATE ph_payment_batch_intents SET status='CONFIRMED',transaction_hash=$4,confirmed_at=NOW(),block_number=$2::bigint
+      WHERE id=$1 AND member_id=$3::uuid`,[batchId,verified.blockNumber,req.auth.sub,verified.transactionHash]);
+    await client.query(`UPDATE ph_requests SET payment_batch_intent_id=NULL WHERE id=ANY($1::varchar(80)[]) AND member_id=$2::uuid AND payment_batch_intent_id=$3`,[phRequestIds,req.auth.sub,batchId]);
+    await client.query('COMMIT');
+    try{await require('../services/linkAssignment').processAutomaticAssignments({limit:40,actor:'post-ph-batch-confirmation'});}
+    catch(assignmentError){console.error('[LINK ASSIGNMENT] Post-PH batch matching deferred:',assignmentError.message);}
+    res.json({success:true,blockchainVerified:true,batchId,txHash:verified.transactionHash,blockNumber:verified.blockNumber,
+      amount:verified.totalAmount,requestCount:verified.phCount,recipientCount:verified.recipientCount,
+      message:`${verified.phCount} PH requests were verified in one BNB Testnet transaction. ${verified.recipientCount} recipient transfers were confirmed.`});
+  }catch(error){try{await client.query('ROLLBACK')}catch(_){} next(error);}
+  finally{client.release();}
+});
+
 // Prepare a short-lived EIP-712 authorization for the exact two 10 mUSDT recipients.
 router.post('/ph-requests/:id/prepare-payment', async (req,res,next)=>{
   try {
-    const phResult = await pool.query(`SELECT id,member_id,amount,status,metadata,ph_payment_deadline_at,payment_sent_at
+    const phResult = await pool.query(`SELECT id,member_id,amount,status,metadata,ph_payment_deadline_at,payment_sent_at,payment_tx_hash,payment_batch_intent_id
       FROM ph_requests WHERE id=$1 AND member_id=$2`, [req.params.id, req.auth.sub]);
     const ph = phResult.rows[0];
     if (!ph) throw fail('PH request not found.',404);
     if (ph.status==='EXPIRED' || ph.metadata?.lapsedByStreakReset) throw fail('This PH request lapsed when your streak was reset. Start a new streak to submit new PH.',409);
     if (ph.payment_sent_at) throw fail('This PH request has already been paid.',409);
+    if (ph.payment_tx_hash) throw fail('This PH request already has a submitted transaction awaiting reconciliation. Verify it before sending again.',409);
+    await assertPhNotReservedByBatch(pool,ph);
     await assertPhPinAllocated(pool, { phId: ph.id, memberId: req.auth.sub, pinId: ph.metadata?.pinId });
     if (Math.abs(Number(ph.amount)-20) > 0.000001) throw fail('This PH request is not a 20 USDT PH record. Refresh and contact support.',409);
     if (!ph.ph_payment_deadline_at || new Date(ph.ph_payment_deadline_at).getTime() <= Date.now()) throw fail('PH payment window is missing or expired.',409);
@@ -798,7 +1747,7 @@ router.post('/ph-requests/:id/submit-tx', async (req,res,next)=>{
     if (!/^0x[0-9a-fA-F]{64}$/.test(txHash)) throw fail('A valid BNB Testnet transaction hash is required.');
     await client.query('BEGIN');
     const locked = await client.query(
-      `SELECT id,member_id,amount,status,payment_sent_at,payment_tx_hash
+      `SELECT id,member_id,amount,status,metadata,payment_sent_at,payment_tx_hash,payment_batch_intent_id
        FROM ph_requests WHERE id=$1 AND member_id=$2 FOR UPDATE`,
       [req.params.id,req.auth.sub]
     );
@@ -806,6 +1755,7 @@ router.post('/ph-requests/:id/submit-tx', async (req,res,next)=>{
     if (!ph) throw fail('PH request not found.',404);
     if (ph.status==='EXPIRED') throw fail('This PH request lapsed when your streak was reset. Start a new streak to submit new PH.',409);
     if (ph.payment_sent_at) throw fail('This PH request has already been completed.',409);
+    await assertPhNotReservedByBatch(client,ph);
     if (Math.abs(Number(ph.amount)-20)>0.000001) throw fail('Only 20 USDT PH requests can be submitted through this flow.',409);
     const member = await client.query(
       `SELECT verified_wallet_address,peergold_account_address FROM members
@@ -833,10 +1783,12 @@ router.post('/ph-requests/:id/submit-tx', async (req,res,next)=>{
         throw fail('A previous PH transaction is still pending or succeeded. Reconcile that same transaction; do not send another payment.',409);
       }
     }
+    await claimPhTransaction(client,{txHash,memberId:req.auth.sub,phRequestIds:[ph.id],paymentKind:'SINGLE'});
     await client.query(
-      `UPDATE ph_requests SET payment_tx_hash=$2
+      `UPDATE ph_requests SET payment_tx_hash=$2,
+         metadata=metadata || jsonb_build_object('paymentAccountAddress',$3::text,'paymentSubmittedAt',NOW())
        WHERE id=$1 AND payment_sent_at IS NULL`,
-      [ph.id,txHash]
+      [ph.id,txHash,account]
     );
     await client.query('COMMIT');
     res.json({success:true,txHash,recorded:true,message:'Submitted PH transaction recorded. The assignment will be held until blockchain reconciliation.'});
@@ -853,7 +1805,7 @@ router.post('/ph-requests/:id/confirm-payment', async (req,res,next)=>{
     const txHash = String(req.body?.txHash || '').trim();
     if (!/^0x[0-9a-fA-F]{64}$/.test(txHash)) throw fail('A valid BNB Testnet transaction hash is required.');
     await client.query('BEGIN');
-    const locked = await client.query(`SELECT id,member_id,member_name,amount,status,metadata,created_at,ph_payment_deadline_at,payment_sent_at,payment_tx_hash
+    const locked = await client.query(`SELECT id,member_id,member_name,amount,status,metadata,created_at,ph_payment_deadline_at,payment_sent_at,payment_tx_hash,payment_batch_intent_id
       FROM ph_requests WHERE id=$1::varchar(80) AND member_id=$2::uuid FOR UPDATE`, [req.params.id,req.auth.sub]);
     const ph = locked.rows[0];
     if (!ph) throw fail('PH request not found.',404);
@@ -864,6 +1816,7 @@ router.post('/ph-requests/:id/confirm-payment', async (req,res,next)=>{
       }
       throw fail('This PH request has already been completed with another transaction.',409);
     }
+    await assertPhNotReservedByBatch(client,ph);
     if (ph.payment_tx_hash && String(ph.payment_tx_hash).toLowerCase() !== txHash.toLowerCase()) {
       throw fail('This PH request has a different submitted transaction awaiting reconciliation. Do not send again.',409);
     }
@@ -873,7 +1826,7 @@ router.post('/ph-requests/:id/confirm-payment', async (req,res,next)=>{
     // verifyPHTransaction below independently verifies the successful on-chain execution and signed PH reference.
     const member = await client.query('SELECT verified_wallet_address,peergold_account_address FROM members WHERE id=$1::uuid AND status=\'active\'', [req.auth.sub]);
     const ownerAddress = member.rows[0]?.verified_wallet_address;
-    const accountAddress = member.rows[0]?.peergold_account_address;
+    const accountAddress = ph.metadata?.paymentAccountAddress || member.rows[0]?.peergold_account_address;
     if (!ownerAddress || ownerAddress.toLowerCase()!==String(req.verifiedWalletAddress).toLowerCase() || !accountAddress) throw fail('Verified wallet or individual smart account is missing.',403);
     const links = await client.query(`SELECT l.amount,COALESCE(NULLIF(m.wallet_address,''),m.verified_wallet_address,NULLIF(g.wallet_address,''),sw.wallet_address,'') AS recipient_wallet
       FROM help_links l LEFT JOIN gh_requests g ON g.id=l.gh_id LEFT JOIN members m ON m.id=l.receiver_id
@@ -886,6 +1839,7 @@ router.post('/ph-requests/:id/confirm-payment', async (req,res,next)=>{
     else throw fail('Current GH assignment is not a valid two-part 20 USDT PH allocation.',409);
     const phRequestBytes32 = require('ethers').keccak256(require('ethers').toUtf8Bytes(String(ph.id)));
     const verified = await blockchain.verifyPHTransaction({txHash,accountAddress,ownerAddress,phRequestBytes32,recipientA,recipientB});
+    await claimPhTransaction(client,{txHash,memberId:req.auth.sub,phRequestIds:[ph.id],paymentKind:'SINGLE'});
     const sent = await client.query(`UPDATE ph_requests SET payment_sent_at=NOW(),status='Completed',payment_tx_hash=$2,
       metadata=metadata || jsonb_build_object('blockchainMode',true,'practiceMode',false,'paymentSubmittedByMember',true,'verifiedChainId',97,'verifiedBlockNumber',$3::bigint)
       WHERE id=$1::varchar(80) AND payment_sent_at IS NULL RETURNING payment_sent_at,amount`,[ph.id,verified.transactionHash,verified.blockNumber]);
@@ -903,7 +1857,9 @@ router.post('/ph-requests/:id/confirm-payment', async (req,res,next)=>{
       WHERE NOT EXISTS(SELECT 1 FROM pin_wallet_ledger WHERE pin_id=$1::varchar(80) AND event_type='USED' AND reference_id=$3::varchar(80))`,[allocatedPin.id,req.auth.sub,ph.id]);
     // New progressive streak engine: daily completion is idempotent and each PH row
     // releases its own three GH installments after the relevant group's six-success lag.
-    await require('../services/phStreakEngine').recordVerifiedPH(client,{ph,memberId:req.auth.sub,transactionHash:verified.transactionHash});
+    await require('../services/phStreakEngine').recordVerifiedPH(client,{ph,memberId:req.auth.sub,transactionHash:verified.transactionHash,verifiedAt:verified.blockTimestamp});
+    await client.query(`UPDATE ph_payment_tx_claims SET status='CONFIRMED',block_number=$2::bigint,confirmed_at=NOW()
+      WHERE transaction_hash=$1 AND member_id=$3::uuid`,[txHash.toLowerCase(),verified.blockNumber,req.auth.sub]);
     await client.query('COMMIT');
     // Matching runs after the verified PH transaction commits. A matching/RPC
     // failure must never roll back or misreport the already verified PH payment.

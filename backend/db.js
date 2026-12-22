@@ -8,7 +8,9 @@ const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
   // Neon requires TLS. This is safe for the managed Neon endpoint when using
   // its standard connection string; credentials stay in environment variables.
-  ssl: process.env.DATABASE_URL ? { rejectUnauthorized: false } : undefined,
+ssl: /localhost|127\.0\.0\.1/i.test(process.env.DATABASE_URL || '')
+  ? false
+  : { rejectUnauthorized: false },
   max: 5,
   idleTimeoutMillis: 30000,
   connectionTimeoutMillis: 10000,
@@ -31,6 +33,30 @@ const SCHEMA_SQL = `
       );
       CREATE INDEX IF NOT EXISTS members_created_at_idx ON members (created_at DESC);
       CREATE INDEX IF NOT EXISTS members_sponsor_code_idx ON members (sponsor_code);
+
+      -- Exactly one permanent referral root. This is a member identity, not an admin login role.
+      CREATE TABLE IF NOT EXISTS system_root_identity (
+        root_key SMALLINT PRIMARY KEY DEFAULT 1 CHECK (root_key = 1),
+        member_id UUID NOT NULL UNIQUE REFERENCES members(id) ON DELETE RESTRICT,
+        initialized_by VARCHAR(254) NOT NULL,
+        initialized_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
+      CREATE OR REPLACE FUNCTION peergold_protect_system_root_status() RETURNS trigger AS $$
+      BEGIN
+        IF NEW.status <> 'active' AND EXISTS (
+          SELECT 1 FROM system_root_identity WHERE member_id=OLD.id
+        ) THEN
+          RAISE EXCEPTION 'The permanent ADMIN ID / root account cannot be deactivated';
+        END IF;
+        RETURN NEW;
+      END;
+      $$ LANGUAGE plpgsql;
+      DROP TRIGGER IF EXISTS members_protect_system_root_status ON members;
+      CREATE TRIGGER members_protect_system_root_status
+        BEFORE UPDATE OF status ON members
+        FOR EACH ROW EXECUTE FUNCTION peergold_protect_system_root_status();
+
       ALTER TABLE members ADD COLUMN IF NOT EXISTS wallet_address TEXT NOT NULL DEFAULT '';
 
       -- Keep the account-login wallet separate from the existing PH/GH payment wallet.
@@ -76,16 +102,19 @@ const SCHEMA_SQL = `
       CREATE UNIQUE INDEX IF NOT EXISTS members_user_code_uidx ON members(user_code);
 
       CREATE TABLE IF NOT EXISTS ph_requests (
-        id VARCHAR(80) PRIMARY KEY,
-        member_id UUID REFERENCES members(id) ON DELETE SET NULL,
-        member_name VARCHAR(120) NOT NULL DEFAULT 'Member',
-        amount NUMERIC(18, 6) NOT NULL DEFAULT 0,
-        status VARCHAR(40) NOT NULL DEFAULT 'Pending Approval',
-        address TEXT NOT NULL DEFAULT '',
-        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-        approved_at TIMESTAMPTZ,
-        metadata JSONB NOT NULL DEFAULT '{}'::jsonb
-      );
+    id VARCHAR(80) PRIMARY KEY,
+    member_id UUID REFERENCES members(id) ON DELETE SET NULL,
+    member_name VARCHAR(120) NOT NULL DEFAULT 'Member',
+    amount NUMERIC(18, 6) NOT NULL DEFAULT 0,
+    status VARCHAR(40) NOT NULL DEFAULT 'Pending Approval',
+    address TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    approved_at TIMESTAMPTZ,
+    metadata JSONB NOT NULL DEFAULT '{}'::jsonb
+);
+
+ALTER TABLE ph_requests
+ADD COLUMN IF NOT EXISTS payment_sent_at TIMESTAMPTZ;
       CREATE INDEX IF NOT EXISTS ph_requests_created_at_idx ON ph_requests (created_at DESC);
 
       ALTER TABLE ph_requests ADD COLUMN IF NOT EXISTS recipient_member_id UUID REFERENCES members(id) ON DELETE SET NULL;
@@ -156,6 +185,34 @@ const SCHEMA_SQL = `
       CREATE UNIQUE INDEX IF NOT EXISTS member_income_event_key_uidx ON member_income_ledger(event_key) WHERE event_key IS NOT NULL;
       CREATE INDEX IF NOT EXISTS member_income_type_date_idx ON member_income_ledger(source_type, earned_at DESC);
 
+      -- Permanent one-time qualification for each direct referral after their first paid PH.
+      CREATE TABLE IF NOT EXISTS member_direct_qualifications (
+        id BIGSERIAL PRIMARY KEY,
+        sponsor_member_id UUID NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+        direct_member_id UUID NOT NULL UNIQUE REFERENCES members(id) ON DELETE CASCADE,
+        first_ph_id VARCHAR(80) NOT NULL,
+        qualified_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        UNIQUE(sponsor_member_id,direct_member_id)
+      );
+      CREATE INDEX IF NOT EXISTS member_direct_qualifications_sponsor_idx
+        ON member_direct_qualifications(sponsor_member_id,qualified_at ASC);
+      -- Backfill existing active directs who already have at least one completed/paid PH.
+      INSERT INTO member_direct_qualifications(sponsor_member_id,direct_member_id,first_ph_id,qualified_at)
+      SELECT parent.id,child.id,first_ph.id,first_ph.qualified_at
+      FROM members child
+      JOIN members parent ON parent.referral_code=child.sponsor_code AND parent.status='active'
+      JOIN LATERAL (
+        SELECT p.id,COALESCE(p.payment_sent_at,p.created_at) AS qualified_at
+        FROM ph_requests p
+        WHERE p.member_id=child.id
+          AND (p.payment_sent_at IS NOT NULL OR p.status IN ('Completed','COMPLETED','Payment Sent','SUCCESSFUL'))
+        ORDER BY COALESCE(p.payment_sent_at,p.created_at),p.id
+        LIMIT 1
+      ) first_ph ON TRUE
+      WHERE child.status='active'
+      ON CONFLICT(direct_member_id) DO NOTHING;
+
+
       CREATE TABLE IF NOT EXISTS system_wallet_profiles (
         id BIGSERIAL PRIMARY KEY,
         system_id VARCHAR(32) NOT NULL UNIQUE,
@@ -215,9 +272,11 @@ const SCHEMA_SQL = `
         ('collectiveRewardWithdrawalMinimum', '20'::jsonb)
       ON CONFLICT (key) DO NOTHING;
       UPDATE app_settings
-      SET value = value || '{"levelAmounts":[0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5],"levelUnlockDirects":[1,1,1,1,1,1,1,1,1,1]}'::jsonb
+      SET value = value || '{"levelAmounts":[0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5],"levelUnlockDirects":[1,2,3,4,5,6,7,8,9,10]}'::jsonb
       WHERE key='compensation' AND jsonb_typeof(value)='object' AND NOT (value ? 'levelAmounts');
       UPDATE app_settings SET value='20'::jsonb WHERE key='phAmount' AND value='100'::jsonb;
+      UPDATE app_settings SET value=jsonb_set(value,'{levelUnlockDirects}','[1,2,3,4,5,6,7,8,9,10]'::jsonb)
+      WHERE key='compensation' AND (NOT (value ? 'levelUnlockDirects') OR value->'levelUnlockDirects'='[1,1,1,1,1,1,1,1,1,1]'::jsonb);
 
       -- Retire Direct Income and Income on Income settings without touching
       -- historical member_income_ledger records or any Level Income settings.
@@ -387,8 +446,15 @@ const SCHEMA_SQL = `
       ALTER TABLE help_links ALTER COLUMN receiver_id DROP NOT NULL;
       ALTER TABLE help_links ALTER COLUMN expires_at DROP NOT NULL;
       ALTER TABLE help_links ADD COLUMN IF NOT EXISTS system_wallet_profile_id BIGINT REFERENCES system_wallet_profiles(id) ON DELETE SET NULL;
+      UPDATE help_links SET expires_at=created_at + INTERVAL '24 hours'
+        WHERE status IN ('PENDING','SLIP_UPLOADED') AND expires_at IS DISTINCT FROM created_at + INTERVAL '24 hours';
       ALTER TABLE ph_requests ADD COLUMN IF NOT EXISTS recipient_details_visible_at TIMESTAMPTZ;
       ALTER TABLE ph_requests ADD COLUMN IF NOT EXISTS ph_payment_deadline_at TIMESTAMPTZ;
+      -- Existing PH payment deadlines were sometimes started at GH assignment.
+      -- Normalize tracked streak PH rows to the fixed IST cutoff + 24h grace.
+      UPDATE ph_requests SET ph_payment_deadline_at=(metadata->>'streakCycleStart')::timestamptz + INTERVAL '48 hours'
+        WHERE metadata->>'streakCycleStart' IS NOT NULL AND payment_sent_at IS NULL
+          AND ph_payment_deadline_at IS DISTINCT FROM (metadata->>'streakCycleStart')::timestamptz + INTERVAL '48 hours';
       ALTER TABLE ph_requests ADD COLUMN IF NOT EXISTS expired_at TIMESTAMPTZ;
       ALTER TABLE ph_requests ADD COLUMN IF NOT EXISTS payment_tx_hash TEXT;
       ALTER TABLE pin_purchases ADD COLUMN IF NOT EXISTS transferred_at TIMESTAMPTZ;
@@ -406,7 +472,48 @@ const SCHEMA_SQL = `
       ALTER TABLE pin_transfer_logs ADD COLUMN IF NOT EXISTS transfer_batch_id VARCHAR(80);
       CREATE INDEX IF NOT EXISTS pin_transfer_batch_idx ON pin_transfer_logs(transfer_batch_id,transferred_at DESC);
       CREATE INDEX IF NOT EXISTS ph_requests_payment_deadline_idx ON ph_requests(status,ph_payment_deadline_at);
-      CREATE UNIQUE INDEX IF NOT EXISTS ph_requests_payment_tx_hash_uidx ON ph_requests(LOWER(payment_tx_hash)) WHERE payment_tx_hash IS NOT NULL AND payment_tx_hash <> ''; 
+      DROP INDEX IF EXISTS ph_requests_payment_tx_hash_uidx;
+      CREATE INDEX IF NOT EXISTS ph_requests_payment_tx_hash_idx ON ph_requests(LOWER(payment_tx_hash)) WHERE payment_tx_hash IS NOT NULL AND payment_tx_hash <> '';
+      CREATE TABLE IF NOT EXISTS ph_payment_batch_intents (
+        id VARCHAR(80) PRIMARY KEY,
+        member_id UUID NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+        owner_address VARCHAR(42) NOT NULL,
+        account_address VARCHAR(42) NOT NULL,
+        request_ids JSONB NOT NULL,
+        instructions JSONB NOT NULL,
+        status VARCHAR(16) NOT NULL DEFAULT 'PREPARED' CHECK(status IN ('PREPARED','SUBMITTED','CONFIRMED','FAILED','EXPIRED')),
+        transaction_hash VARCHAR(66),
+        expires_at TIMESTAMPTZ NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        confirmed_at TIMESTAMPTZ,
+        block_number BIGINT
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS ph_payment_batch_intents_active_member_uidx
+        ON ph_payment_batch_intents(member_id) WHERE status IN ('PREPARED','SUBMITTED');
+      CREATE INDEX IF NOT EXISTS ph_payment_batch_intents_member_date_idx ON ph_payment_batch_intents(member_id,created_at DESC);
+      ALTER TABLE ph_requests ADD COLUMN IF NOT EXISTS payment_batch_intent_id VARCHAR(80)
+        REFERENCES ph_payment_batch_intents(id) ON DELETE SET NULL;
+      CREATE TABLE IF NOT EXISTS ph_payment_tx_claims (
+        transaction_hash VARCHAR(66) PRIMARY KEY,
+        member_id UUID NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+        request_ids JSONB NOT NULL,
+        payment_kind VARCHAR(16) NOT NULL DEFAULT 'SINGLE' CHECK(payment_kind IN ('SINGLE','BATCH')),
+        status VARCHAR(16) NOT NULL DEFAULT 'SUBMITTED' CHECK(status IN ('SUBMITTED','CONFIRMED')),
+        block_number BIGINT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        confirmed_at TIMESTAMPTZ
+      );
+      CREATE INDEX IF NOT EXISTS ph_payment_tx_claims_member_idx ON ph_payment_tx_claims(member_id,created_at DESC);
+      INSERT INTO ph_payment_tx_claims(transaction_hash,member_id,request_ids,payment_kind,status,created_at,confirmed_at)
+      SELECT LOWER(payment_tx_hash),MIN(member_id::text)::uuid,jsonb_agg(id ORDER BY id),
+        CASE WHEN COUNT(*)>1 THEN 'BATCH' ELSE 'SINGLE' END,
+        CASE WHEN BOOL_AND(payment_sent_at IS NOT NULL) THEN 'CONFIRMED' ELSE 'SUBMITTED' END,
+        MIN(created_at),MAX(payment_sent_at)
+      FROM ph_requests
+      WHERE payment_tx_hash IS NOT NULL AND payment_tx_hash<>'' AND member_id IS NOT NULL
+      GROUP BY LOWER(payment_tx_hash)
+      HAVING COUNT(DISTINCT member_id)=1
+      ON CONFLICT(transaction_hash) DO NOTHING; 
       -- Pin Wallet purchase and transfer audit ledgers. These are additive and preserve existing PIN rows.
       CREATE TABLE IF NOT EXISTS pin_purchase_orders (
         id VARCHAR(80) PRIMARY KEY,
@@ -427,6 +534,7 @@ const SCHEMA_SQL = `
       CREATE UNIQUE INDEX IF NOT EXISTS pin_purchase_orders_tx_hash_uidx ON pin_purchase_orders(transaction_hash) WHERE transaction_hash IS NOT NULL;
 
       CREATE INDEX IF NOT EXISTS pin_purchase_orders_member_date_idx ON pin_purchase_orders(member_id,created_at DESC);
+      CREATE INDEX IF NOT EXISTS pin_purchase_orders_active_member_idx ON pin_purchase_orders(member_id,created_at DESC) WHERE status IN ('PENDING','PAYMENT_AUTHORIZING','PAYMENT_SUBMITTED');
       CREATE INDEX IF NOT EXISTS pin_purchases_member_status_idx ON pin_purchases(member_id,status,created_at DESC);
       -- Preserve legacy PIN purchases as individual historical entries when no order linkage exists.
       INSERT INTO pin_purchase_orders(id,member_id,quantity,total_amount,status,practice_reference,created_at,metadata)
@@ -604,6 +712,14 @@ const SCHEMA_SQL = `
         UNIQUE(member_id, cycle_date)
       );
       CREATE INDEX IF NOT EXISTS ph_streak_cycles_member_date_idx ON ph_streak_daily_cycles(member_id, cycle_date DESC);
+      ALTER TABLE ph_streak_daily_cycles ADD COLUMN IF NOT EXISTS post_completion_upgrade_pending BOOLEAN NOT NULL DEFAULT FALSE;
+      ALTER TABLE ph_streak_daily_cycles ADD COLUMN IF NOT EXISTS post_completion_upgrade_streak_before INTEGER;
+      ALTER TABLE ph_streak_daily_cycles ADD COLUMN IF NOT EXISTS post_completion_upgrade_requested_at TIMESTAMPTZ;
+      ALTER TABLE ph_streak_daily_cycles ADD COLUMN IF NOT EXISTS post_completion_upgrade_grace_deadline_at TIMESTAMPTZ;
+      ALTER TABLE ph_streak_daily_cycles ADD COLUMN IF NOT EXISTS post_completion_upgrade_completed_at TIMESTAMPTZ;
+      CREATE INDEX IF NOT EXISTS ph_streak_upgrade_pending_deadline_idx
+        ON ph_streak_daily_cycles(post_completion_upgrade_grace_deadline_at)
+        WHERE post_completion_upgrade_pending=TRUE;
       CREATE TABLE IF NOT EXISTS ph_streak_cycle_groups (
         cycle_id UUID NOT NULL REFERENCES ph_streak_daily_cycles(id) ON DELETE CASCADE,
         group_id UUID NOT NULL REFERENCES ph_streak_commitment_groups(id) ON DELETE CASCADE,
@@ -611,6 +727,7 @@ const SCHEMA_SQL = `
         PRIMARY KEY(cycle_id, group_id),
         UNIQUE(group_id, success_number)
       );
+      ALTER TABLE ph_streak_cycle_groups ADD COLUMN IF NOT EXISTS is_incremental BOOLEAN NOT NULL DEFAULT FALSE;
       CREATE TABLE IF NOT EXISTS ph_streak_cycle_group_requests (
         cycle_id UUID NOT NULL,
         group_id UUID NOT NULL REFERENCES ph_streak_commitment_groups(id) ON DELETE CASCADE,
@@ -619,6 +736,27 @@ const SCHEMA_SQL = `
         UNIQUE(cycle_id,ph_id),
         FOREIGN KEY(cycle_id,group_id) REFERENCES ph_streak_cycle_groups(cycle_id,group_id) ON DELETE CASCADE
       );
+      CREATE TABLE IF NOT EXISTS ph_streak_upgrade_intents (
+        id UUID PRIMARY KEY,
+        member_id UUID NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+        cycle_id UUID NOT NULL REFERENCES ph_streak_daily_cycles(id) ON DELETE CASCADE,
+        group_id UUID NOT NULL REFERENCES ph_streak_commitment_groups(id) ON DELETE CASCADE,
+        previous_commitment SMALLINT NOT NULL CHECK(previous_commitment BETWEEN 1 AND 10),
+        upgraded_commitment SMALLINT NOT NULL CHECK(upgraded_commitment BETWEEN 2 AND 10),
+        status VARCHAR(16) NOT NULL DEFAULT 'PENDING' CHECK(status IN ('PENDING','REQUESTED','REVERTED')),
+        expires_at TIMESTAMPTZ NOT NULL,
+        requested_at TIMESTAMPTZ,
+        reverted_at TIMESTAMPTZ,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        UNIQUE(group_id)
+      );
+      ALTER TABLE ph_streak_upgrade_intents DROP CONSTRAINT IF EXISTS ph_streak_upgrade_intents_status_check;
+      ALTER TABLE ph_streak_upgrade_intents ADD CONSTRAINT ph_streak_upgrade_intents_status_check
+        CHECK(status IN ('PENDING','REQUESTED','REVERTED','COMPLETED','EXPIRED'));
+      CREATE INDEX IF NOT EXISTS ph_streak_upgrade_expiry_idx
+        ON ph_streak_upgrade_intents(status,expires_at) WHERE status='PENDING';
+      CREATE INDEX IF NOT EXISTS ph_streak_upgrade_member_idx
+        ON ph_streak_upgrade_intents(member_id,created_at DESC);
       CREATE TABLE IF NOT EXISTS ph_streak_cycle_requests (
         cycle_id UUID NOT NULL REFERENCES ph_streak_daily_cycles(id) ON DELETE CASCADE,
         ph_id VARCHAR(80) NOT NULL REFERENCES ph_requests(id) ON DELETE CASCADE,
@@ -720,6 +858,21 @@ async function migrateSchema() {
     await client.query("BEGIN");
     await client.query("SELECT pg_advisory_xact_lock($1)", [734921806]);
     await client.query(SCHEMA_SQL);
+    // Existing installations: preserve the original first registered member as the root.
+    // Fresh installations create the root atomically during the authorized first registration.
+    await client.query(
+      `INSERT INTO system_root_identity(root_key,member_id,initialized_by)
+       SELECT 1,id,'database-migration:first-registered-member'
+         FROM members
+        ORDER BY created_at ASC,id ASC
+        LIMIT 1
+       ON CONFLICT(root_key) DO NOTHING`
+    );
+    await client.query(
+      `UPDATE members SET role='master_admin', updated_at=NOW()
+        WHERE id=(SELECT member_id FROM system_root_identity WHERE root_key=1)
+          AND role <> 'master_admin'`
+    );
     await client.query("COMMIT");
     console.log("[DB MIGRATION] Schema migration completed successfully.");
   } catch (error) {

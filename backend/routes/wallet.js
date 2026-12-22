@@ -2,7 +2,7 @@ const express = require("express");
 const crypto = require("crypto");
 const { getAddress, verifyMessage } = require("ethers");
 const { pool } = require("../db");
-const { requireAuth, createWalletSessionToken } = require("../auth");
+const { requireAuth } = require("../auth");
 const { requireVerifiedWallet } = require("../middleware/requireVerifiedWallet");
 const blockchain = require("../services/peergoldBlockchain");
 
@@ -82,11 +82,28 @@ router.get("/contract-account", async (req, res, next) => {
     const walletAddress = member.rows[0].verified_wallet_address;
     if (!walletAddress) return res.status(409).json({ success: false, message: "Verify your wallet before creating a smart account." });
     const accountAddress = await blockchain.getAccountForWallet(walletAddress);
-    if (accountAddress && String(member.rows[0].peergold_account_address || "").toLowerCase() !== accountAddress.toLowerCase()) {
+    const savedAccount=String(member.rows[0].peergold_account_address||"");
+    if (accountAddress && savedAccount.toLowerCase() !== accountAddress.toLowerCase()) {
       await pool.query("UPDATE members SET peergold_account_address=$1,updated_at=NOW() WHERE id=$2", [accountAddress, req.auth.sub]);
+    } else if (!accountAddress && savedAccount) {
+      // The new Factory is authoritative. Clear only the stale convenience mapping;
+      // already-submitted batch intents retain their own account snapshot for recovery.
+      await pool.query("UPDATE members SET peergold_account_address=NULL,updated_at=NOW() WHERE id=$1 AND peergold_account_address=$2", [req.auth.sub,savedAccount]);
     }
-    return res.json({ success: true, exists: Boolean(accountAddress), walletAddress, accountAddress: accountAddress || null, factoryAddress: blockchain.config().factoryAddress, tokenAddress: blockchain.config().tokenAddress, chainId: 97 });
+    const cfg=blockchain.config();
+    return res.json({ success: true, exists: Boolean(accountAddress), walletAddress, accountAddress: accountAddress || null,
+      factoryAddress: cfg.factoryAddress, tokenAddress: cfg.tokenAddress, chainId: cfg.chainId });
   } catch (error) { next(error); }
+});
+
+// Preflight the deployed Factory, individual account, token and admin signer before the UI requests any token approval.
+router.post("/contract-account/preflight", requireVerifiedWallet, async (req,res,next) => {
+  try {
+    const accountAddress=String(req.body?.accountAddress||"").trim();
+    if(!/^0x[a-fA-F0-9]{40}$/.test(accountAddress)) return res.status(400).json({success:false,message:"A valid individual PEERGOLD account address is required."});
+    const result=await blockchain.validateAccountConfiguration({ownerAddress:req.verifiedWalletAddress,accountAddress});
+    return res.json({success:true,...result,message:"Factory, token, account ownership and backend admin signer are consistent."});
+  } catch(error) { next(error); }
 });
 
 // Store an account only after independently verifying the Factory transaction and event.
@@ -270,8 +287,7 @@ router.post("/verify", async (req, res, next) => {
         success: true,
         verified: true,
         walletAddress: updated.rows[0].verified_wallet_address,
-        walletSessionToken: createWalletSessionToken({ id: req.auth.sub, role: req.auth.role, email: req.auth.email }, updated.rows[0].verified_wallet_address),
-        message: "Wallet ownership verified and linked to your PEERGOLD account."
+        message: "Wallet ownership verified and permanently linked to your PEERGOLD account."
       });
     } catch (error) {
       await client.query("ROLLBACK").catch(() => {});
