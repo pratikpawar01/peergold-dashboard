@@ -47,34 +47,24 @@ function sendCsv(res, filename, headers, rows){
   res.send([headers, ...rows].map(row=>row.map(csvCell).join(',')).join('\r\n'));
 }
 
-router.post("/login", async (req,res,next)=>{
+// Admin logins are separate from member accounts. The first member stays the
+// default sponsor but has no admin access.
+const adminLoginLimiter = require("express-rate-limit").rateLimit({
+  windowMs: 15 * 60 * 1000, limit: 10, skipSuccessfulRequests: true,
+  standardHeaders: true, legacyHeaders: false,
+  message: { success: false, message: "Too many sign-in attempts. Please wait and try again." }
+});
+
+router.post("/login", adminLoginLimiter, async (req,res,next)=>{
   try {
-    
     const email=String(req.body?.email||"").trim().toLowerCase();
     const password=String(req.body?.password||"");
     if(!email||!password) return res.status(400).json({success:false,message:"Enter your admin email and password."});
-    if (process.env.APP_MODE === "development") {
-      const demoEmail=String(process.env.DEMO_ADMIN_EMAIL||"admin@peergold.test").trim().toLowerCase();
-      const demoPassword=process.env.DEMO_ADMIN_PASSWORD||"admin123";
-      if(email===demoEmail && safeEqual(password,demoPassword)){
-        const admin={id:"peergold-demo-admin",name:"Development Admin",email,role:"admin",departments:DEPARTMENTS};
-        return res.json({success:true,admin,token:createToken(admin)});
-      }
-    }
-    // The permanent root ADMIN is the first member registered in the system.
-    // Authenticate against that member's normal password hash; no ADMIN_EMAIL
-    // or ADMIN_PASSWORD environment variables are used for root administration.
-    const rootResult=await pool.query(
-      `SELECT m.id,m.full_name,m.email,m.password_hash,m.status
-         FROM system_root_identity r
-         JOIN members m ON m.id=r.member_id
-        WHERE r.root_key=1 AND LOWER(m.email)=LOWER($1)
-        LIMIT 1`,
-      [email]
-    );
-    const root=rootResult.rows[0];
-    if(root && root.status==="active" && await bcrypt.compare(password,root.password_hash)){
-      const admin={id:root.id,name:root.full_name,email:root.email,role:"master_admin",departments:DEPARTMENTS};
+    // Main admin: ADMIN_EMAIL and ADMIN_PASSWORD from the server environment.
+    const adminEmail=String(process.env.ADMIN_EMAIL||"").trim().toLowerCase();
+    const adminPassword=String(process.env.ADMIN_PASSWORD||"");
+    if(adminEmail && adminPassword.length>=12 && email===adminEmail && safeEqual(password,adminPassword)){
+      const admin={id:"peergold-master-admin",name:"Administrator",email,role:"admin",departments:DEPARTMENTS};
       return res.json({success:true,admin,token:createToken(admin)});
     }
     const result=await pool.query("SELECT * FROM admin_accounts WHERE email=$1",[email]);
@@ -559,7 +549,7 @@ router.get('/compensation-settings', requireDepartment('system_settings'), async
     const saved=r.rows[0]?.value||{};
     const levelAmounts=Array.isArray(saved.levelAmounts)&&saved.levelAmounts.length===10
       ? saved.levelAmounts.map(Number) : Array(10).fill(0.5);
-    res.json({success:true,settings:{levelAmounts,levelUnlockDirects:Array.from({length:10},(_,i)=>i+1),enabled:saved.enabled===true,distributionTotal:levelAmounts.reduce((sum,n)=>sum+n,0)}});
+    res.json({success:true,settings:{levelAmounts,levelUnlockDirects:Array.from({length:10},(_,i)=>i+1),enabled:true,distributionTotal:levelAmounts.reduce((sum,n)=>sum+n,0)}});
   }catch(e){next(e);}
 });
 router.put('/compensation-settings', requireDepartment('system_settings'), async(req,res,next)=>{
@@ -574,7 +564,7 @@ router.put('/compensation-settings', requireDepartment('system_settings'), async
       return res.status(400).json({success:false,message:`The ten generation amounts must total exactly 5.00 USDT. Current total: ${total.toFixed(6)} USDT.`});
     const existing=await pool.query("SELECT value FROM app_settings WHERE key='compensation'");
     const previous=existing.rows[0]?.value||{};
-    const settings={...previous,levelAmounts,levelUnlockDirects:Array.from({length:10},(_,i)=>i+1),enabled:s.enabled===true};
+    const settings={...previous,levelAmounts,levelUnlockDirects:Array.from({length:10},(_,i)=>i+1),enabled:true};
     await pool.query("INSERT INTO app_settings(key,value) VALUES('compensation',$1::jsonb) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value",[JSON.stringify(settings)]);
     await audit(req.auth.email,'level_income_settings_updated',null,{settings:{levelAmounts,levelUnlockDirects:settings.levelUnlockDirects,enabled:settings.enabled}});
     res.json({success:true,settings:{levelAmounts,levelUnlockDirects:settings.levelUnlockDirects,enabled:settings.enabled,distributionTotal:total}});
