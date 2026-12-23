@@ -1089,6 +1089,16 @@
   .pg-shell .pg-topbar,
   .pg-shell .pg-bottom-nav { background: #140d30 !important; }
 }
-
-/* Shared with the dashboard; admin CSS now loads only on /admin */
-.pg-admin-subline { display: block; margin-top: 4px; color: #8a94bd; font-size: 10px; }
+html body button.pg-streak-info-btn:not(#_) {
+  box-sizing: border-box !important;
+  flex: 0 0 22px !important;
+  align-self: flex-start !important;
+  width: 22px !important;
+  height: 22px !important;
+  min-width: 22px !important;
+  min-height: 22px !important;
+  max-height: 22px !important;
+  padding: 0 !important;
+  border-radius: 50% !important;
+}
+ 
