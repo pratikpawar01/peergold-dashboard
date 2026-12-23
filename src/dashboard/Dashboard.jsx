@@ -291,6 +291,7 @@ export default function Dashboard({ user, onLogout }) {
     try { return JSON.parse(sessionStorage.getItem(PH_BATCH_PENDING_STORAGE_KEY) || "null"); } catch { return null; }
   });
   const [phMessage, setPhMessage] = useState("");
+  const [phPinWarning, setPhPinWarning] = useState("");
   const [phBatchBusy, setPhBatchBusy] = useState(false);
   const phBatchLock = useRef(false);
   const [phFilter, setPhFilter] = useState("Pending");
@@ -299,6 +300,10 @@ export default function Dashboard({ user, onLogout }) {
   const [phStreakCommitment, setPhStreakCommitment] = useState("1");
   const [phStreakBusy, setPhStreakBusy] = useState(false);
   const [phStreakMessage, setPhStreakMessage] = useState("");
+  const [streakInfoOpen, setStreakInfoOpen] = useState(false);
+  const [streakInfoPos, setStreakInfoPos] = useState({ top: 16, left: 12, width: 300 });
+  const streakInfoBtnRef = useRef(null);
+  const streakInfoPopoverRef = useRef(null);
   const [showInitialCommitConfirm, setShowInitialCommitConfirm] = useState(false);
   const [showUpgradeCommitConfirm, setShowUpgradeCommitConfirm] = useState(false);
   const [showFullStreakProgress, setShowFullStreakProgress] = useState(false);
@@ -570,6 +575,7 @@ export default function Dashboard({ user, onLogout }) {
   useEffect(() => {
     const closeOverlays = (event) => {
       if (event.key !== "Escape") return;
+      if (streakInfoOpen) setStreakInfoOpen(false);
       if (showFullStreakProgress) setShowFullStreakProgress(false);
       if (drawerOpen) setDrawerOpen(false);
       if (pinConfirmOpen) cancelPinPurchase().catch(() => {});
@@ -578,7 +584,62 @@ export default function Dashboard({ user, onLogout }) {
     };
     window.addEventListener("keydown", closeOverlays);
     return () => window.removeEventListener("keydown", closeOverlays);
-  }, [showFullStreakProgress, showStreakRestoreModal, streakRestoreBusy, drawerOpen, pinConfirmOpen, phSendRequest]);
+  }, [streakInfoOpen, showFullStreakProgress, showStreakRestoreModal, streakRestoreBusy, drawerOpen, pinConfirmOpen, phSendRequest]);
+
+  const updateStreakInfoPosition = useCallback(() => {
+    const btn = streakInfoBtnRef.current;
+    if (!btn || typeof window === "undefined") return;
+    const rect = btn.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const margin = 12;
+    const width = Math.min(310, Math.max(220, vw - margin * 2));
+    const preferredLeft = rect.right - width;
+    const left = Math.max(margin, Math.min(vw - width - margin, preferredLeft));
+    const estHeight = streakInfoPopoverRef.current?.offsetHeight || 190;
+    let top = rect.bottom + 8;
+    if (top + estHeight > vh - margin && rect.top - estHeight - 8 >= margin) {
+      top = rect.top - estHeight - 8;
+    } else {
+      top = Math.max(margin, Math.min(vh - estHeight - margin, top));
+    }
+    setStreakInfoPos({ top, left, width });
+  }, []);
+
+  useEffect(() => {
+    if (!streakInfoOpen) return undefined;
+    updateStreakInfoPosition();
+    const raf = window.requestAnimationFrame(updateStreakInfoPosition);
+    const handleOutside = (event) => {
+      const target = event.target;
+      if (streakInfoBtnRef.current?.contains(target)) return;
+      if (streakInfoPopoverRef.current?.contains(target)) return;
+      setStreakInfoOpen(false);
+    };
+    const handleResize = () => updateStreakInfoPosition();
+    document.addEventListener("pointerdown", handleOutside, true);
+    document.addEventListener("touchstart", handleOutside, true);
+    window.addEventListener("resize", handleResize);
+    window.addEventListener("scroll", handleResize, true);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      document.removeEventListener("pointerdown", handleOutside, true);
+      document.removeEventListener("touchstart", handleOutside, true);
+      window.removeEventListener("resize", handleResize);
+      window.removeEventListener("scroll", handleResize, true);
+    };
+  }, [streakInfoOpen, updateStreakInfoPosition]);
+
+  useEffect(() => {
+    setStreakInfoOpen(false);
+  }, [phStreakData.streakStarted, page]);
+
+  useEffect(() => {
+    const needed = Number(phStreakData.remainingPhToRequest || 0);
+    if (phPinWarning && (needed < 1 || availablePinCount >= needed)) {
+      setPhPinWarning("");
+    }
+  }, [phPinWarning, availablePinCount, phStreakData.remainingPhToRequest]);
 
   const openTeamMemberReport = (level) => {
     setTeamReportLevel(Number(level));
@@ -1140,6 +1201,7 @@ export default function Dashboard({ user, onLogout }) {
 
     const committedQuantity = Number(phStreakData.streak?.daily_ph_commitment || 0);
     const quantity = Number(phStreakData.remainingPhToRequest || 0);
+    setPhPinWarning("");
 
     if (!Number.isInteger(committedQuantity) || committedQuantity < 1) {
       setPhMessage("Commit your daily PH count before submitting PH requests.");
@@ -1154,7 +1216,7 @@ export default function Dashboard({ user, onLogout }) {
       return;
     }
     if (quantity > availablePinCount) {
-      setPhMessage(`You need ${quantity} available PIN(s) for this commitment. You currently have ${availablePinCount}.`);
+      setPhPinWarning(`You don't have enough PINs to request ${quantity} PH. Available: ${availablePinCount} PIN${availablePinCount === 1 ? "" : "s"}, required: ${quantity} PIN${quantity === 1 ? "" : "s"}.`);
       return;
     }
 
@@ -1183,7 +1245,12 @@ export default function Dashboard({ user, onLogout }) {
         setPhMessage("Your PH request was submitted, but the dashboard could not refresh. Reload the page to view the updated PIN and streak status.");
       }
     } catch (error) {
-      setPhMessage(error.message || "Unable to submit PH requests.");
+      const msg = error.message || "Unable to submit PH requests.";
+      if (/pin/i.test(msg) && /available|insufficient|only \d+/i.test(msg)) {
+        setPhPinWarning(msg);
+      } else {
+        setPhMessage(msg);
+      }
     } finally {
       phBatchLock.current = false;
       setPhBatchBusy(false);
@@ -1719,6 +1786,57 @@ export default function Dashboard({ user, onLogout }) {
     return Number((ARC_CIRCUMFERENCE * (1 - ratio)).toFixed(1));
   };
 
+  const getIstDateKey = (value) => {
+    if (!value) return "";
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return "";
+    return date.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+  };
+
+  const buildStreakCohorts = (groups) => {
+    const list = Array.isArray(groups) ? groups : [];
+    const cohortMap = new Map();
+    for (const group of list) {
+      const dateKey = getIstDateKey(group.created_at) || `group-${group.group_number}`;
+      const qty = Number(group.ph_quantity || 0);
+      const count = Number(group.successful_streak_count || 0);
+      const qualified = Boolean(group.qualified_at);
+      const existing = cohortMap.get(dateKey);
+      if (existing) {
+        existing.phQuantity += qty;
+        existing.successfulStreakCount = Math.min(existing.successfulStreakCount, count);
+        existing.qualified = existing.qualified && qualified;
+        existing.groupIds.push(group.id);
+      } else {
+        cohortMap.set(dateKey, {
+          key: dateKey,
+          dateKey,
+          phQuantity: qty,
+          successfulStreakCount: count,
+          qualified,
+          groupIds: [group.id]
+        });
+      }
+    }
+    const cohorts = Array.from(cohortMap.values());
+    return { primary: cohorts[0] || null, upgrades: cohorts.slice(1) };
+  };
+
+  const streakCohorts = buildStreakCohorts(phStreakData.groups);
+  const isGraceActive = Boolean(
+    phStreakData.timer?.grace_started_at &&
+    phStreakData.timer?.grace_deadline_at &&
+    istNow.getTime() >= new Date(phStreakData.timer.grace_started_at).getTime() &&
+    istNow.getTime() < new Date(phStreakData.timer.grace_deadline_at).getTime()
+  );
+  const hasUpcomingGrace = Boolean(
+    phStreakData.timer?.grace_started_at &&
+    istNow.getTime() < new Date(phStreakData.timer.grace_started_at).getTime()
+  );
+  const streakUpgradeNoteText = phStreakData.todayCycle?.status === "PENDING"
+    ? "Complete your requested PH before upgrading again."
+    : "Upgrade before requesting PH to include the extra PH today. If you upgraded by mistake after completing today’s streak, don’t request it; it reverts at 12:00 AM.";
+
   const copyReferral = async () => {
     const inviteUrl = `${window.location.origin}/?ref=${encodeURIComponent(user?.referralCode || "")}`;
     try {
@@ -2126,81 +2244,126 @@ export default function Dashboard({ user, onLogout }) {
                 </div>
               </div>
 
-              <div className="pg-rn-grid-2 pg-ph-timer-grid">
-                <div className="inset-panel pg-rn-timer-card pg-rn-timer-card-daily">
-                  <div>
-                    <p className="pg-eyebrow">DAILY PH CYCLE</p>
-                    <div className="pg-rn-timer-clock" style={{ color: "#FFBA2B" }}>{streakCountdown(phStreakData.timer?.regular_deadline_at)}</div>
-                    <small style={{ color: "var(--text-muted)" }}>Resets daily at 12:00 AM</small>
+              <div className="pg-ph-timer-commit-grid">
+                <div className={`inset-panel pg-rn-timer-card ${isGraceActive ? "pg-rn-timer-card-grace is-grace-active" : "pg-rn-timer-card-daily"}`}>
+                  <div className="pg-rn-timer-copy">
+                    <p className="pg-eyebrow">{isGraceActive ? "PH GRACE PERIOD" : "DAILY PH CYCLE"}</p>
+                    <div className="pg-rn-timer-clock" style={{ color: isGraceActive ? "#FF4D5E" : "#FFBA2B" }}>
+                      {isGraceActive
+                        ? streakCountdown(phStreakData.timer.grace_deadline_at)
+                        : streakCountdown(phStreakData.timer?.regular_deadline_at)}
+                    </div>
+                    <small className={`pg-rn-timer-notice ${isGraceActive ? "is-grace" : ""}`}>
+                      {isGraceActive
+                        ? "Grace active — complete PH now to protect your streak"
+                        : (hasUpcomingGrace ? "Resets 12:00 AM · Grace follows if missed" : "Resets daily at 12:00 AM")}
+                    </small>
                   </div>
-                  <svg className="pg-rn-timer-svg is-saffron" width="78" height="78" viewBox="0 0 120 120" aria-hidden="true">
+                  <svg className={`pg-rn-timer-svg ${isGraceActive ? "is-grace-red" : "is-saffron"}`} width="58" height="58" viewBox="0 0 120 120" aria-hidden="true">
                     <circle cx="60" cy="60" r="46" fill="none" stroke="var(--track-bg)" strokeWidth="10" />
                     <circle
                       cx="60"
                       cy="60"
                       r="46"
                       fill="none"
-                      stroke="#FFBA2B"
+                      stroke={isGraceActive ? "#FF4D5E" : "#FFBA2B"}
                       strokeWidth="10"
                       strokeLinecap="round"
                       strokeDasharray={ARC_CIRCUMFERENCE}
-                      strokeDashoffset={arcDashOffset(phStreakData.timer?.regular_deadline_at, 86400)}
+                      strokeDashoffset={isGraceActive
+                        ? arcDashOffset(phStreakData.timer?.grace_deadline_at, 86400)
+                        : arcDashOffset(phStreakData.timer?.regular_deadline_at, 86400)}
                     />
                   </svg>
                 </div>
 
-                <div className="inset-panel pg-rn-timer-card pg-rn-timer-card-grace">
-                  <div>
-                    <p className="pg-eyebrow">PH GRACE PERIOD</p>
-                    <div className="pg-rn-timer-clock" style={{ color: phStreakData.timer?.grace_started_at && istNow.getTime() >= new Date(phStreakData.timer.grace_started_at).getTime() ? "#FF5A66" : "#C2B8FF" }}>
-                      {phStreakData.timer?.grace_started_at
-                        ? (istNow.getTime() >= new Date(phStreakData.timer.grace_started_at).getTime() ? streakCountdown(phStreakData.timer.grace_deadline_at) : "Starts at 12 AM")
-                        : "No active grace"}
+                {!phStreakData.streakStarted ? (
+                  <div className="inset-panel pg-ph-streak-commit-rn pg-ph-streak-upgrade pg-ph-streak-compact-commit pg-ph-streak-action-card">
+                    <div className="pg-ph-streak-upgrade-heading">
+                      <strong>{phStreakData.streak?.streak_active === false ? "Start a New PH Streak" : "Commit Your Daily PH Streak"}</strong>
+                      <button
+                        ref={streakInfoBtnRef}
+                        type="button"
+                        className={`pg-streak-info-btn ${streakInfoOpen ? "is-open" : ""}`}
+                        aria-label="PH streak commitment information"
+                        aria-expanded={streakInfoOpen}
+                        title="More information"
+                        onClick={() => setStreakInfoOpen((open) => !open)}
+                      >
+                        i
+                      </button>
                     </div>
-                    <small style={{ color: "var(--text-muted)" }}>Additional 24 hours after the fixed daily streak cutoff</small>
+                    <div className="pg-ph-streak-commit-controls">
+                      <select id="pg-ph-streak-count" aria-label="PH per day" value={phStreakCommitment} onChange={(e) => setPhStreakCommitment(e.target.value)}>
+                        {Array.from({ length: 10 }, (_, i) => i + 1).filter((value) => value >= Number(phStreakData.streak?.daily_ph_commitment || 1)).map((value) => (
+                          <option key={value} value={value}>{value} PH{value > 1 ? "s" : ""} daily</option>
+                        ))}
+                      </select>
+                      <button type="button" className="pg-gold-button" onClick={() => setShowInitialCommitConfirm(true)} disabled={phStreakBusy || !Number.isInteger(Number(phStreakCommitment)) || Number(phStreakCommitment) < 1 || Number(phStreakCommitment) > 10}>
+                        Commit PH Streak
+                      </button>
+                    </div>
                   </div>
-                  <svg className="pg-rn-timer-svg is-indigo" width="78" height="78" viewBox="0 0 120 120" aria-hidden="true">
-                    <circle cx="60" cy="60" r="46" fill="none" stroke="var(--track-bg)" strokeWidth="10" />
-                    <circle
-                      cx="60"
-                      cy="60"
-                      r="46"
-                      fill="none"
-                      stroke="#FF5A66"
-                      strokeWidth="10"
-                      strokeLinecap="round"
-                      strokeDasharray={ARC_CIRCUMFERENCE}
-                      strokeDashoffset={phStreakData.timer?.grace_started_at && istNow.getTime() >= new Date(phStreakData.timer.grace_started_at).getTime()
-                        ? arcDashOffset(phStreakData.timer?.grace_deadline_at, 86400) : ARC_CIRCUMFERENCE}
-                    />
-                  </svg>
-                </div>
+                ) : (
+                  <div className="inset-panel pg-ph-streak-commit-rn pg-ph-streak-upgrade pg-ph-streak-compact-commit pg-ph-streak-action-card pg-ph-streak-upgrade-card">
+                    <div className="pg-ph-streak-upgrade-heading">
+                      <strong>Upgrade Your PH Streak</strong>
+                      <button
+                        ref={streakInfoBtnRef}
+                        type="button"
+                        className={`pg-streak-info-btn ${streakInfoOpen ? "is-open" : ""}`}
+                        aria-label="PH streak upgrade information"
+                        aria-expanded={streakInfoOpen}
+                        title="More information"
+                        onClick={() => setStreakInfoOpen((open) => !open)}
+                      >
+                        i
+                      </button>
+                    </div>
+                    <div className="pg-ph-streak-commit-controls">
+                      <select id="pg-ph-streak-count" aria-label="New daily total" value={phStreakCommitment} onChange={(e) => setPhStreakCommitment(e.target.value)}>
+                        {Array.from({ length: 10 }, (_, i) => i + 1).filter((value) => value >= Number(phStreakData.streak.daily_ph_commitment)).map((value) => (
+                          <option key={value} value={value}>{value} PH{value > 1 ? "s" : ""} daily</option>
+                        ))}
+                      </select>
+                      <button type="button" className="pg-gold-button" onClick={() => setShowUpgradeCommitConfirm(true)} disabled={phStreakBusy || phStreakData.streakReinstatementPending || phStreakData.todayCycle?.status === "PENDING" || Number(phStreakCommitment) <= Number(phStreakData.streak.daily_ph_commitment)}>
+                        Upgrade Streak
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
 
-              {(!phStreakData.streakStarted) ? (
-                <div className="inset-panel pg-ph-streak-commit-rn pg-ph-streak-upgrade pg-ph-streak-compact-commit">
-                  <div className="pg-ph-streak-upgrade-heading">
-                    <strong>{phStreakData.streak?.streak_active === false ? "Start a New PH Streak" : "Commit Your Daily PH Streak"}</strong>
-                    <details className="pg-streak-info">
-                      <summary aria-label="PH streak commitment information" title="More information">i</summary>
-                      <div className="pg-streak-info-popover">
-                        Choose a daily commitment from 1–10 PH. You can increase your commitment later, but cannot downgrade it. Each increase creates a separate seven-success qualification group. Previous PH and GH history remains preserved if a streak ends.
+              {streakInfoOpen && typeof document !== "undefined" && createPortal(
+                <div
+                  ref={streakInfoPopoverRef}
+                  className="pg-streak-info-popover pg-streak-info-portal"
+                  role="dialog"
+                  aria-label="PH streak information"
+                  style={{ top: `${streakInfoPos.top}px`, left: `${streakInfoPos.left}px`, width: `${streakInfoPos.width}px` }}
+                >
+                  {!phStreakData.streakStarted ? (
+                    <div className="pg-streak-info-item">
+                      <span className="pg-streak-info-num">1st</span>
+                      <p>Choose a daily commitment from 1–10 PH. You can increase your commitment later, but cannot downgrade it. Each increase on a later day creates a separate seven-success qualification group. Previous PH and GH history remains preserved if a streak ends.</p>
+                    </div>
+                  ) : (
+                    <div className="pg-streak-info-list">
+                      <div className="pg-streak-info-item">
+                        <span className="pg-streak-info-num">1st</span>
+                        <p>Before requesting PH, an upgrade increases today’s required PH total. After today’s streak is complete, an unrequested upgrade reverts at midnight; requesting the extra PH makes the streak pending until that payment is completed. Each increase adds an independent seven-success qualification group. Downgrades are not allowed.</p>
                       </div>
-                    </details>
-                  </div>
-                  <div className="pg-ph-streak-commit-controls">
-                    <label htmlFor="pg-ph-streak-count">PH per day</label>
-                    <select id="pg-ph-streak-count" value={phStreakCommitment} onChange={(e) => setPhStreakCommitment(e.target.value)}>
-                      {Array.from({ length: 10 }, (_, i) => i + 1).filter((value) => value >= Number(phStreakData.streak?.daily_ph_commitment || 1)).map((value) => (
-                        <option key={value} value={value}>{value} PH{value > 1 ? "s" : ""} daily</option>
-                      ))}
-                    </select>
-                    <button type="button" className="pg-gold-button" onClick={() => setShowInitialCommitConfirm(true)} disabled={phStreakBusy || !Number.isInteger(Number(phStreakCommitment)) || Number(phStreakCommitment) < 1 || Number(phStreakCommitment) > 10}>
-                      Commit PH Streak
-                    </button>
-                  </div>
-                </div>
-              ) : (
+                      <div className="pg-streak-info-item">
+                        <span className="pg-streak-info-num">2nd</span>
+                        <p>{streakUpgradeNoteText}</p>
+                      </div>
+                    </div>
+                  )}
+                </div>,
+                document.body
+              )}
+
+              {phStreakData.streakStarted && (
                 <div className="pg-rn-stack" style={{ gap: 14 }}>
                   <div className="pg-rn-grid-3">
                     <div className="inset-panel">
@@ -2220,7 +2383,9 @@ export default function Dashboard({ user, onLogout }) {
                   </div>
                   <div className="inset-panel">
                     <div className="between" style={{ marginBottom: 8 }}>
-                      <span className="pg-eyebrow" style={{ margin: 0 }}>OVERALL STREAK MILESTONE</span>
+                      <span className="pg-eyebrow" style={{ margin: 0 }}>
+                        OVERALL STREAK MILESTONE{streakCohorts.primary ? ` · ${streakCohorts.primary.phQuantity} PH` : ""}
+                      </span>
                       <span className="mono" style={{ fontSize: "0.78rem", fontWeight: 700, color: "#34D399" }}>
                         {Math.min(7, Number(phStreakData.streak.successful_streak_count || 0))} / 7 SUCCESSFUL STREAKS
                       </span>
@@ -2229,41 +2394,20 @@ export default function Dashboard({ user, onLogout }) {
                       <span style={{ width: `${Math.min(100, (Number(phStreakData.streak.successful_streak_count || 0) / 7) * 100)}%` }} />
                     </div>
                   </div>
-                  {Array.isArray(phStreakData.groups) && phStreakData.groups.length > 0 && (
+                  {streakCohorts.upgrades.length > 0 && (
                     <div className="inset-panel pg-rn-stack" style={{ gap: 12 }}>
                       <div className="between"><strong>Commitment qualification groups</strong><span className="pg-eyebrow">7 SUCCESSFUL DAYS EACH</span></div>
-                      {phStreakData.groups.map((group) => (
-                        <div key={group.id}>
+                      {streakCohorts.upgrades.map((cohort, idx) => (
+                        <div key={cohort.key}>
                           <div className="between" style={{ marginBottom: 7 }}>
-                            <span className="pg-eyebrow" style={{ margin: 0 }}>GROUP {Number(group.group_number)} · {Number(group.ph_quantity)} PH</span>
-                            <span className="mono" style={{ color: group.qualified_at ? "#34D399" : "#FFBA2B", fontWeight: 700 }}>{group.qualified_at ? "GH QUALIFIED" : `${Math.min(7, Number(group.successful_streak_count || 0))} / 7`}</span>
+                            <span className="pg-eyebrow" style={{ margin: 0 }}>GROUP {idx + 1} · {cohort.phQuantity} PH</span>
+                            <span className="mono" style={{ color: cohort.qualified ? "#34D399" : "#FFBA2B", fontWeight: 700 }}>{cohort.qualified ? "GH QUALIFIED" : `${Math.min(7, cohort.successfulStreakCount)} / 7`}</span>
                           </div>
-                          <div className="pg-ph-streak-progress"><span style={{ width: `${group.qualified_at ? 100 : Math.min(100, Number(group.successful_streak_count || 0) / 7 * 100)}%` }} /></div>
+                          <div className="pg-ph-streak-progress"><span style={{ width: `${cohort.qualified ? 100 : Math.min(100, cohort.successfulStreakCount / 7 * 100)}%` }} /></div>
                         </div>
                       ))}
                     </div>
                   )}
-                  <div className="inset-panel pg-ph-streak-commit-rn pg-ph-streak-upgrade pg-ph-streak-compact-commit pg-ph-streak-upgrade-card">
-                    <div className="pg-ph-streak-upgrade-heading">
-                      <strong>Upgrade Your PH Streak</strong>
-                      <details className="pg-streak-info">
-                        <summary aria-label="PH streak upgrade information" title="More information">i</summary>
-                        <div className="pg-streak-info-popover">Before requesting PH, an upgrade increases today’s required PH total. After today’s streak is complete, an unrequested upgrade reverts at midnight; requesting the extra PH makes the streak pending until that payment is completed. Each increase adds an independent seven-success qualification group. Downgrades are not allowed.</div>
-                      </details>
-                    </div>
-                    <p className="pg-ph-streak-upgrade-note">{phStreakData.todayCycle?.status === "PENDING" ? "Complete your requested PH before upgrading again." : "Upgrade before requesting PH to include the extra PH today. If you upgraded by mistake after completing today’s streak, don’t request it; it reverts at 12:00 AM."}</p>
-                    <div className="pg-ph-streak-commit-controls">
-                      <label htmlFor="pg-ph-streak-count">New daily total</label>
-                      <select id="pg-ph-streak-count" value={phStreakCommitment} onChange={(e) => setPhStreakCommitment(e.target.value)}>
-                        {Array.from({ length: 10 }, (_, i) => i + 1).filter((value) => value >= Number(phStreakData.streak.daily_ph_commitment)).map((value) => (
-                          <option key={value} value={value}>{value} PH{value > 1 ? "s" : ""} daily</option>
-                        ))}
-                      </select>
-                      <button type="button" className="pg-gold-button" onClick={() => setShowUpgradeCommitConfirm(true)} disabled={phStreakBusy || phStreakData.streakReinstatementPending || phStreakData.todayCycle?.status === "PENDING" || Number(phStreakCommitment) <= Number(phStreakData.streak.daily_ph_commitment)}>
-                        Upgrade Streak
-                      </button>
-                    </div>
-                  </div>
                   {phStreakData.streakReinstatementPending && phStreakData.cycle?.status !== 'RESTORATION' && phStreakData.cycle?.status !== 'MISSED' && (
                     <div className="pg-ph-streak-message" role="status">
                       <strong>STREAK PENDING</strong> · Complete the additional PH payment before the grace deadline to reinstate your streak.
@@ -2496,26 +2640,34 @@ export default function Dashboard({ user, onLogout }) {
                     </div>
                   </div>
 
-                  <div className="inset-panel between">
-                    <div style={{ flex: 1, minWidth: 220 }}>
-                      <p className="pg-eyebrow">DAILY PH COMMITMENT</p>
-                      <strong style={{ fontSize: "1.02rem" }}>
-                        {phStreakData.streak ? `Committed: ${Number(phStreakData.streak.daily_ph_commitment)} PH · Requested today: ${Number(phStreakData.todayRequestedCount || 0)} · Remaining: ${Number(phStreakData.remainingPhToRequest || 0)}` : "PH streak commitment required"}
-                      </strong>
+                  <div className="inset-panel pg-ph-commitment-panel">
+                    <div className="between" style={{ width: "100%", gap: 12 }}>
+                      <div style={{ flex: 1, minWidth: 220 }}>
+                        <p className="pg-eyebrow">DAILY PH COMMITMENT</p>
+                        <strong style={{ fontSize: "1.02rem" }}>
+                          {phStreakData.streak ? `Committed: ${Number(phStreakData.streak.daily_ph_commitment)} PH · Requested today: ${Number(phStreakData.todayRequestedCount || 0)} · Remaining: ${Number(phStreakData.remainingPhToRequest || 0)}` : "PH streak commitment required"}
+                        </strong>
+                      </div>
+                      <div className="row">
+                        <span className="badge b-warn mono" style={{ fontSize: "1rem", padding: "8px 16px" }}>
+                          {phStreakData.streak ? Number(phStreakData.streak.daily_ph_commitment) : "—"}
+                        </span>
+                        <button
+                          type="button"
+                          className="pg-ph-request-button"
+                          onClick={requestPHBatch}
+                          disabled={phBatchBusy || !phStreakData.streak || Number(phStreakData.remainingPhToRequest || 0) < 1 || phRequestsRemaining < Number(phStreakData.remainingPhToRequest || 0)}
+                        >
+                          <Icon name="arrow" size={16} /> {phBatchBusy ? "Submitting…" : (Number(phStreakData.remainingPhToRequest || 0) > 0 ? `Request ${Number(phStreakData.remainingPhToRequest)} Remaining PH` : "All PH Requested")}
+                        </button>
+                      </div>
                     </div>
-                    <div className="row">
-                      <span className="badge b-warn mono" style={{ fontSize: "1rem", padding: "8px 16px" }}>
-                        {phStreakData.streak ? Number(phStreakData.streak.daily_ph_commitment) : "—"}
-                      </span>
-                      <button
-                        type="button"
-                        className="pg-ph-request-button"
-                        onClick={requestPHBatch}
-                        disabled={phBatchBusy || !phStreakData.streak || Number(phStreakData.remainingPhToRequest || 0) < 1 || availablePinCount < Number(phStreakData.remainingPhToRequest || 0) || phRequestsRemaining < Number(phStreakData.remainingPhToRequest || 0)}
-                      >
-                        <Icon name="arrow" size={16} /> {phBatchBusy ? "Submitting…" : (Number(phStreakData.remainingPhToRequest || 0) > 0 ? `Request ${Number(phStreakData.remainingPhToRequest)} Remaining PH` : "All PH Requested")}
-                      </button>
-                    </div>
+                    {phPinWarning && (
+                      <div className="pg-ph-pin-warning" role="alert">
+                        <Icon name="shield" size={16} />
+                        <span>{phPinWarning}</span>
+                      </div>
+                    )}
                   </div>
 
                   <div className="pg-ph-send-all-panel inset-panel">

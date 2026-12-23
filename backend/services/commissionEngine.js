@@ -6,7 +6,7 @@ async function getSettings(client) {
   return result.rows[0]?.value || {
     levelAmounts: Array(10).fill(0.5),
     levelUnlockDirects: Array.from({ length: 10 }, (_, index) => index + 1),
-    enabled: false
+    enabled: true
   };
 }
 
@@ -28,7 +28,7 @@ async function getUplines(client, memberId, limit = 10) {
 
 // A direct becomes permanently qualified on their first successfully completed PH.
 // The qualification row is written in the same transaction as PH completion.
-async function recordDirectQualification(client, memberId, phId) {
+async function recordDirectQualification(client, memberId, phId, asOf = null) {
   const direct = await client.query(`
     SELECT id, sponsor_code, status FROM members WHERE id=$1 FOR UPDATE
   `, [memberId]);
@@ -40,22 +40,22 @@ async function recordDirectQualification(client, memberId, phId) {
   );
   if (!sponsor.rowCount) return null;
   const inserted = await client.query(`
-    INSERT INTO member_direct_qualifications(sponsor_member_id,direct_member_id,first_ph_id)
-    VALUES($1,$2,$3)
+    INSERT INTO member_direct_qualifications(sponsor_member_id,direct_member_id,first_ph_id,qualified_at)
+    VALUES($1,$2,$3,COALESCE($4::timestamptz,NOW()))
     ON CONFLICT(direct_member_id) DO NOTHING
     RETURNING sponsor_member_id,direct_member_id,qualified_at
-  `, [sponsor.rows[0].id, memberId, String(phId)]);
+  `, [sponsor.rows[0].id, memberId, String(phId), asOf]);
   return inserted.rows[0] || null;
 }
 
 // Count unique direct members who have qualified by completing their first PH.
 // Qualification is permanent after it is recorded.
-async function activeDirectCount(client, memberId) {
+async function activeDirectCount(client, memberId, asOf = null) {
   const result = await client.query(`
     SELECT COUNT(*)::int AS total
     FROM member_direct_qualifications
-    WHERE sponsor_member_id=$1
-  `, [memberId]);
+    WHERE sponsor_member_id=$1 AND ($2::timestamptz IS NULL OR qualified_at<=$2::timestamptz)
+  `, [memberId, asOf]);
   return Number(result.rows[0]?.total || 0);
 }
 
@@ -76,17 +76,13 @@ async function insertLedger(client, { memberId, sourceType, sourceReference, amo
  * Must be called inside the same PostgreSQL transaction that marks the PH completed.
  * Direct Income and Income on Income generation have been retired.
  */
-async function recordCompletedPhIncome(client, { phId, memberId, phAmount, memberName = '' }) {
+async function recordCompletedPhIncome(client, { phId, memberId, phAmount, memberName = '', asOf = null }) {
   if (!phId || !memberId || !Number.isFinite(Number(phAmount)) || Number(phAmount) <= 0) {
     throw new Error('A valid completed PH ID, member ID and PH amount are required.');
   }
   const eventKey = `PH:${String(phId)}`;
-  await recordDirectQualification(client, memberId, phId);
+  await recordDirectQualification(client, memberId, phId, asOf);
   const settings = await getSettings(client);
-  if (settings.enabled !== true) {
-    return { duplicate: false, posted: [], commissionsDisabled: true };
-  }
-
   const levelAmounts = Array.isArray(settings.levelAmounts) && settings.levelAmounts.length === 10
     ? settings.levelAmounts.map(normalizeAmount)
     : Array(10).fill(0.5);
@@ -105,7 +101,7 @@ async function recordCompletedPhIncome(client, { phId, memberId, phAmount, membe
     const required = level;
     if (reward <= MONEY_EPSILON) continue;
 
-    const activeDirects = await activeDirectCount(client, upline.id);
+    const activeDirects = await activeDirectCount(client, upline.id, asOf);
     if (activeDirects < required) continue;
 
     const row = await insertLedger(client, {
@@ -132,7 +128,7 @@ async function recordCompletedPhIncome(client, { phId, memberId, phAmount, membe
     if (row) posted.push(row);
   }
 
-  return { duplicate: false, posted, commissionsDisabled: false };
+  return { duplicate: false, posted };
 }
 
 module.exports = { recordCompletedPhIncome, getSettings, activeDirectCount, recordDirectQualification };

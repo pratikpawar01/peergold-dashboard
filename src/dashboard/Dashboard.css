@@ -1503,44 +1503,96 @@ body {
   color: var(--text-muted) !important;
 }
 
+@keyframes pg-grace-circle-breathe {
+  0%, 100% {
+    transform: rotate(-90deg) scale(1);
+    filter: drop-shadow(0 0 6px rgba(255, 77, 94, 0.55));
+  }
+  50% {
+    transform: rotate(-90deg) scale(1.1);
+    filter: drop-shadow(0 0 16px rgba(255, 77, 94, 0.95));
+  }
+}
+
+.pg-shell .pg-ph-timer-commit-grid {
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  gap: 12px !important;
+  width: min(100%, calc(50% - 6px));
+  align-items: stretch !important;
+}
 .pg-shell .pg-rn-timer-card {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  min-height: 82px !important;
-  padding: 10px 12px !important;
-  border-radius: 12px !important;
+  gap: 10px;
+  height: 100%;
+  min-height: 112px !important;
+  padding: 12px 14px !important;
+  border-radius: var(--r-inner, 15px) !important;
   border-top: 2px solid rgba(255,186,43,.72) !important;
   box-shadow: inset 0 1px 0 rgba(255,255,255,.075), 0 5px 16px rgba(5,4,20,.12) !important;
 }
-.pg-shell .pg-rn-timer-card-grace { border-top-color: rgba(114,91,255,.78) !important; }
+.pg-shell .pg-rn-timer-card-grace,
+.pg-shell .pg-rn-timer-card.is-grace-active {
+  border-color: rgba(255, 77, 94, 0.5) !important;
+  border-top-color: rgba(255, 77, 94, 0.92) !important;
+  background:
+    radial-gradient(80% 80% at 100% 50%, rgba(255, 77, 94, 0.14), transparent 72%),
+    var(--surface-inset) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 0 18px rgba(255, 77, 94, 0.16) !important;
+}
 .pg-shell .pg-ph-timer-grid {
   grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
   width: min(100%, 650px);
   max-width: 650px;
   gap: 10px !important;
 }
-.pg-shell .pg-rn-timer-card > div { min-width: 0; display: grid; gap: 3px; }
-.pg-shell .pg-rn-timer-card .pg-eyebrow { margin: 0; font-size: .58rem !important; letter-spacing: .1em !important; }
-.pg-shell .pg-rn-timer-card small { font-size: .63rem !important; line-height: 1.25 !important; }
+.pg-shell .pg-rn-timer-card > .pg-rn-timer-copy,
+.pg-shell .pg-rn-timer-card > div {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+  align-content: center;
+}
+.pg-shell .pg-rn-timer-card .pg-eyebrow {
+  margin: 0;
+  font-size: 0.61rem !important;
+  letter-spacing: 0.1em !important;
+}
+.pg-shell .pg-rn-timer-card.is-grace-active .pg-eyebrow {
+  color: #FF8A95 !important;
+}
+.pg-shell .pg-rn-timer-notice,
+.pg-shell .pg-rn-timer-card small {
+  font-size: 0.66rem !important;
+  line-height: 1.3 !important;
+  color: var(--text-muted);
+}
+.pg-shell .pg-rn-timer-notice.is-grace {
+  color: #FFBCC3 !important;
+  font-weight: 600;
+}
 .pg-shell .pg-rn-timer-clock {
   font-family: var(--font-mono);
-  font-size: clamp(1.12rem, 2vw, 1.34rem);
+  font-size: clamp(1.16rem, 2vw, 1.36rem);
   font-weight: 800;
-  line-height: 1.18;
+  line-height: 1.15;
 }
 .pg-shell .pg-rn-timer-svg {
   width: 56px !important;
   height: 56px !important;
   transform: rotate(-90deg);
+  transform-origin: center;
   flex-shrink: 0;
 }
 .pg-shell .pg-rn-timer-svg.is-saffron {
   filter: drop-shadow(0 0 7px rgba(255, 186, 43, 0.45));
 }
-.pg-shell .pg-rn-timer-svg.is-indigo {
-  filter: drop-shadow(0 0 7px rgba(114, 91, 255, 0.50));
+.pg-shell .pg-rn-timer-svg.is-grace-red {
+  filter: drop-shadow(0 0 9px rgba(255, 77, 94, 0.68));
+  animation: pg-grace-circle-breathe 2.2s ease-in-out infinite;
+  will-change: transform, filter;
 }
 
 .pg-shell .pg-ph-streak-commit-rn {
@@ -2684,33 +2736,176 @@ body {
 .pg-ph-streak-compact-commit .pg-ph-streak-commit-controls { gap: 10px; align-items: center; }
 .pg-ph-streak-compact-commit .pg-ph-streak-commit-controls label { margin: 0; }
 
-/* Match the Upgrade Your PH Streak panel to one dashboard stat-card footprint. */
+/* Match the Commit / Upgrade PH Streak panel to the exact TOTAL PROFIT card footprint. */
+.pg-shell .pg-ph-streak-action-card,
 .pg-shell .pg-ph-streak-upgrade-card {
-  width: calc((100% - 36px) / 4);
-  min-width: 240px;
-  max-width: 340px;
-  align-self: flex-start;
+  width: 100% !important;
+  min-width: 0 !important;
+  max-width: none !important;
+  height: 100%;
+  min-height: 112px !important;
+  align-self: stretch;
+  display: flex;
   flex-direction: column;
   align-items: stretch;
-  justify-content: flex-start;
-  padding: 13px 14px;
-  gap: 9px;
+  justify-content: space-between;
+  padding: 12px 14px !important;
+  gap: 8px !important;
+  border-radius: var(--r-inner, 15px) !important;
+  border-top: 2px solid rgba(255, 186, 43, 0.62) !important;
 }
-.pg-shell .pg-ph-streak-upgrade-card .pg-ph-streak-upgrade-heading { width: 100%; }
-.pg-shell .pg-ph-streak-upgrade-card .pg-ph-streak-commit-controls {
+.pg-shell .pg-ph-streak-action-card .pg-ph-streak-upgrade-heading {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+}
+.pg-shell .pg-ph-streak-action-card .pg-ph-streak-upgrade-heading strong {
+  color: #FFBA2B;
+  font-size: 0.78rem;
+  font-weight: 800;
+  line-height: 1.22;
+  min-width: 0;
+}
+.pg-shell .pg-ph-streak-action-card .pg-ph-streak-commit-controls {
   width: 100%;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-items: stretch;
-  gap: 7px;
+  gap: 6px;
 }
-.pg-shell .pg-ph-streak-upgrade-card .pg-ph-streak-commit-controls select,
-.pg-shell .pg-ph-streak-upgrade-card .pg-ph-streak-commit-controls button { width: 100%; min-width: 0; }
-.pg-shell .pg-ph-streak-upgrade-note {
+.pg-shell .pg-ph-streak-action-card .pg-ph-streak-commit-controls select,
+.pg-shell .pg-ph-streak-action-card .pg-ph-streak-commit-controls button {
+  width: 100%;
+  min-width: 0;
+  min-height: 32px !important;
+  padding-top: 5px !important;
+  padding-bottom: 5px !important;
+  font-size: 0.74rem !important;
+}
+
+/* Touch-sensitive (i) button & viewport-clamped portal notice popover */
+.pg-streak-info-btn {
+  position: relative;
+  flex: 0 0 auto;
+  display: inline-grid;
+  place-items: center;
+  width: 21px;
+  height: 21px;
+  padding: 0;
+  border: 1.5px solid rgba(255, 186, 43, 0.72);
+  border-radius: 50%;
+  background: rgba(255, 186, 43, 0.1);
+  color: #FFBA2B;
+  font-family: var(--font-mono, monospace);
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background 0.18s ease, box-shadow 0.18s ease, transform 0.15s ease;
+}
+.pg-streak-info-btn::after {
+  content: "";
+  position: absolute;
+  inset: -7px;
+  border-radius: 50%;
+}
+.pg-streak-info-btn:hover,
+.pg-streak-info-btn.is-open {
+  background: rgba(255, 186, 43, 0.24);
+  box-shadow: 0 0 10px rgba(255, 186, 43, 0.45);
+}
+.pg-streak-info-btn:active {
+  transform: scale(0.92);
+}
+.pg-streak-info-portal {
+  position: fixed !important;
+  z-index: 15000 !important;
+  top: auto;
+  left: auto;
+  max-height: calc(100vh - 24px);
+  overflow-y: auto;
+  padding: 12px 14px;
+  border: 1px solid rgba(255, 186, 43, 0.42);
+  border-radius: 13px;
+  background: rgba(20, 17, 42, 0.98);
+  color: #ece8fa;
+  font-size: 12px;
+  line-height: 1.55;
+  box-shadow: 0 16px 38px rgba(0, 0, 0, 0.52), 0 0 0 1px rgba(255, 186, 43, 0.14);
+}
+.pg-streak-info-list {
+  display: grid;
+  gap: 10px;
+}
+.pg-streak-info-item {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px;
+  align-items: start;
+}
+.pg-streak-info-item + .pg-streak-info-item {
+  padding-top: 9px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+.pg-streak-info-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 30px;
+  padding: 2px 6px;
+  border-radius: 99px;
+  background: rgba(255, 186, 43, 0.18);
+  border: 1px solid rgba(255, 186, 43, 0.45);
+  color: #FFBA2B;
+  font-family: var(--font-mono, monospace);
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1.2;
+  margin-top: 1px;
+}
+.pg-streak-info-item p {
   margin: 0;
-  color: var(--text-sub);
-  font-size: .68rem;
-  line-height: 1.45;
+  color: #e6e1f5;
+  font-size: 11.5px;
+  line-height: 1.52;
+  overflow-wrap: break-word;
+}
+
+/* Inline PH commitment panel + insufficient PIN warning UI */
+.pg-shell .pg-ph-commitment-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.pg-shell .pg-ph-pin-warning {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: rgba(244, 63, 94, 0.14);
+  border: 1.5px solid rgba(255, 77, 94, 0.56);
+  color: #FFE4E6;
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.38;
+  box-shadow: 0 0 14px rgba(244, 63, 94, 0.14);
+}
+.pg-shell .pg-ph-pin-warning svg {
+  flex: 0 0 auto;
+  color: #FF5A66;
+}
+
+@media (max-width: 1024px) {
+  .pg-shell .pg-ph-timer-commit-grid {
+    width: 100%;
+    gap: 10px !important;
+  }
 }
 
 /* Send All PH batch payment summary */

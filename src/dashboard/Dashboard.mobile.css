@@ -996,55 +996,76 @@
 }
 
 
-/* Compact PH commitment upgrade card: same 2-column footprint as Total Profit on mobile. */
+/* Compact timer + Commit/Upgrade cards: exact same 2-column footprint as Total Profit on mobile. */
 @media (max-width: 720px) {
+  .pg-shell.pg-shell .pg-ph-timer-commit-grid {
+    width: 100% !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 8px !important;
+    align-items: stretch !important;
+  }
+  .pg-shell.pg-shell .pg-ph-streak-action-card,
   .pg-shell.pg-shell .pg-ph-streak-upgrade-card {
-    width: calc((100% - 8px) / 2) !important;
+    width: 100% !important;
     min-width: 0 !important;
     max-width: none !important;
-    padding: 11px !important;
-    gap: 8px !important;
+    height: 100% !important;
+    min-height: 102px !important;
+    padding: 9px 10px !important;
+    gap: 6px !important;
+    border-radius: 14px !important;
   }
-  .pg-shell.pg-shell .pg-ph-streak-upgrade-card .pg-ph-streak-upgrade-heading {
+  .pg-shell.pg-shell .pg-ph-streak-action-card .pg-ph-streak-upgrade-heading {
     align-items: flex-start;
     gap: 6px;
   }
-  .pg-shell.pg-shell .pg-ph-streak-upgrade-card .pg-ph-streak-upgrade-heading strong {
-    font-size: .82rem;
-    line-height: 1.25;
+  .pg-shell.pg-shell .pg-ph-streak-action-card .pg-ph-streak-upgrade-heading strong {
+    font-size: 0.72rem;
+    line-height: 1.2;
   }
-  .pg-shell.pg-shell .pg-ph-streak-upgrade-card .pg-ph-streak-commit-controls label {
-    font-size: .57rem !important;
+  .pg-shell.pg-shell .pg-streak-info-btn {
+    width: 19px;
+    height: 19px;
+    font-size: 10px;
   }
-  .pg-shell.pg-shell .pg-ph-streak-upgrade-card .pg-ph-streak-commit-controls select,
-  .pg-shell.pg-shell .pg-ph-streak-upgrade-card .pg-ph-streak-commit-controls button {
-    min-height: 36px;
-    font-size: .68rem;
-    padding-left: 8px;
-    padding-right: 8px;
+  .pg-shell.pg-shell .pg-ph-streak-action-card .pg-ph-streak-commit-controls {
+    grid-template-columns: minmax(0, 1fr) !important;
+    gap: 5px !important;
   }
-  .pg-shell.pg-shell .pg-ph-streak-upgrade-note { font-size: .61rem; line-height: 1.4; }
-}
-@media (max-width: 360px) {
-  .pg-shell.pg-shell .pg-ph-streak-upgrade-card { width: 100% !important; }
+  .pg-shell.pg-shell .pg-ph-streak-action-card .pg-ph-streak-commit-controls select,
+  .pg-shell.pg-shell .pg-ph-streak-action-card .pg-ph-streak-commit-controls button {
+    min-height: 30px !important;
+    height: 30px;
+    font-size: 0.67rem !important;
+    padding: 4px 7px !important;
+  }
+  .pg-shell.pg-shell .pg-ph-pin-warning {
+    font-size: 0.72rem;
+    padding: 8px 10px;
+  }
 }
 
-
-/* Compact daily-cycle and grace timers to the dashboard stat-card footprint. */
 @media (max-width: 700px) {
   .pg-shell.pg-shell .pg-ph-timer-grid { width: 100%; max-width: 100%; gap: 7px !important; }
   .pg-shell.pg-shell .pg-rn-timer-card {
-    min-height: 72px !important;
-    height: auto !important;
-    padding: 8px 9px !important;
+    height: 100% !important;
+    min-height: 102px !important;
+    padding: 9px 10px !important;
     gap: 6px !important;
-    border-radius: 11px !important;
+    border-radius: 14px !important;
     border-top-width: 2px !important;
   }
-  .pg-shell.pg-shell .pg-rn-timer-clock { font-size: clamp(.86rem, 3.2vw, 1.02rem) !important; }
-  .pg-shell.pg-shell .pg-rn-timer-card .pg-eyebrow { font-size: .52rem !important; }
-  .pg-shell.pg-shell .pg-rn-timer-card small { font-size: .57rem !important; }
+  .pg-shell.pg-shell .pg-rn-timer-clock { font-size: clamp(0.88rem, 3.6vw, 1.04rem) !important; }
+  .pg-shell.pg-shell .pg-rn-timer-card .pg-eyebrow { font-size: 0.52rem !important; letter-spacing: 0.08em !important; }
+  .pg-shell.pg-shell .pg-rn-timer-notice,
+  .pg-shell.pg-shell .pg-rn-timer-card small { font-size: 0.57rem !important; line-height: 1.25 !important; }
   .pg-shell.pg-shell .pg-rn-timer-svg { width: 38px !important; height: 38px !important; }
+}
+
+@media (max-width: 370px) {
+  .pg-shell.pg-shell .pg-rn-timer-svg { width: 32px !important; height: 32px !important; }
+  .pg-shell.pg-shell .pg-rn-timer-clock { font-size: 0.82rem !important; }
+  .pg-shell.pg-shell .pg-ph-streak-action-card .pg-ph-streak-upgrade-heading strong { font-size: 0.67rem; }
 }
 
 /* Mobile DApp browsers: remove GPU-heavy effects that cause blank tiles and lag */
