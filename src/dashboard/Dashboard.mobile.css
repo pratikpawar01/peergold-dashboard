@@ -1046,3 +1046,28 @@
   .pg-shell.pg-shell .pg-rn-timer-card small { font-size: .57rem !important; }
   .pg-shell.pg-shell .pg-rn-timer-svg { width: 38px !important; height: 38px !important; }
 }
+
+/* Mobile DApp browsers: remove GPU-heavy effects that cause blank tiles and lag */
+@media (max-width: 900px), (pointer: coarse) {
+  .pg-shell { background-attachment: scroll !important; transition: none !important; }
+  .pg-shell .bl-section::before,
+  .pg-shell .bl-section::after,
+  .pg-shell .crown-aura,
+  .pg-shell .sweep-bar { display: none !important; }
+  .pg-shell *, .pg-shell *::before, .pg-shell *::after {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+  .pg-shell .pg-gold-button::after,
+  .pg-shell .pg-nav-item::after,
+  .pg-shell .pg-ph-filter::after,
+  .pg-shell .pg-drawer-link::after,
+  .pg-shell .pg-transfer-success-button::after,
+  .pg-shell .pg-team-chart-view::after { animation: none !important; display: none !important; }
+  /* Without blur the bars need a solid background */
+  .pg-shell .pg-topbar,
+  .pg-shell .pg-bottom-nav { background: #140d30 !important; }
+}
+
+/* Shared with the dashboard; admin CSS now loads only on /admin */
+.pg-admin-subline { display: block; margin-top: 4px; color: #8a94bd; font-size: 10px; }

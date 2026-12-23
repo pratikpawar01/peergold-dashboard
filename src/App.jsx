@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import Dashboard from "./dashboard/Dashboard";
-import AdminPanel from "./admin/AdminPanel";
+const AdminPanel = React.lazy(() => import("./admin/AdminPanel"));
 import EmailOtpVerification from "./auth/EmailOtpVerification";
 import { API, readMemberSession, saveMemberSession, clearMemberSession } from "./lib/api";
 import "./App.royal-neon.css";
@@ -383,7 +383,7 @@ export default function App() {
 
   // Admin route
   if (window.location.pathname.startsWith("/admin")) {
-    return <AdminPanel />;
+    return <React.Suspense fallback={<div style={{ padding: 24, textAlign: "center" }}>Loading admin panel…</div>}><AdminPanel /></React.Suspense>;
   }
 
   if (isLoggedIn) {
