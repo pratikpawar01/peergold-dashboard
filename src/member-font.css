@@ -12,3 +12,9 @@ html.pg-member body *:not(#_)::placeholder {
 
 /* Keep numbers and countdown timers from shifting as digits change */
 html.pg-member body .mono:not(#_) { font-variant-numeric: tabular-nums; }
+
+/* Member name on the dashboard card (Style A) */
+html.pg-member body h1.pg-rn-h1:not(#_) {
+  letter-spacing: 0.04em !important;
+  font-weight: 800 !important;
+}

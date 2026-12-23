@@ -470,6 +470,20 @@ router.post("/register", registrationOtpLimiter, async (req, res, next) => {
       }
     }
 
+    // Older databases can have members but no root record. Create it the same way
+    // the migration does: the first registered member becomes root. No-op otherwise.
+    await pool.query(
+      `INSERT INTO system_root_identity(root_key,member_id,initialized_by)
+       SELECT 1,id,'registration-repair:first-registered-member'
+         FROM members ORDER BY created_at ASC,id ASC LIMIT 1
+       ON CONFLICT(root_key) DO NOTHING`
+    );
+    await pool.query(
+      `UPDATE members SET role='master_admin', updated_at=NOW()
+        WHERE id=(SELECT member_id FROM system_root_identity WHERE root_key=1)
+          AND role <> 'master_admin'`
+    );
+
     const rootState = await pool.query(
       `SELECT m.id,m.status,m.referral_code FROM system_root_identity r
        JOIN members m ON m.id=r.member_id WHERE r.root_key=1`
