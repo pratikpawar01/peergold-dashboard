@@ -22,62 +22,99 @@ export function clearMemberSession() {
   localStorage.removeItem(MEMBER_SESSION_KEY);
 }
 
+const inflightGetRequests = new Map();
+
 export async function apiRequest(path, options = {}) {
-  const { timeoutMs = 30000, ...fetchOptions } = options;
+  const { timeoutMs = 20000, skipDedupe = false, ...fetchOptions } = options;
+  const method = String(fetchOptions.method || "GET").toUpperCase();
+  const isGet = method === "GET" && !fetchOptions.body;
   const session = readMemberSession();
   const headers = { ...(options.headers || {}) };
   if (options.body && !headers["Content-Type"]) headers["Content-Type"] = "application/json";
   if (session?.token) headers.Authorization = `Bearer ${session.token}`;
   const connectedWallet = sessionStorage.getItem("peergold-connected-wallet");
   if (connectedWallet && !headers["X-Connected-Wallet"]) headers["X-Connected-Wallet"] = connectedWallet;
-  const controller = new AbortController();
-  const externalSignal = fetchOptions.signal;
-  let timedOut = false;
-  const timeoutId = Number.isFinite(timeoutMs) && timeoutMs > 0
-    ? setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs)
+
+  // Deduplicate identical concurrent GET requests so rapid re-renders or
+  // overlapping hooks share one network call instead of choking the pool.
+  const dedupeKey = isGet && !skipDedupe && !fetchOptions.signal
+    ? `${session?.token || ""}:${connectedWallet || ""}:${path}`
     : null;
-  const abortFromCaller = () => controller.abort();
-  if (externalSignal) {
-    if (externalSignal.aborted) controller.abort();
-    else externalSignal.addEventListener("abort", abortFromCaller, { once: true });
+  if (dedupeKey && inflightGetRequests.has(dedupeKey)) {
+    return inflightGetRequests.get(dedupeKey);
   }
-  let response;
-  try {
-    response = await fetch(`${API}${path}`, { ...fetchOptions, headers, signal: controller.signal });
-  } catch (error) {
-    if (timedOut) {
-      const timeoutError = new Error("The server is taking longer than expected. Please try again.");
-      timeoutError.code = "API_TIMEOUT";
-      throw timeoutError;
+
+  const execute = async (allowRetry) => {
+    const controller = new AbortController();
+    const externalSignal = fetchOptions.signal;
+    let timedOut = false;
+    const timeoutId = Number.isFinite(timeoutMs) && timeoutMs > 0
+      ? setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs)
+      : null;
+    const abortFromCaller = () => controller.abort();
+    if (externalSignal) {
+      if (externalSignal.aborted) controller.abort();
+      else externalSignal.addEventListener("abort", abortFromCaller, { once: true });
     }
-    if (error?.name === "AbortError") throw new Error("Request cancelled.");
-    throw error;
-  } finally {
-    if (timeoutId) clearTimeout(timeoutId);
-    if (externalSignal) externalSignal.removeEventListener("abort", abortFromCaller);
+    let response;
+    try {
+      response = await fetch(`${API}${path}`, { ...fetchOptions, headers, signal: controller.signal });
+    } catch (error) {
+      if (timedOut) {
+        if (isGet && allowRetry && !externalSignal?.aborted) {
+          await new Promise((resolve) => setTimeout(resolve, 350));
+          return execute(false);
+        }
+        const timeoutError = new Error("Unable to complete the request right now. Please try again.");
+        timeoutError.code = "API_TIMEOUT";
+        throw timeoutError;
+      }
+      if (error?.name === "AbortError") throw new Error("Request cancelled.");
+      if (isGet && allowRetry && !externalSignal?.aborted) {
+        await new Promise((resolve) => setTimeout(resolve, 350));
+        return execute(false);
+      }
+      throw error;
+    } finally {
+      if (timeoutId) clearTimeout(timeoutId);
+      if (externalSignal) externalSignal.removeEventListener("abort", abortFromCaller);
+    }
+    const contentType = response.headers.get("content-type") || "";
+    const raw = await response.text();
+    let data = {};
+    if (contentType.includes("application/json")) {
+      try { data = raw ? JSON.parse(raw) : {}; }
+      catch { throw new Error("Unable to read the response. Please refresh and try again."); }
+    } else if (raw.trim()) {
+      throw new Error("Unexpected response received. Please refresh and try again.");
+    }
+    if (!response.ok || data.success === false) {
+      if (isGet && allowRetry && !externalSignal?.aborted && (response.status === 503 && data.code === "DB_CONNECTION_RETRY")) {
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        return execute(false);
+      }
+      const statusMessages = {
+        401: "Your session has expired. Please sign in again.",
+        403: "You do not have permission to perform this action.",
+        404: "The requested resource was not found. Please refresh and try again.",
+        422: "Some submitted values are invalid. Review them and try again.",
+        429: "Too many requests. Please wait a moment and try again.",
+        500: "Unable to complete the request right now. Please try again."
+      };
+      const error = new Error(data.message || statusMessages[response.status] || `Request failed (${response.status}).`);
+      error.status = response.status;
+      error.code = data.code;
+      throw error;
+    }
+    return data;
+  };
+
+  const promise = execute(isGet);
+  if (dedupeKey) {
+    inflightGetRequests.set(dedupeKey, promise);
+    promise.finally(() => {
+      if (inflightGetRequests.get(dedupeKey) === promise) inflightGetRequests.delete(dedupeKey);
+    });
   }
-  const contentType = response.headers.get("content-type") || "";
-  const raw = await response.text();
-  let data = {};
-  if (contentType.includes("application/json")) {
-    try { data = raw ? JSON.parse(raw) : {}; }
-    catch { throw new Error("The server returned invalid JSON. Please refresh and try again."); }
-  } else if (raw.trim()) {
-    throw new Error("The API returned a non-JSON response. Check the API deployment and route configuration.");
-  }
-  if (!response.ok || data.success === false) {
-    const statusMessages = {
-      401: "Your session has expired. Please sign in again.",
-      403: "You do not have permission to perform this action.",
-      404: "The requested API route was not found. Please refresh after the latest deployment.",
-      422: "Some submitted values are invalid. Review them and try again.",
-      429: "Too many requests. Wait a moment and try again.",
-      500: "The server could not complete the request. Please try again later."
-    };
-    const error = new Error(data.message || statusMessages[response.status] || `Request failed (${response.status}).`);
-    error.status = response.status;
-    error.code = data.code;
-    throw error;
-  }
-  return data;
+  return promise;
 }

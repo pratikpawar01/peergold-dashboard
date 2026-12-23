@@ -61,8 +61,8 @@ class FailoverJsonRpcProvider extends AbstractProvider {
     this.invalidEndpoints = new Set();
     this.failedUntil = new Map();
     this.cooldownMs = 30_000;
-    const configuredTimeout=Number(process.env.PEERGOLD_RPC_TIMEOUT_MS || 20_000);
-    const timeout=Number.isFinite(configuredTimeout)?Math.max(8_000,Math.min(120_000,configuredTimeout)):20_000;
+    const configuredTimeout=Number(process.env.PEERGOLD_RPC_TIMEOUT_MS || 7_000);
+    const timeout=Number.isFinite(configuredTimeout)?Math.max(5_000,Math.min(60_000,configuredTimeout)):7_000;
     this.rpcProviders = urls.map((url) => {
       const request = new FetchRequest(url);
       request.timeout = timeout;

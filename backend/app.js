@@ -19,9 +19,12 @@ const adminRoutes = require("./routes/admin");
 const memberRoutes = require("./routes/member");
 const walletRoutes = require("./routes/wallet");
 const supportRoutes = require("./routes/support");
+const telegramRoutes = require("./routes/telegram");
+const telegramAdminRoutes = require("./routes/telegramAdmin");
 const { requireAuth } = require("./auth");
 
 const app = express();
+app.set("trust proxy", 1);
 app.disable("x-powered-by");
 app.use(helmet());
 app.use(cors({
@@ -68,8 +71,32 @@ app.get("/api/cron/link-swap-expiry", async (req, res) => {
   }
 });
 
+// Protected external scheduler endpoint: reminders use the existing PH streak deadlines.
+app.post("/api/cron/telegram-notifications", async (req, res) => {
+  const crypto = require("crypto");
+  const configuredSecret = String(process.env.CRON_SECRET || "").trim();
+  const supplied = String(req.headers.authorization || "").replace(/^Bearer\s+/i, "").trim();
+  if (!configuredSecret) return res.status(503).json({ success:false, message:"Scheduled notifications are not configured." });
+  const expectedHash = crypto.createHash("sha256").update(configuredSecret).digest();
+  const suppliedHash = crypto.createHash("sha256").update(supplied).digest();
+  if (!supplied || !crypto.timingSafeEqual(expectedHash, suppliedHash)) {
+    return res.status(401).json({ success:false, message:"Unauthorized scheduled request." });
+  }
+  try {
+    const service = require("./services/telegram/notificationService");
+    const remindersQueued = await service.enqueueReminders();
+    const delivery = await service.processNotificationQueue({ limit: 50 });
+    res.json({ success:true, remindersQueued, delivery });
+  } catch (error) {
+    console.error("[TELEGRAM SCHEDULER] Failed:", error.message);
+    res.status(500).json({ success:false, message:"Telegram notification scheduler failed." });
+  }
+});
+
 app.use("/api/auth", authRoutes);
 app.use("/api/admin", adminRoutes);
+app.use("/api/admin/telegram", telegramAdminRoutes);
+app.use("/api/telegram", telegramRoutes);
 // Wallet linking must remain accessible before the member dashboard is unlocked.
 app.use("/api/wallet", walletRoutes);
 app.use("/api/support", supportRoutes.member);
@@ -138,14 +165,21 @@ app.use((err, req, res, _next) => {
     });
   }
 
-  // Database connection failure
-  if (
-    (err.code === "ECONNREFUSED" && !blockchainRoute) ||
-    (err.code === "ENOTFOUND" && !blockchainRoute)
-  ) {
+  // Database connection / cold-start timeout failure
+  const isDbConnectionError =
+    !blockchainRoute && (
+      err.code === "ECONNREFUSED" ||
+      err.code === "ENOTFOUND" ||
+      err.code === "ETIMEDOUT" ||
+      err.code === "57P01" ||
+      err.code === "53300" ||
+      /connection terminated due to connection timeout|connection terminated unexpectedly|timeout exceeded when trying to connect/i.test(String(err.message || ""))
+    );
+  if (isDbConnectionError) {
     return res.status(503).json({
       success: false,
-      message: "Database connection failed. Please try again."
+      code: "DB_CONNECTION_RETRY",
+      message: "Unable to complete the request right now. Please try again."
     });
   }
 

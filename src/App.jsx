@@ -30,11 +30,37 @@ async function readAuthResponse(response) {
   }
 }
 
+let fallbackCaptchaSessionKey = "";
+function createFallbackUuid() {
+  if (typeof window !== "undefined" && window.crypto?.getRandomValues) {
+    const bytes = new Uint8Array(16);
+    window.crypto.getRandomValues(bytes);
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+  }
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+    const r = Math.floor(Math.random() * 16);
+    return (c === "x" ? r : ((r & 0x3) | 0x8)).toString(16);
+  });
+}
+
 function getCaptchaSessionKey() {
   const storageKey = "peergold_captcha_session";
-  let value = window.sessionStorage.getItem(storageKey);
-  if (!value) { value = window.crypto.randomUUID(); window.sessionStorage.setItem(storageKey, value); }
-  return value;
+  try {
+    let value = window.sessionStorage.getItem(storageKey);
+    if (!value || !/^[a-f0-9-]{36}$/i.test(value)) {
+      value = window.crypto?.randomUUID?.() || createFallbackUuid();
+      window.sessionStorage.setItem(storageKey, value);
+    }
+    return value;
+  } catch {
+    if (!fallbackCaptchaSessionKey) {
+      fallbackCaptchaSessionKey = window.crypto?.randomUUID?.() || createFallbackUuid();
+    }
+    return fallbackCaptchaSessionKey;
+  }
 }
 
 export default function App() {
@@ -55,6 +81,7 @@ export default function App() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [captcha, setCaptcha] = useState({ challengeId:"", image:"", answer:"", proof:"", status:"loading", message:"" });
   const captchaInputRef = useRef(null);
+  const captchaLoadSeqRef = useRef(0);
   const [otpChallenge, setOtpChallenge] = useState(null);
   const [otpCode, setOtpCode] = useState("");
   const [otpSecondsLeft, setOtpSecondsLeft] = useState(600);
@@ -88,14 +115,45 @@ export default function App() {
   }, [otpChallenge?.id]);
 
   const loadCaptcha = useCallback(async () => {
+    const seq = ++captchaLoadSeqRef.current;
     setCaptcha({ challengeId:"", image:"", answer:"", proof:"", status:"loading", message:"Loading verification..." });
+    const fetchOnce = async () => {
+      const controller = new AbortController();
+      const timer = window.setTimeout(() => controller.abort(), 10000);
+      try {
+        const response = await fetch(`${API}/auth/captcha/new`, {
+          cache:"no-store",
+          headers:{"x-captcha-session":getCaptchaSessionKey()},
+          signal: controller.signal
+        });
+        const data = await readAuthResponse(response);
+        if (!response.ok || !data.success || !data.image) {
+          throw new Error(data.message || "Unable to load verification code.");
+        }
+        return data;
+      } finally {
+        window.clearTimeout(timer);
+      }
+    };
     try {
-      const response = await fetch(`${API}/auth/captcha/new`, { cache:"no-store", headers:{"x-captcha-session":getCaptchaSessionKey()} });
-      const data = await readAuthResponse(response);
-      if (!response.ok || !data.success) throw new Error(data.message || "Unable to load CAPTCHA.");
+      let data;
+      try {
+        data = await fetchOnce();
+      } catch {
+        // Silent single retry handles transient cold-start or mobile network blips.
+        if (seq !== captchaLoadSeqRef.current) return;
+        await new Promise((resolve) => window.setTimeout(resolve, 400));
+        if (seq !== captchaLoadSeqRef.current) return;
+        data = await fetchOnce();
+      }
+      if (seq !== captchaLoadSeqRef.current) return;
       setCaptcha({ challengeId:data.challengeId, image:data.image, answer:"", proof:"", status:"ready", message:"" });
     } catch(error) {
-      setCaptcha({ challengeId:"", image:"", answer:"", proof:"", status:"error", message:error.message || "CAPTCHA unavailable. Refresh to retry." });
+      if (seq !== captchaLoadSeqRef.current) return;
+      const friendly = error?.name === "AbortError"
+        ? "Could not load verification code. Tap to retry."
+        : (error?.message || "Verification code unavailable. Tap to retry.");
+      setCaptcha({ challengeId:"", image:"", answer:"", proof:"", status:"error", message: friendly });
     }
   }, []);
 
@@ -582,7 +640,15 @@ export default function App() {
                     <button type="button" onClick={loadCaptcha} aria-label="Refresh CAPTCHA" title="Refresh CAPTCHA">Refresh ↻</button>
                   </label>
                   <div className="pg-captcha-row">
-                    {captcha.image ? <img className="pg-captcha-image" src={captcha.image} alt="Five character verification code"/> : <div className="pg-captcha-image pg-captcha-placeholder">Loading…</div>}
+                    {captcha.image ? (
+                      <img className="pg-captcha-image" src={captcha.image} alt="Five character verification code"/>
+                    ) : captcha.status === "error" ? (
+                      <button type="button" className="pg-captcha-image pg-captcha-placeholder is-error" onClick={loadCaptcha} aria-label="Retry loading verification code">
+                        Tap to retry ↻
+                      </button>
+                    ) : (
+                      <div className="pg-captcha-image pg-captcha-placeholder">Loading…</div>
+                    )}
                     <div className="pg-captcha-entry">
                       <div className={`input-wrap pg-captcha-input-wrap${captcha.status === "verified" ? " captcha-verified" : ""}`}>
                         <input id="captchaAnswer" ref={captchaInputRef} type="text" inputMode="text" autoComplete="off" maxLength={5}

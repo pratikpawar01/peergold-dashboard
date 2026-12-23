@@ -73,16 +73,23 @@ router.get("/check", async (req, res, next) => {
 });
 
 
-// Read the member's individual account mapping from the deployed Factory.
-// The Factory is authoritative; the database copy is a convenience for the UI.
+// Read the member's individual account mapping. Return the cached DB address
+// immediately when present so dashboard loads never wait on external RPC calls.
+// Pass ?refresh=1 (or call when missing) to re-verify directly from the Factory.
 router.get("/contract-account", async (req, res, next) => {
   try {
     const member = await pool.query("SELECT verified_wallet_address,peergold_account_address FROM members WHERE id=$1 AND status='active'", [req.auth.sub]);
     if (!member.rowCount) return res.status(404).json({ success: false, message: "Member account not found." });
     const walletAddress = member.rows[0].verified_wallet_address;
     if (!walletAddress) return res.status(409).json({ success: false, message: "Verify your wallet before creating a smart account." });
+    const forceRefresh = req.query?.refresh === "1" || req.query?.refresh === "true";
+    const savedAccount = String(member.rows[0].peergold_account_address || "");
+    const cfg = blockchain.config();
+    if (savedAccount && !forceRefresh) {
+      return res.json({ success: true, exists: true, walletAddress, accountAddress: savedAccount,
+        factoryAddress: cfg.factoryAddress, tokenAddress: cfg.tokenAddress, chainId: cfg.chainId, cached: true });
+    }
     const accountAddress = await blockchain.getAccountForWallet(walletAddress);
-    const savedAccount=String(member.rows[0].peergold_account_address||"");
     if (accountAddress && savedAccount.toLowerCase() !== accountAddress.toLowerCase()) {
       await pool.query("UPDATE members SET peergold_account_address=$1,updated_at=NOW() WHERE id=$2", [accountAddress, req.auth.sub]);
     } else if (!accountAddress && savedAccount) {
@@ -90,7 +97,6 @@ router.get("/contract-account", async (req, res, next) => {
       // already-submitted batch intents retain their own account snapshot for recovery.
       await pool.query("UPDATE members SET peergold_account_address=NULL,updated_at=NOW() WHERE id=$1 AND peergold_account_address=$2", [req.auth.sub,savedAccount]);
     }
-    const cfg=blockchain.config();
     return res.json({ success: true, exists: Boolean(accountAddress), walletAddress, accountAddress: accountAddress || null,
       factoryAddress: cfg.factoryAddress, tokenAddress: cfg.tokenAddress, chainId: cfg.chainId });
   } catch (error) { next(error); }

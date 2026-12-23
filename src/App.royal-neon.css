@@ -1068,3 +1068,4 @@
 .pg-streak-info summary::-webkit-details-marker{display:none}
 .pg-streak-info-popover{position:absolute;z-index:30;top:30px;left:0;width:min(300px,80vw);padding:12px 14px;border:1px solid rgba(255,186,43,.3);border-radius:12px;background:#17152b;color:#e6e1f5;font-size:12px;line-height:1.6;box-shadow:0 12px 32px rgba(0,0,0,.35)}
 @media(max-width:640px){.pg-captcha-row{grid-template-columns:1fr}.pg-captcha-image{max-width:190px}.pg-ph-streak-upgrade{align-items:flex-start;flex-direction:column}.pg-ph-streak-upgrade .pg-ph-streak-commit-controls{width:100%}}
+.pg-captcha-placeholder.is-error{cursor:pointer;color:#ff9ba5;border:1px solid rgba(255,77,94,.55);background:rgba(244,63,94,.12);font-weight:700;font-size:12px}

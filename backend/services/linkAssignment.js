@@ -199,30 +199,20 @@ async function processAutomaticAssignments({ limit = 40, actor = "automation" } 
       }
       if (!valid) { await client.query("ROLLBACK"); continue; }
 
-      // Refresh the chain balance after database rows are locked and immediately
-      // before reserving the two 10 USDT portions. This remains a snapshot, not a
-      // token reservation; the member must still hold funds when they submit PH.
-      try {
-        const freshIntelligence = await blockchain.getWalletIntelligence(phWallet);
-        if (freshIntelligence.tokenBalance < PH_AMOUNT || freshIntelligence.nativeBnbBalance <= 0) {
-          await client.query("ROLLBACK");
-          await recordWalletSnapshot(ph.member_id, freshIntelligence, "INSUFFICIENT");
-          continue;
-        }
-        intelligence = freshIntelligence;
-        await client.query(
-          `INSERT INTO link_assignment_wallet_snapshots
-            (member_id,wallet_address,chain_id,token_address,token_balance,native_balance,block_number,result,details)
-           VALUES($1,$2,$3,$4,$5,$6,$7,'SUFFICIENT',$8::jsonb)`,
-          [ph.member_id,intelligence.walletAddress,intelligence.chainId,intelligence.tokenAddress,
-           intelligence.tokenBalance,intelligence.nativeBnbBalance,intelligence.blockNumber,
-           JSON.stringify({observedAt:intelligence.observedAt,recheckedBeforeReservation:true})]
-        );
-      } catch (balanceError) {
+      // Use the fresh wallet intelligence snapshot fetched just above before
+      // acquiring row locks so live RPC calls never stall DB connections.
+      if (intelligence.tokenBalance < PH_AMOUNT || intelligence.nativeBnbBalance <= 0) {
         await client.query("ROLLBACK");
-        await recordWalletSnapshot(ph.member_id, {walletAddress:phWallet}, "UNKNOWN", balanceError.message);
         continue;
       }
+      await client.query(
+        `INSERT INTO link_assignment_wallet_snapshots
+          (member_id,wallet_address,chain_id,token_address,token_balance,native_balance,block_number,result,details)
+         VALUES($1,$2,$3,$4,$5,$6,$7,'SUFFICIENT',$8::jsonb)`,
+        [ph.member_id,intelligence.walletAddress,intelligence.chainId,intelligence.tokenAddress,
+         intelligence.tokenBalance,intelligence.nativeBnbBalance,intelligence.blockNumber,
+         JSON.stringify({observedAt:intelligence.observedAt,recheckedBeforeReservation:false})]
+      );
 
       for (const gh of lockedGh.rows) {
         await client.query(

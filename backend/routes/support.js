@@ -46,6 +46,21 @@ member.get('/tickets', async(req,res,next)=>{
   try { const r=await pool.query(`SELECT t.*,m.email,m.user_code,m.full_name FROM support_tickets t JOIN members m ON m.id=t.member_id WHERE t.member_id=$1::uuid ORDER BY t.created_at DESC LIMIT 100`,[req.auth.sub]); res.json({success:true,tickets:r.rows.map(ticketShape)}); }
   catch(e){next(e);}
 });
+// Lightweight check used by the dashboard so it never downloads 100 full tickets
+// just to detect an approved wallet replacement awaiting verification.
+member.get('/wallet-change/pending', async(req,res,next)=>{
+  try {
+    const r=await pool.query(`SELECT t.id,t.ticket_code,t.category,t.status,t.workflow_state,t.proposed_wallet_address,t.old_wallet_address,t.approved_at
+      FROM support_tickets t
+      WHERE t.member_id=$1::uuid AND t.category='WALLET_CHANGE'
+        AND t.status='AWAITING_NEW_WALLET_VERIFICATION'
+        AND t.workflow_state='AWAITING_NEW_WALLET_VERIFICATION'
+        AND t.proposed_wallet_address IS NOT NULL
+      ORDER BY t.approved_at DESC NULLS LAST LIMIT 1`,[req.auth.sub]);
+    const row=r.rows[0];
+    res.json({success:true,ticket:row?{id:row.id,ticketId:row.ticket_code,category:row.category,status:row.status,workflowState:row.workflow_state,proposedWallet:row.proposed_wallet_address,oldWallet:row.old_wallet_address,approvedAt:row.approved_at}:null});
+  } catch(e){next(e);}
+});
 member.post('/uploads', uploadLimiter, async(req,res,next)=>{
   try {
     const name=String(req.body?.fileName||'').trim().slice(0,180), type=String(req.body?.contentType||'').toLowerCase(), size=Number(req.body?.sizeBytes);

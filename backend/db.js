@@ -8,12 +8,21 @@ const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
   // Neon requires TLS. This is safe for the managed Neon endpoint when using
   // its standard connection string; credentials stay in environment variables.
-ssl: /localhost|127\.0\.0\.1/i.test(process.env.DATABASE_URL || '')
-  ? false
-  : { rejectUnauthorized: false },
-  max: 5,
+  ssl: /localhost|127\.0\.0\.1/i.test(process.env.DATABASE_URL || "")
+    ? false
+    : { rejectUnauthorized: false },
+  max: Math.max(4, Math.min(20, Number(process.env.PG_POOL_MAX) || 15)),
   idleTimeoutMillis: 30000,
-  connectionTimeoutMillis: 10000,
+  connectionTimeoutMillis: 25000,
+  query_timeout: 15000,
+  keepAlive: true,
+  keepAliveInitialDelayMillis: 10000,
+});
+
+// Evict broken/dropped idle connections cleanly instead of leaving stale
+// sockets in the pool or crashing the process with an unhandled error event.
+pool.on("error", (error) => {
+  console.warn("[DB POOL] Idle client error (discarded):", error.message);
 });
 
 let schemaPromise;
@@ -841,6 +850,16 @@ ADD COLUMN IF NOT EXISTS payment_sent_at TIMESTAMPTZ;
       INSERT INTO app_settings(key,value)
         VALUES ('link_assignment_automation','{"enabled":false,"changedBy":null,"changedAt":null,"reason":"Initial safe default"}'::jsonb)
         ON CONFLICT(key) DO NOTHING;
+
+      -- Hot-path composite indexes for fast member & dashboard queries.
+      CREATE INDEX IF NOT EXISTS ph_requests_member_created_idx ON ph_requests(member_id, created_at DESC);
+      CREATE INDEX IF NOT EXISTS gh_requests_member_type_status_idx ON gh_requests(member_id, gh_type, status);
+      CREATE INDEX IF NOT EXISTS help_links_sender_status_idx ON help_links(sender_id, status);
+      CREATE INDEX IF NOT EXISTS help_links_sender_status_expiry_idx ON help_links(sender_id, status, expires_at);
+      CREATE INDEX IF NOT EXISTS help_links_ph_status_idx ON help_links(ph_id, status);
+      CREATE INDEX IF NOT EXISTS help_links_gh_status_idx ON help_links(gh_id, status);
+      CREATE INDEX IF NOT EXISTS pin_wallet_ledger_member_pin_latest_idx ON pin_wallet_ledger(member_id, pin_id, created_at DESC, id DESC);
+      CREATE INDEX IF NOT EXISTS pin_wallet_ledger_pin_event_ref_idx ON pin_wallet_ledger(pin_id, event_type, reference_id);
 `;
 
 // Schema changes are deployment operations, never part of an HTTP request.

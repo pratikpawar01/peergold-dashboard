@@ -137,10 +137,17 @@ export default function LinkSwapWorkspace() {
     load();
   }, [load]);
 
-  // Refresh eligible PH/GH queues and current link assignments.
+  // Refresh eligible PH/GH queues only when the tab is visible (60s cadence).
   useEffect(() => {
-    const timer = window.setInterval(() => load(), 15000);
-    return () => window.clearInterval(timer);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") load();
+    }, 60000);
+    const onVisibility = () => { if (document.visibilityState === "visible") load(); };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [load]);
 
   useEffect(() => {

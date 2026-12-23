@@ -92,14 +92,39 @@ async function assertPhNotReservedByBatch(db, ph) {
   }
   await db.query(`UPDATE ph_requests SET payment_batch_intent_id=NULL WHERE id=$1 AND payment_batch_intent_id=$2`,[ph.id,ph.payment_batch_intent_id]);
 }
-const getPlatformSettings = async (db=pool) => { const r=await db.query("SELECT value FROM app_settings WHERE key='platform_settings'"); const v=r.rows[0]?.value||{}; const days=Array.isArray(v.ghInstallmentDays)&&v.ghInstallmentDays.length===2?v.ghInstallmentDays.map(Number):[8,16]; return {pinPrice:Number(v.pinPrice??5),dailyPhLimit:Math.max(1,Math.min(1000,Math.floor(Number(v.dailyPhLimit??10)))),ghInstallmentDays:days,ghDueHours:Math.max(1,Math.min(168,Math.floor(Number(v.ghDueHours??24))))}; };
+let _platformSettingsCache = null;
+let _platformSettingsCacheAt = 0;
+const PLATFORM_SETTINGS_TTL_MS = 30_000;
+const getPlatformSettings = async (db=pool) => {
+  const isDefaultPool = db === pool;
+  if (isDefaultPool && _platformSettingsCache && Date.now() - _platformSettingsCacheAt < PLATFORM_SETTINGS_TTL_MS) {
+    return _platformSettingsCache;
+  }
+  const r=await db.query("SELECT value FROM app_settings WHERE key='platform_settings'");
+  const v=r.rows[0]?.value||{};
+  const days=Array.isArray(v.ghInstallmentDays)&&v.ghInstallmentDays.length===2?v.ghInstallmentDays.map(Number):[8,16];
+  const parsed = {pinPrice:Number(v.pinPrice??5),dailyPhLimit:Math.max(1,Math.min(1000,Math.floor(Number(v.dailyPhLimit??10)))),ghInstallmentDays:days,ghDueHours:Math.max(1,Math.min(168,Math.floor(Number(v.ghDueHours??24))))};
+  if (isDefaultPool) {
+    _platformSettingsCache = parsed;
+    _platformSettingsCacheAt = Date.now();
+  }
+  return parsed;
+};
 
 
 
 // Progressive PH streak API. Each upgrade creates an independent qualification group.
 router.get('/ph-streak', async (req,res,next) => {
   try {
-    await expireUnrequestedPostCompletionUpgrades({ memberId: req.auth.sub });
+    const hasExpiredUpgrade = await pool.query(`SELECT EXISTS(
+      SELECT 1 FROM ph_streak_upgrade_intents WHERE member_id=$1::uuid AND status='PENDING' AND expires_at<=NOW()
+    ) OR EXISTS(
+      SELECT 1 FROM ph_streak_daily_cycles WHERE member_id=$1::uuid AND post_completion_upgrade_pending=TRUE
+        AND post_completion_upgrade_grace_deadline_at<=NOW() AND status='COMPLETED'
+    ) AS needs_expiry`, [req.auth.sub]);
+    if (hasExpiredUpgrade.rows[0]?.needs_expiry) {
+      await expireUnrequestedPostCompletionUpgrades({ memberId: req.auth.sub });
+    }
     const groups = await pool.query(`SELECT id,group_number,ph_quantity,successful_streak_count,qualified_at,created_at
       FROM ph_streak_commitment_groups WHERE member_id=$1 AND status='ACTIVE' ORDER BY group_number`,[req.auth.sub]);
     const total = groups.rows.reduce((n,g)=>n+Number(g.ph_quantity),0);
@@ -135,7 +160,7 @@ router.get('/ph-streak', async (req,res,next) => {
       const activeBatchIntent=await pool.query(`SELECT id FROM ph_payment_batch_intents WHERE member_id=$1::uuid
         AND (status='SUBMITTED' OR (status='PREPARED' AND expires_at>NOW())) LIMIT 1`,[req.auth.sub]);
       const thirdBreakCycle=await pool.query(`SELECT id,break_stage,break_total_ph,break_total_ph_value FROM ph_streak_daily_cycles
-        WHERE member_id=$1::uuid AND status='RESTORATION' AND restored_at IS NULL ORDER BY cycle_date DESC LIMIT 1 FOR UPDATE`,[req.auth.sub]);
+        WHERE member_id=$1::uuid AND status='RESTORATION' AND restored_at IS NULL ORDER BY cycle_date DESC LIMIT 1`,[req.auth.sub]);
       if(Number(restoreState.rows[0]?.restoration_attempts||0)>=2 && thirdBreakCycle.rowCount && !activeBatchIntent.rowCount){
         const broken=thirdBreakCycle.rows[0];
         await pool.query(`UPDATE ph_streak_commitment_groups SET status='ARCHIVED' WHERE member_id=$1 AND status='ACTIVE'`,[req.auth.sub]);
@@ -161,7 +186,7 @@ router.get('/ph-streak', async (req,res,next) => {
       const expiredRestore = await pool.query(`SELECT id,break_stage,break_total_ph,break_total_ph_value FROM ph_streak_daily_cycles
         WHERE member_id=$1 AND status='RESTORATION' AND restored_at IS NULL
           AND restore_expires_at IS NOT NULL AND restore_expires_at<=NOW()
-        ORDER BY cycle_date DESC LIMIT 1 FOR UPDATE`,[req.auth.sub]);
+        ORDER BY cycle_date DESC LIMIT 1`,[req.auth.sub]);
       if (expiredRestore.rowCount && !activeBatchIntent.rowCount) {
         await pool.query(`UPDATE ph_streak_commitment_groups SET status='ARCHIVED' WHERE member_id=$1 AND status='ACTIVE'`,[req.auth.sub]);
         await pool.query(`UPDATE gh_requests SET status='CANCELLED',unmatched_balance=0,
@@ -237,8 +262,10 @@ router.get('/ph-streak', async (req,res,next) => {
          AND p.member_id=$1::uuid
          AND p.metadata->>'memberSubmitted'='true'
      ) AS has_submitted_first_ph`,[req.auth.sub]);
-    const restorationWalletResult=await getActivePinWallet(pool).catch(()=>null);
     const activeCycle=current.rows[0]||null;
+    const restorationWalletResult = (activeCycle?.status === 'RESTORATION' && !activeCycle?.restored_at)
+      ? await getActivePinWallet(pool).catch(()=>null)
+      : null;
     const restorationAttempts=Number(memberState.rows[0]?.restoration_attempts||0);
     const restorationFee=restorationAttempts===0?5:10;
     const restoreWindowOpen=Boolean(activeCycle?.restore_available_at && activeCycle?.restore_expires_at && new Date(activeCycle.restore_available_at).getTime()<=Date.now() && new Date(activeCycle.restore_expires_at).getTime()>Date.now() && !activeCycle.restored_at && memberState.rows[0]?.streak_active!==false);
@@ -463,107 +490,298 @@ router.get('/platform-settings', async (req,res,next) => {
 });
 
 
+const _teamOverviewCache = new Map();
+const TEAM_OVERVIEW_TTL_MS = 60_000;
+const TEAM_OVERVIEW_CACHE_MAX = 500;
+function getCachedTeamOverview(memberId) {
+  const entry = _teamOverviewCache.get(memberId);
+  if (!entry) return null;
+  if (Date.now() - entry.at >= TEAM_OVERVIEW_TTL_MS) {
+    _teamOverviewCache.delete(memberId);
+    return null;
+  }
+  return entry.data;
+}
+function setCachedTeamOverview(memberId, data) {
+  if (_teamOverviewCache.size >= TEAM_OVERVIEW_CACHE_MAX) {
+    const oldestKey = _teamOverviewCache.keys().next().value;
+    if (oldestKey) _teamOverviewCache.delete(oldestKey);
+  }
+  _teamOverviewCache.set(memberId, { at: Date.now(), data });
+}
+
 router.get('/team-overview', async (req,res,next)=>{
+  const memberId = req.auth.sub;
+  const forceRefresh = req.query?.refresh === '1' || req.query?.refresh === 'true';
+  if (!forceRefresh) {
+    const cached = getCachedTeamOverview(memberId);
+    if (cached) return res.json(cached);
+  }
+  const db = await pool.connect();
   try {
-    
-    const memberId=req.auth.sub;
-    const settingsResult=await pool.query("SELECT value FROM app_settings WHERE key='compensation'");
-    const settings=settingsResult.rows[0]?.value || {};
-    const [team, income] = await Promise.all([
-      pool.query(`
-        WITH RECURSIVE downline AS (
-          SELECT m.id,m.full_name,m.email,m.wallet_address,m.user_code,m.referral_code,m.sponsor_code,m.status,m.created_at,
-                 1 AS level, ARRAY[m.id] AS path
-          FROM members m
-          JOIN members root ON root.id=$1 AND m.sponsor_code=root.referral_code
-          UNION ALL
-          SELECT child.id,child.full_name,child.email,child.wallet_address,child.user_code,child.referral_code,child.sponsor_code,
-                 child.status,child.created_at,parent.level+1,parent.path || child.id
-          FROM members child
-          JOIN downline parent ON child.sponsor_code=parent.referral_code
-          WHERE parent.level < 10 AND child.id <> ALL(parent.path)
-        )
-        SELECT d.id,d.full_name,d.email,COALESCE(d.wallet_address,'') AS wallet_address,
-               COALESCE(NULLIF(d.user_code,''),d.referral_code) AS user_id,
-               d.status,d.created_at,d.level,
-               COALESCE(inv.total_investment,0)::numeric AS total_investment,
-               COALESCE(ph.total_ph,0)::numeric AS total_ph,
-               COALESCE(ph.ph_qty,0)::integer AS ph_qty,
-               COALESCE(ph.latest_ph_status,'No PH') AS ph_status,
-               COALESCE(li.level_income,0)::numeric AS level_income,
-               COALESCE(pins.pin_holding,0)::integer AS pin_holding
-        FROM downline d
-        LEFT JOIN LATERAL (
-          SELECT SUM(amount) AS total_investment FROM ph_requests
-          WHERE member_id=d.id AND status NOT IN ('Not Requested','REJECTED','Rejected','CANCELLED','Cancelled','EXPIRED')
-        ) inv ON TRUE
-        LEFT JOIN LATERAL (
-          SELECT
-            SUM(amount) FILTER (WHERE payment_sent_at IS NOT NULL OR status IN ('Completed','COMPLETED','Payment Sent','SUCCESSFUL')) AS total_ph,
-            COUNT(*) FILTER (WHERE payment_sent_at IS NOT NULL OR status IN ('Completed','COMPLETED','Payment Sent','SUCCESSFUL')) AS ph_qty,
-            (ARRAY_AGG(status ORDER BY created_at DESC))[1] AS latest_ph_status
-          FROM ph_requests WHERE member_id=d.id
-        ) ph ON TRUE
-        LEFT JOIN LATERAL (
-          SELECT SUM(amount) AS level_income FROM member_income_ledger
-          WHERE member_id=$1::uuid AND metadata->>'sourceMemberId'=d.id::text AND source_type='LEVEL_INCOME' AND status<>'reversed'
-        ) li ON TRUE
-        LEFT JOIN LATERAL (
-          SELECT COUNT(*)::integer AS pin_holding
-          FROM (
-            SELECT DISTINCT ON (pin_id) pin_id,event_type
-            FROM pin_wallet_ledger
-            WHERE member_id=d.id
-            ORDER BY pin_id,created_at DESC,id DESC
-          ) current_pins
-          WHERE event_type IN ('PURCHASED','TRANSFER_IN')
-        ) pins ON TRUE
-        ORDER BY d.level,d.created_at DESC
-      `,[memberId]),
-      pool.query(`
-        SELECT
-          COALESCE(SUM(amount),0)::numeric AS total_income,
-          COALESCE(SUM(amount) FILTER (WHERE (earned_at AT TIME ZONE 'Asia/Kolkata')::date=(NOW() AT TIME ZONE 'Asia/Kolkata')::date),0)::numeric AS today_income,
-          COALESCE(SUM(amount),0)::numeric AS level_income
+    // Aggregate level totals directly in PostgreSQL on 1 single connection so
+    // even a 10,000-member leader returns ~2.5 KB instead of a 7+ MB payload.
+    const levelRowsResult = await db.query(`
+      WITH RECURSIVE downline AS (
+        SELECT m.id,m.referral_code,m.sponsor_code,m.status,1 AS level, ARRAY[m.id] AS path
+        FROM members m
+        JOIN members root ON root.id=$1 AND m.sponsor_code=root.referral_code
+        UNION ALL
+        SELECT child.id,child.referral_code,child.sponsor_code,child.status,parent.level+1,parent.path || child.id
+        FROM members child
+        JOIN downline parent ON child.sponsor_code=parent.referral_code
+        WHERE parent.level < 10 AND child.id <> ALL(parent.path)
+      ),
+      downline_ids AS (SELECT DISTINCT id FROM downline),
+      inv_by_member AS (
+        SELECT member_id, SUM(amount) AS total_investment
+        FROM ph_requests
+        WHERE member_id IN (SELECT id FROM downline_ids)
+          AND status NOT IN ('Not Requested','REJECTED','Rejected','CANCELLED','Cancelled','EXPIRED')
+        GROUP BY member_id
+      ),
+      ph_by_member AS (
+        SELECT member_id,
+          SUM(amount) FILTER (WHERE payment_sent_at IS NOT NULL OR status IN ('Completed','COMPLETED','Payment Sent','SUCCESSFUL')) AS total_ph,
+          COUNT(*) FILTER (WHERE payment_sent_at IS NOT NULL OR status IN ('Completed','COMPLETED','Payment Sent','SUCCESSFUL')) AS ph_qty
+        FROM ph_requests
+        WHERE member_id IN (SELECT id FROM downline_ids)
+        GROUP BY member_id
+      ),
+      li_by_member AS (
+        SELECT metadata->>'sourceMemberId' AS src_member_id, SUM(amount) AS level_income
         FROM member_income_ledger
-        WHERE member_id=$1 AND source_type='LEVEL_INCOME' AND status<>'reversed'
-      `,[memberId])
-    ]);
-    const members=team.rows.map(r=>({...r,level:Number(r.level),total_investment:Number(r.total_investment),total_ph:Number(r.total_ph),ph_qty:Number(r.ph_qty),level_income:Number(r.level_income),pin_holding:Number(r.pin_holding)}));
-    const qualifiedDirectsResult=await pool.query('SELECT COUNT(*)::int AS total FROM member_direct_qualifications WHERE sponsor_member_id=$1',[memberId]);
-    const qualifiedDirectCount=Number(qualifiedDirectsResult.rows[0]?.total||0);
-    const levels=Array.from({length:10},(_,i)=>{
-      const level=i+1, rows=members.filter(m=>m.level===level);
-      const required=level;
-      const directCount=qualifiedDirectCount;
-      const unlocked=directCount>=required;
-      return {level,requiredActiveDirects:required,unlocked,memberCount:rows.length,activeMembers:rows.filter(m=>m.status==='active').length,totalInvestment:rows.reduce((s,m)=>s+m.total_investment,0),totalPHQty:rows.reduce((s,m)=>s+m.ph_qty,0),totalPH:rows.reduce((s,m)=>s+m.total_ph,0),levelIncome:rows.reduce((s,m)=>s+m.level_income,0),members:rows};
-    });
-    const totals=income.rows[0]||{};
-    const working=await pool.query(`SELECT
+        WHERE member_id=$1::uuid AND source_type='LEVEL_INCOME' AND status<>'reversed'
+        GROUP BY metadata->>'sourceMemberId'
+      )
+      SELECT d.level,
+             COUNT(*)::int AS member_count,
+             COUNT(*) FILTER (WHERE d.status='active')::int AS active_members,
+             COALESCE(SUM(inv.total_investment),0)::numeric AS total_investment,
+             COALESCE(SUM(ph.ph_qty),0)::int AS total_ph_qty,
+             COALESCE(SUM(ph.total_ph),0)::numeric AS total_ph,
+             COALESCE(SUM(li.level_income),0)::numeric AS level_income
+      FROM downline d
+      LEFT JOIN inv_by_member inv ON inv.member_id=d.id
+      LEFT JOIN ph_by_member ph ON ph.member_id=d.id
+      LEFT JOIN li_by_member li ON li.src_member_id=d.id::text
+      GROUP BY d.level
+      ORDER BY d.level
+    `,[memberId]);
+    const income = await db.query(`
+      SELECT
+        COALESCE(SUM(amount),0)::numeric AS total_income,
+        COALESCE(SUM(amount) FILTER (WHERE (earned_at AT TIME ZONE 'Asia/Kolkata')::date=(NOW() AT TIME ZONE 'Asia/Kolkata')::date),0)::numeric AS today_income,
+        COALESCE(SUM(amount),0)::numeric AS level_income
+      FROM member_income_ledger
+      WHERE member_id=$1 AND source_type='LEVEL_INCOME' AND status<>'reversed'
+    `,[memberId]);
+    const qualifiedDirectsResult = await db.query('SELECT COUNT(*)::int AS total FROM member_direct_qualifications WHERE sponsor_member_id=$1',[memberId]);
+    const working = await db.query(`SELECT
       COALESCE((SELECT SUM(amount) FROM member_income_ledger WHERE member_id=$1 AND source_type='WORKING_INCOME' AND status='unclaimed'),0)::numeric AS earned,
       COALESCE((SELECT SUM(requested_amount) FROM gh_requests WHERE member_id=$1 AND gh_type='WORKING_INCOME' AND status<>'CANCELLED'),0)::numeric AS requested`,[memberId]);
-    const workingIncome={earned:Number(working.rows[0].earned),used:Number(working.rows[0].requested),available:Math.max(0,Number(working.rows[0].earned)-Number(working.rows[0].requested))};
-    workingIncome.eligibleRequests=Math.floor((workingIncome.available+0.000001)/20);
-    const workingHistory = await pool.query(`SELECT id,requested_amount,status,created_at,metadata,
+    const workingHistory = await db.query(`SELECT id,requested_amount,status,created_at,metadata,
       NULLIF(metadata->>'receiverConfirmedAt','') AS received_at,
       COALESCE(NULLIF(metadata->>'transactionHash',''),NULLIF(metadata->>'txHash',''),NULLIF(metadata->>'tx_hash','')) AS tx_hash
       FROM gh_requests WHERE member_id=$1 AND gh_type='WORKING_INCOME' ORDER BY created_at DESC,id DESC LIMIT 500`,[memberId]);
+    const byLevel = new Map(levelRowsResult.rows.map(r => [Number(r.level), r]));
+    const qualifiedDirectCount = Number(qualifiedDirectsResult.rows[0]?.total || 0);
+    const levels = Array.from({ length: 10 }, (_, i) => {
+      const level = i + 1;
+      const row = byLevel.get(level);
+      const required = level;
+      const unlocked = qualifiedDirectCount >= required;
+      return {
+        level,
+        requiredActiveDirects: required,
+        unlocked,
+        memberCount: Number(row?.member_count || 0),
+        activeMembers: Number(row?.active_members || 0),
+        totalInvestment: Number(row?.total_investment || 0),
+        totalPHQty: Number(row?.total_ph_qty || 0),
+        totalPH: Number(row?.total_ph || 0),
+        levelIncome: Number(row?.level_income || 0),
+        members: []
+      };
+    });
+    const totalMembers = levels.reduce((s, l) => s + l.memberCount, 0);
+    const directMembers = levels[0]?.memberCount || 0;
+    const activeMembers = levels.reduce((s, l) => s + l.activeMembers, 0);
+    const totals = income.rows[0] || {};
+    const workingIncome = {
+      earned: Number(working.rows[0].earned),
+      used: Number(working.rows[0].requested),
+      available: Math.max(0, Number(working.rows[0].earned) - Number(working.rows[0].requested))
+    };
+    workingIncome.eligibleRequests = Math.floor((workingIncome.available + 0.000001) / 20);
     const workingGroups = new Map();
     for (const row of workingHistory.rows) {
       const groupId = String(row.metadata?.memberRequestId || row.id);
-      const group = workingGroups.get(groupId) || {id:groupId,requested_amount:0,status:'COMPLETED',created_at:row.created_at,received_at:null,tx_hash:row.tx_hash||null,childGhIds:[]};
-      group.requested_amount += Number(row.requested_amount||0);
+      const group = workingGroups.get(groupId) || { id: groupId, requested_amount: 0, status: 'COMPLETED', created_at: row.created_at, received_at: null, tx_hash: row.tx_hash || null, childGhIds: [] };
+      group.requested_amount += Number(row.requested_amount || 0);
       group.childGhIds.push(row.id);
       if (row.status !== 'COMPLETED') group.status = row.status;
-      if (row.received_at && (!group.received_at || new Date(row.received_at)>new Date(group.received_at))) group.received_at=row.received_at;
-      if (!group.tx_hash && row.tx_hash) group.tx_hash=row.tx_hash;
-      if (new Date(row.created_at)<new Date(group.created_at)) group.created_at=row.created_at;
-      workingGroups.set(groupId,group);
+      if (row.received_at && (!group.received_at || new Date(row.received_at) > new Date(group.received_at))) group.received_at = row.received_at;
+      if (!group.tx_hash && row.tx_hash) group.tx_hash = row.tx_hash;
+      if (new Date(row.created_at) < new Date(group.created_at)) group.created_at = row.created_at;
+      workingGroups.set(groupId, group);
     }
-    workingIncome.history = [...workingGroups.values()].sort((a,b)=>new Date(b.created_at)-new Date(a.created_at));
-    res.json({success:true,workingIncome,team:{members,levels,totalMembers:members.length,directMembers:members.filter(m=>m.level===1).length,activeDirectMembers:qualifiedDirectCount,activeMembers:members.filter(m=>m.status==='active').length,unlockedLevels:levels.filter(l=>l.unlocked).length},income:Object.fromEntries(Object.entries(totals).map(([k,v])=>[k,Number(v||0)])),levelUnlockDirects:Array.from({length:10},(_,i)=>i+1)});
+    workingIncome.history = [...workingGroups.values()].sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+    const payload = {
+      success: true,
+      workingIncome,
+      team: {
+        members: [],
+        levels,
+        totalMembers,
+        directMembers,
+        activeDirectMembers: qualifiedDirectCount,
+        activeMembers,
+        unlockedLevels: levels.filter(l => l.unlocked).length
+      },
+      income: Object.fromEntries(Object.entries(totals).map(([k, v]) => [k, Number(v || 0)])),
+      levelUnlockDirects: Array.from({ length: 10 }, (_, i) => i + 1)
+    };
+    setCachedTeamOverview(memberId, payload);
+    res.json(payload);
   } catch(error){next(error);}
+  finally { db.release(); }
+});
+
+// Paginated per-level member lookup: single-pass CTE with window COUNT(*) OVER()
+// (avoids walking the recursive referral tree twice) plus a short 30s cache.
+const _teamLevelCache = new Map();
+const TEAM_LEVEL_TTL_MS = 30_000;
+const TEAM_LEVEL_CACHE_MAX = 500;
+function getCachedTeamLevel(key) {
+  const entry = _teamLevelCache.get(key);
+  if (!entry) return null;
+  if (Date.now() - entry.at >= TEAM_LEVEL_TTL_MS) {
+    _teamLevelCache.delete(key);
+    return null;
+  }
+  return entry.data;
+}
+function setCachedTeamLevel(key, data) {
+  if (_teamLevelCache.size >= TEAM_LEVEL_CACHE_MAX) {
+    const oldestKey = _teamLevelCache.keys().next().value;
+    if (oldestKey) _teamLevelCache.delete(oldestKey);
+  }
+  _teamLevelCache.set(key, { at: Date.now(), data });
+}
+
+router.get('/team-level-members', async (req,res,next)=>{
+  const level = Math.max(1, Math.min(10, Number.parseInt(req.query.level, 10) || 1));
+  const page = Math.max(1, Math.min(100000, Number.parseInt(req.query.page, 10) || 1));
+  const pageSize = Math.max(1, Math.min(100, Number.parseInt(req.query.pageSize, 10) || 50));
+  const search = String(req.query.search || '').trim().slice(0, 80);
+  const offset = (page - 1) * pageSize;
+  const memberId = req.auth.sub;
+  const cacheKey = `${memberId}:${level}:${page}:${pageSize}:${search.toLowerCase()}`;
+  const cached = getCachedTeamLevel(cacheKey);
+  if (cached) return res.json(cached);
+
+  const db = await pool.connect();
+  try {
+    const searchPattern = search ? `%${search}%` : '';
+    const rowsRes = await db.query(`
+      WITH RECURSIVE downline AS (
+        SELECT m.id,m.full_name,m.email,m.wallet_address,m.user_code,m.referral_code,m.sponsor_code,m.status,m.created_at,
+               1 AS level, ARRAY[m.id] AS path
+        FROM members m
+        JOIN members root ON root.id=$1 AND m.sponsor_code=root.referral_code
+        UNION ALL
+        SELECT child.id,child.full_name,child.email,child.wallet_address,child.user_code,child.referral_code,child.sponsor_code,
+               child.status,child.created_at,parent.level+1,parent.path || child.id
+        FROM members child
+        JOIN downline parent ON child.sponsor_code=parent.referral_code
+        WHERE parent.level < $2::int AND child.id <> ALL(parent.path)
+      ),
+      filtered AS (
+        SELECT d.id,d.full_name,d.email,COALESCE(d.wallet_address,'') AS wallet_address,
+               COALESCE(NULLIF(d.user_code,''),d.referral_code) AS user_id,
+               d.status,d.created_at,d.level,
+               COUNT(*) OVER()::int AS _total_count
+        FROM downline d
+        WHERE d.level = $2::int
+          AND ($3::text = '' OR d.user_code ILIKE $3 OR d.referral_code ILIKE $3 OR d.full_name ILIKE $3 OR COALESCE(d.wallet_address,'') ILIKE $3)
+      ),
+      page_members AS (
+        SELECT * FROM filtered
+        ORDER BY created_at DESC
+        LIMIT $4::int OFFSET $5::int
+      ),
+      inv_by_member AS (
+        SELECT member_id, SUM(amount) AS total_investment
+        FROM ph_requests
+        WHERE member_id IN (SELECT id FROM page_members)
+          AND status NOT IN ('Not Requested','REJECTED','Rejected','CANCELLED','Cancelled','EXPIRED')
+        GROUP BY member_id
+      ),
+      ph_by_member AS (
+        SELECT member_id,
+          SUM(amount) FILTER (WHERE payment_sent_at IS NOT NULL OR status IN ('Completed','COMPLETED','Payment Sent','SUCCESSFUL')) AS total_ph,
+          COUNT(*) FILTER (WHERE payment_sent_at IS NOT NULL OR status IN ('Completed','COMPLETED','Payment Sent','SUCCESSFUL')) AS ph_qty,
+          (ARRAY_AGG(status ORDER BY created_at DESC))[1] AS latest_ph_status
+        FROM ph_requests
+        WHERE member_id IN (SELECT id FROM page_members)
+        GROUP BY member_id
+      ),
+      li_by_member AS (
+        SELECT metadata->>'sourceMemberId' AS src_member_id, SUM(amount) AS level_income
+        FROM member_income_ledger
+        WHERE member_id=$1::uuid AND source_type='LEVEL_INCOME' AND status<>'reversed'
+          AND metadata->>'sourceMemberId' IN (SELECT id::text FROM page_members)
+        GROUP BY metadata->>'sourceMemberId'
+      ),
+      pins_by_member AS (
+        SELECT member_id, COUNT(*)::int AS pin_holding
+        FROM (
+          SELECT DISTINCT ON (member_id, pin_id) member_id, pin_id, event_type
+          FROM pin_wallet_ledger
+          WHERE member_id IN (SELECT id FROM page_members)
+          ORDER BY member_id, pin_id, created_at DESC, id DESC
+        ) current_pins
+        WHERE event_type IN ('PURCHASED','TRANSFER_IN')
+        GROUP BY member_id
+      )
+      SELECT p.*,
+             COALESCE(inv.total_investment,0)::numeric AS total_investment,
+             COALESCE(ph.total_ph,0)::numeric AS total_ph,
+             COALESCE(ph.ph_qty,0)::int AS ph_qty,
+             COALESCE(ph.latest_ph_status,'No PH') AS ph_status,
+             COALESCE(li.level_income,0)::numeric AS level_income,
+             COALESCE(pins.pin_holding,0)::int AS pin_holding
+      FROM page_members p
+      LEFT JOIN inv_by_member inv ON inv.member_id=p.id
+      LEFT JOIN ph_by_member ph ON ph.member_id=p.id
+      LEFT JOIN li_by_member li ON li.src_member_id=p.id::text
+      LEFT JOIN pins_by_member pins ON pins.member_id=p.id
+      ORDER BY p.created_at DESC
+    `, [memberId, level, searchPattern, pageSize, offset]);
+    const total = Number(rowsRes.rows[0]?._total_count || 0);
+    const members = rowsRes.rows.map(({ _total_count, ...r }) => ({
+      ...r,
+      level: Number(r.level),
+      total_investment: Number(r.total_investment),
+      total_ph: Number(r.total_ph),
+      ph_qty: Number(r.ph_qty),
+      level_income: Number(r.level_income),
+      pin_holding: Number(r.pin_holding)
+    }));
+    const payload = {
+      success: true,
+      level,
+      page,
+      pageSize,
+      total,
+      pages: Math.max(1, Math.ceil(total / pageSize)),
+      members
+    };
+    setCachedTeamLevel(cacheKey, payload);
+    res.json(payload);
+  } catch (error) { next(error); }
+  finally { db.release(); }
 });
 
 router.get('/income-history', async(req,res,next)=>{
@@ -604,21 +822,40 @@ router.get('/activity', async (req, res, next) => {
     const historyPageSize=Math.min(100,Math.max(10,Number.parseInt(req.query.historyPageSize,10)||50));
     const historyOffset=(historyPage-1)*historyPageSize;
     const historySort=String(req.query.historySort||'desc').toLowerCase()==='asc'?'ASC':'DESC';
-    // Run the shared, transaction-safe expiry worker before returning live
-    // member activity. This keeps member-side expiry from marking links EXPIRED
-    // before their GH reservations have been released and re-queued.
-    await sweepExpiredLinks({ limit: 500, adminEmail: 'member-activity-expiry' });
+    // Fast indexed check: only run the transactional global expiry sweep when
+    // this member actually has an overdue active link or expired PH waiting.
+    const needsExpirySweep = await pool.query(`SELECT EXISTS(
+        SELECT 1 FROM help_links l
+        JOIN ph_requests p ON p.id=l.ph_id
+        WHERE l.sender_id=$1::uuid AND l.status IN ('PENDING','SLIP_UPLOADED') AND p.payment_sent_at IS NULL
+          AND (l.expires_at <= NOW()
+            OR (p.ph_payment_deadline_at IS NOT NULL AND p.ph_payment_deadline_at <= NOW())
+            OR (p.metadata->>'streakCycleStart' IS NOT NULL AND (p.metadata->>'streakCycleStart')::timestamptz + INTERVAL '48 hours' <= NOW()))
+      ) OR EXISTS(
+        SELECT 1 FROM ph_requests p
+        WHERE p.member_id=$1::uuid AND p.payment_sent_at IS NULL AND p.payment_tx_hash IS NULL AND p.expired_at IS NULL
+          AND ((p.ph_payment_deadline_at IS NOT NULL AND p.ph_payment_deadline_at <= NOW())
+            OR (p.metadata->>'streakCycleStart' IS NOT NULL AND (p.metadata->>'streakCycleStart')::timestamptz + INTERVAL '48 hours' <= NOW()))
+      ) AS due`, [memberId]);
+    if (needsExpirySweep.rows[0]?.due) {
+      await sweepExpiredLinks({ limit: 500, adminEmail: 'member-activity-expiry' });
+    }
     // Legacy PH-linked Day 8 / Day 16 records remain historical; new PH streaks
     // create one 12–24h GH entitlement after the full committed PH count is verified.
     // Release this member's scheduled PH-user entitlements when their own due time arrives.
-    await pool.query("UPDATE gh_requests SET status='OPEN' WHERE member_id=$1::uuid AND gh_type='PH_USER' AND status='SCHEDULED' AND eligible_at<=NOW()",[memberId]);
-    const [pins, ph, gh, counts, wallet, matchedLinks, pinTransfers, availablePins, totalProfit] = await Promise.all([
-      pool.query('SELECT id,quantity,amount,status,created_at,metadata FROM pin_purchases WHERE member_id=$1::uuid ORDER BY created_at DESC LIMIT 100', [memberId]),
-      pool.query(`SELECT id,member_id,member_name,amount,status,created_at,approved_at,rejected_at,payment_sent_at,metadata,unmatched_balance,recipient_details_visible_at,ph_payment_deadline_at,expired_at,payment_tx_hash,
+    // Run all read queries on ONE single pooled connection instead of grabbing
+    // 9–13 connections simultaneously via Promise.all (which starved the pool).
+    const db = await pool.connect();
+    let pins, ph, gh, counts, wallet, matchedLinks, pinTransfers, availablePins, totalProfit;
+    let purchaseHistory, pinUseHistory, phHistory, pinWalletSummary;
+    try {
+      await db.query("UPDATE gh_requests SET status='OPEN' WHERE member_id=$1::uuid AND gh_type='PH_USER' AND status='SCHEDULED' AND eligible_at<=NOW()",[memberId]);
+      pins = await db.query('SELECT id,quantity,amount,status,created_at,metadata FROM pin_purchases WHERE member_id=$1::uuid ORDER BY created_at DESC LIMIT 100', [memberId]);
+      ph = await db.query(`SELECT id,member_id,member_name,amount,status,created_at,approved_at,rejected_at,payment_sent_at,metadata,unmatched_balance,recipient_details_visible_at,ph_payment_deadline_at,expired_at,payment_tx_hash,
           CASE WHEN metadata->>'streakCycleStart' IS NOT NULL THEN (metadata->>'streakCycleStart')::timestamptz + INTERVAL '24 hours' ELSE NULL END AS streak_regular_deadline_at,
           CASE WHEN metadata->>'streakCycleStart' IS NOT NULL THEN (metadata->>'streakCycleStart')::timestamptz + INTERVAL '48 hours' ELSE ph_payment_deadline_at END AS streak_grace_deadline_at
-        FROM ph_requests WHERE member_id=$1::uuid ORDER BY created_at DESC LIMIT 100`, [memberId]),
-      pool.query(`SELECT g.id,g.requested_amount,g.unmatched_balance,g.status,g.created_at,g.eligible_at,g.gh_type,g.source_ph_id,g.source_installment,g.metadata,
+        FROM ph_requests WHERE member_id=$1::uuid ORDER BY created_at DESC LIMIT 100`, [memberId]);
+      gh = await db.query(`SELECT g.id,g.requested_amount,g.unmatched_balance,g.status,g.created_at,g.eligible_at,g.gh_type,g.source_ph_id,g.source_installment,g.metadata,
           COALESCE(linked.gh_user_id,'') AS gh_user_id, COALESCE(linked.gh_username,'') AS gh_username,
           COALESCE(linked.gh_wallet_address,'') AS gh_wallet_address,
           linked.completed_at,linked.assignment_expires_at,linked.payment_submitted,
@@ -646,12 +883,12 @@ router.get('/activity', async (req, res, next) => {
           WHERE l.gh_id=g.id AND l.status IN ('PENDING','SLIP_UPLOADED','CONFIRMED')
         ) linked ON TRUE
         WHERE g.member_id=$1::uuid
-        ORDER BY g.eligible_at ASC,g.created_at ASC LIMIT 200`, [memberId, platformSettings.ghDueHours]),
-      pool.query(`SELECT COUNT(*)::int AS today FROM ph_requests
+        ORDER BY g.eligible_at ASC,g.created_at ASC LIMIT 200`, [memberId, platformSettings.ghDueHours]);
+      counts = await db.query(`SELECT COUNT(*)::int AS today FROM ph_requests
         WHERE member_id=$1::uuid AND metadata->>'memberSubmitted'='true'
-          AND (created_at AT TIME ZONE 'Asia/Kolkata')::date=(NOW() AT TIME ZONE 'Asia/Kolkata')::date`, [memberId]),
-      pool.query('SELECT wallet_address FROM members WHERE id=$1::uuid',[memberId]),
-      pool.query(`SELECT l.id,l.ph_id,l.gh_id,l.amount,l.status,l.expires_at,l.created_at,
+          AND (created_at AT TIME ZONE 'Asia/Kolkata')::date=(NOW() AT TIME ZONE 'Asia/Kolkata')::date`, [memberId]);
+      wallet = await db.query('SELECT wallet_address FROM members WHERE id=$1::uuid',[memberId]);
+      matchedLinks = await db.query(`SELECT l.id,l.ph_id,l.gh_id,l.amount,l.status,l.expires_at,l.created_at,
                          p.payment_tx_hash,p.payment_sent_at,
                          g.gh_type,g.member_name AS gh_member_name,
                          CASE WHEN sw.id IS NOT NULL THEN CASE WHEN COALESCE(sw.full_name,'') ~* '^System ID:' THEN 'PEERGOLD Receiver' ELSE COALESCE(NULLIF(sw.full_name,''),'PEERGOLD Receiver') END ELSE COALESCE(NULLIF(m.full_name,''),NULLIF(g.member_name,''),'Member') END AS receiver_name,
@@ -663,8 +900,8 @@ router.get('/activity', async (req, res, next) => {
                   LEFT JOIN members m ON m.id=l.receiver_id
                   LEFT JOIN system_wallet_profiles sw ON sw.id=l.system_wallet_profile_id
                   WHERE l.sender_id=$1::uuid AND l.status NOT IN ('SWAPPED','EXPIRED')
-                  ORDER BY l.created_at DESC`, [memberId]),
-      pool.query(`SELECT b.transfer_id AS id,b.transfer_id,b.quantity,b.transferred_at,b.status,
+                  ORDER BY l.created_at DESC`, [memberId]);
+      pinTransfers = await db.query(`SELECT b.transfer_id AS id,b.transfer_id,b.quantity,b.transferred_at,b.status,
           CASE WHEN b.sender_member_id=$1::uuid THEN COALESCE(NULLIF(rm.user_code,''),NULLIF(rm.referral_code,''))
                ELSE COALESCE(NULLIF(sm.user_code,''),NULLIF(sm.referral_code,'')) END AS counterparty_user_id,
           CASE WHEN b.sender_member_id=$1::uuid THEN COALESCE(NULLIF(rm.full_name,''),'Member')
@@ -674,18 +911,44 @@ router.get('/activity', async (req, res, next) => {
         JOIN members sm ON sm.id=b.sender_member_id
         JOIN members rm ON rm.id=b.receiver_member_id
         WHERE b.sender_member_id=$1::uuid OR b.receiver_member_id=$1::uuid
-        ORDER BY b.transferred_at ${historySort} LIMIT $2::int OFFSET $3::int`,[memberId,historyPageSize,historyOffset]),
-      pool.query(`SELECT COUNT(*)::int AS available FROM pin_purchases WHERE member_id=$1::uuid AND status='AVAILABLE'`,[memberId]),
-      // Lifetime profit is the face value of PH_STREAK GH requests the member has
-      // actually received and confirmed as COMPLETED. Keep this aggregate independent
-      // of the paginated/limited GH activity list so older receipts are never omitted.
-      pool.query(`SELECT COALESCE(SUM(requested_amount),0)::numeric AS total_profit
+        ORDER BY b.transferred_at ${historySort} LIMIT $2::int OFFSET $3::int`,[memberId,historyPageSize,historyOffset]);
+      availablePins = await db.query(`SELECT COUNT(*)::int AS available FROM pin_purchases WHERE member_id=$1::uuid AND status='AVAILABLE'`,[memberId]);
+      totalProfit = await db.query(`SELECT COALESCE(SUM(requested_amount),0)::numeric AS total_profit
         FROM gh_requests
         WHERE member_id=$1::uuid
           AND gh_type='PH_USER'
           AND metadata->>'source'='PH_STREAK'
-          AND status='COMPLETED'`,[memberId])
-    ]);
+          AND status='COMPLETED'`,[memberId]);
+      purchaseHistory = await db.query(`SELECT id AS tx_id,quantity,total_amount,status,transaction_hash,practice_reference,created_at,metadata
+        FROM pin_purchase_orders WHERE member_id=$1::uuid AND status IN ('COMPLETED','SUCCESS','PRACTICE_CREATED')
+        ORDER BY created_at ${historySort},id ${historySort} LIMIT $2::int OFFSET $3::int`,[memberId,historyPageSize,historyOffset]);
+      pinUseHistory = await db.query(`SELECT pp.id AS pin_id,pr.id AS ph_id,pp.status,COALESCE(pl.created_at,pr.payment_sent_at,pr.expired_at,pr.approved_at,pr.created_at) AS event_at,
+          CASE WHEN pp.status='CONSUMED' THEN 'USED' WHEN pp.status='BURNED' THEN 'BURNED' ELSE pp.status END AS display_status
+        FROM pin_purchases pp LEFT JOIN ph_requests pr ON pr.metadata->>'pinId'=pp.id
+        LEFT JOIN pin_wallet_ledger pl ON pl.pin_id=pp.id AND pl.event_type='PH_ALLOCATED'
+        WHERE pp.member_id=$1::uuid AND pp.status IN ('REQUESTED','CONSUMED','BURNED')
+        ORDER BY COALESCE(pl.created_at,pr.payment_sent_at,pr.expired_at,pr.approved_at,pr.created_at,pp.created_at) ${historySort} LIMIT $2::int OFFSET $3::int`,[memberId,historyPageSize,historyOffset]);
+      phHistory = await db.query(`SELECT p.id AS ph_id,p.amount,p.payment_sent_at,p.payment_tx_hash,p.created_at,p.metadata,
+          COALESCE(jsonb_agg(DISTINCT jsonb_build_object(
+            'ghUserId',COALESCE(NULLIF(gm.user_code,''),NULLIF(gm.referral_code,''),NULLIF(sw.public_uid,''),g.system_id,'—'),
+            'ghFullName',CASE WHEN sw.id IS NOT NULL THEN CASE WHEN COALESCE(sw.full_name,'') ~* '^System ID:' THEN 'PEERGOLD Receiver' ELSE COALESCE(NULLIF(sw.full_name,''),'PEERGOLD Receiver') END ELSE COALESCE(NULLIF(gm.full_name,''),NULLIF(g.member_name,''),'Member') END,
+            'walletAddress',COALESCE(NULLIF(gm.wallet_address,''),gm.verified_wallet_address,NULLIF(g.wallet_address,''),sw.wallet_address,'')
+          )) FILTER (WHERE l.id IS NOT NULL),'[]'::jsonb) AS gh_recipients
+        FROM ph_requests p
+        LEFT JOIN help_links l ON l.ph_id=p.id
+        LEFT JOIN gh_requests g ON g.id=l.gh_id
+        LEFT JOIN members gm ON gm.id=l.receiver_id
+        LEFT JOIN system_wallet_profiles sw ON sw.id=l.system_wallet_profile_id
+        WHERE p.member_id=$1::uuid AND p.payment_sent_at IS NOT NULL
+        GROUP BY p.id ORDER BY p.payment_sent_at ${historySort} LIMIT $2::int OFFSET $3::int`,[memberId,historyPageSize,historyOffset]);
+      pinWalletSummary = await db.query(`SELECT
+        (SELECT COALESCE(SUM(quantity),0)::int FROM pin_purchase_orders WHERE member_id=$1::uuid AND status IN ('COMPLETED','SUCCESS','PRACTICE_CREATED')) AS purchased,
+        (SELECT COALESCE(SUM(quantity),0)::int FROM pin_transfer_batches WHERE sender_member_id=$1::uuid AND status='SUCCESS') AS transferred,
+        (SELECT COUNT(*)::int FROM pin_purchases WHERE member_id=$1::uuid AND status='AVAILABLE') AS available,
+        (SELECT COUNT(*)::int FROM pin_purchases WHERE member_id=$1::uuid AND status IN ('CONSUMED','BURNED')) AS used_burned`,[memberId]);
+    } finally {
+      db.release();
+    }
     // Keep PH_USER streak-linked GH separate from WORKING_INCOME GH requests.
     const timeBasedGhRows = gh.rows.filter(row => row.gh_type === 'PH_USER' && row.metadata?.source === 'PH_STREAK');
     const workingIncomeGhRowsRaw = gh.rows.filter(row => row.gh_type === 'WORKING_INCOME');
@@ -723,40 +986,10 @@ router.get('/activity', async (req, res, next) => {
       amount: Number(row.requested_amount || 0), ghUserId: row.gh_user_id || '', ghUsername: row.gh_username || '', ghWallet: row.gh_wallet_address || '',
       completedAt: row.metadata?.receiverConfirmedAt || row.completed_at || row.metadata?.simulatedCompletedAt || null
     }));
-    const [purchaseHistory, pinUseHistory, phHistory, pinWalletSummary] = await Promise.all([
-      pool.query(`SELECT id AS tx_id,quantity,total_amount,status,transaction_hash,practice_reference,created_at,metadata
-        FROM pin_purchase_orders WHERE member_id=$1::uuid AND status IN ('COMPLETED','SUCCESS','PRACTICE_CREATED')
-        ORDER BY created_at ${historySort},id ${historySort} LIMIT $2::int OFFSET $3::int`,[memberId,historyPageSize,historyOffset]),
-      pool.query(`SELECT pp.id AS pin_id,pr.id AS ph_id,pp.status,COALESCE(pl.created_at,pr.payment_sent_at,pr.expired_at,pr.approved_at,pr.created_at) AS event_at,
-          CASE WHEN pp.status='CONSUMED' THEN 'USED' WHEN pp.status='BURNED' THEN 'BURNED' ELSE pp.status END AS display_status
-        FROM pin_purchases pp LEFT JOIN ph_requests pr ON pr.metadata->>'pinId'=pp.id
-        LEFT JOIN pin_wallet_ledger pl ON pl.pin_id=pp.id AND pl.event_type='PH_ALLOCATED'
-        WHERE pp.member_id=$1::uuid AND pp.status IN ('REQUESTED','CONSUMED','BURNED')
-        ORDER BY COALESCE(pl.created_at,pr.payment_sent_at,pr.expired_at,pr.approved_at,pr.created_at,pp.created_at) ${historySort} LIMIT $2::int OFFSET $3::int`,[memberId,historyPageSize,historyOffset]),
-      pool.query(`SELECT p.id AS ph_id,p.amount,p.payment_sent_at,p.payment_tx_hash,p.created_at,p.metadata,
-          COALESCE(jsonb_agg(DISTINCT jsonb_build_object(
-            'ghUserId',COALESCE(NULLIF(gm.user_code,''),NULLIF(gm.referral_code,''),NULLIF(sw.public_uid,''),g.system_id,'—'),
-            'ghFullName',CASE WHEN sw.id IS NOT NULL THEN CASE WHEN COALESCE(sw.full_name,'') ~* '^System ID:' THEN 'PEERGOLD Receiver' ELSE COALESCE(NULLIF(sw.full_name,''),'PEERGOLD Receiver') END ELSE COALESCE(NULLIF(gm.full_name,''),NULLIF(g.member_name,''),'Member') END,
-            'walletAddress',COALESCE(NULLIF(gm.wallet_address,''),gm.verified_wallet_address,NULLIF(g.wallet_address,''),sw.wallet_address,'')
-          )) FILTER (WHERE l.id IS NOT NULL),'[]'::jsonb) AS gh_recipients
-        FROM ph_requests p
-        LEFT JOIN help_links l ON l.ph_id=p.id
-        LEFT JOIN gh_requests g ON g.id=l.gh_id
-        LEFT JOIN members gm ON gm.id=l.receiver_id
-        LEFT JOIN system_wallet_profiles sw ON sw.id=l.system_wallet_profile_id
-        WHERE p.member_id=$1::uuid AND p.payment_sent_at IS NOT NULL
-        GROUP BY p.id ORDER BY p.payment_sent_at ${historySort} LIMIT $2::int OFFSET $3::int`,[memberId,historyPageSize,historyOffset]),
-      pool.query(`SELECT
-        (SELECT COALESCE(SUM(quantity),0)::int FROM pin_purchase_orders WHERE member_id=$1::uuid AND status IN ('COMPLETED','SUCCESS','PRACTICE_CREATED')) AS purchased,
-        (SELECT COALESCE(SUM(quantity),0)::int FROM pin_transfer_batches WHERE sender_member_id=$1::uuid AND status='SUCCESS') AS transferred,
-        (SELECT COUNT(*)::int FROM pin_purchases WHERE member_id=$1::uuid AND status='AVAILABLE') AS available,
-        (SELECT COUNT(*)::int FROM pin_purchases WHERE member_id=$1::uuid AND status IN ('CONSUMED','BURNED')) AS used_burned`,[memberId])
-    ]);
     res.json({
       success:true,
       pins:pins.rows,
       phRequests:ph.rows,
-      phHistory:ph.rows.filter(row => row.payment_sent_at && ['Completed','COMPLETED','Payment Sent','SUCCESSFUL'].includes(row.status)),
       ghRequests:workingIncomeGhRows,
       timeBasedGhRequests:timeBasedGhRows,
       ghActivity,
@@ -963,6 +1196,14 @@ router.post('/pins/claim', async(req,res,next)=>{
   const orderId=String(req.body?.orderId||'').trim();
   const checkoutToken=String(req.body?.checkoutToken||'').trim();
   if(!orderId||!/^[a-zA-Z0-9-]{16,100}$/.test(checkoutToken)) return res.status(400).json({success:false,message:'A valid order ID and checkout session token are required.'});
+  // Fetch the wallet pending nonce BEFORE opening a DB transaction so slow
+  // BNB Testnet RPC responses never hold a pool connection or row locks.
+  let paymentClaimNonce;
+  try {
+    paymentClaimNonce = await blockchain.getPendingTransactionCount(req.verifiedWalletAddress, { minResponses: 2 });
+  } catch (rpcError) {
+    return next(rpcError);
+  }
   const client=await pool.connect();
   try{
     await client.query('BEGIN');
@@ -980,7 +1221,6 @@ router.post('/pins/claim', async(req,res,next)=>{
        String(order.token_address||'').toLowerCase()!==cfg.tokenAddress.toLowerCase()) {
       throw fail('This unpaid PIN order belongs to an older network or token configuration. It must be safely closed before payment can be authorized. Prepare a fresh order.',409);
     }
-    const paymentClaimNonce=await blockchain.getPendingTransactionCount(req.verifiedWalletAddress,{minResponses:2});
     await client.query(`UPDATE pin_purchase_orders SET status='PAYMENT_AUTHORIZING',metadata=metadata || $2::jsonb WHERE id=$1 AND status='PENDING'`,
       [orderId,JSON.stringify({
         paymentClaimToken:checkoutToken,
@@ -1399,8 +1639,10 @@ router.post('/ph-requests/request-batch', async (req,res,next)=>{
         streakReinstatementPending = true;
       }
     }
+    const remainingPins = await client.query(`SELECT COUNT(*)::int AS available FROM pin_purchases WHERE member_id=$1::uuid AND status='AVAILABLE'`, [req.auth.sub]);
     await client.query('COMMIT');
     res.status(201).json({success:true,cycleId,requests,requested:requests.length,streakReinstatementPending,
+      availablePinCount:Number(remainingPins.rows[0]?.available||0),
       phRequestsToday:Number(used.rows[0].total||0)+requests.length,
       phRequestsRemaining:Math.max(0,platformSettings.dailyPhLimit-Number(used.rows[0].total||0)-requests.length),
       remainingPhToRequest:0,

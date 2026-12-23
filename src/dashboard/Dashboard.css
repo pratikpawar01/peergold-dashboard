@@ -388,6 +388,7 @@ body {
   border-radius: inherit;
   background: linear-gradient(135deg, #725BFF 0%, #C7BCFF 30%, #FFBA2B 68%, #D95C00 100%);
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   -webkit-mask-composite: xor;
   mask-composite: exclude;
   pointer-events: none;
@@ -2901,6 +2902,41 @@ body {
   color: #FF5A66;
 }
 
+/* Telegram Connect fallback link bar + clickable CAPTCHA retry state */
+.pg-shell .pg-telegram-fallback {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin: 10px 0 6px;
+}
+.pg-shell .pg-telegram-open-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+}
+.pg-shell .pg-ph-modal-balance {
+  padding: 8px 12px !important;
+  font-size: 0.78rem;
+}
+.pg-shell .pg-ph-modal-balance strong {
+  color: #34D399;
+}
+.pg-shell .pg-ph-modal-verifying {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: rgba(255, 186, 43, 0.1);
+  border: 1px solid rgba(255, 186, 43, 0.35);
+  color: #FFF5E6;
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
 @media (max-width: 1024px) {
   .pg-shell .pg-ph-timer-commit-grid {
     width: 100%;
@@ -3014,3 +3050,21 @@ body {
   padding: 0;
   background: transparent;
 }
+
+
+.pg-shell .pg-telegram-member-card{display:grid;gap:12px;padding:14px 16px !important;border:1px solid rgba(114,91,255,.38) !important;border-top:2px solid rgba(42,171,238,.78) !important;border-radius:var(--r-inner,15px) !important;background:linear-gradient(135deg,rgba(35,31,67,.78),rgba(16,22,39,.88)) !important;box-shadow:inset 0 1px 0 rgba(255,255,255,.06),0 10px 26px rgba(5,4,20,.18) !important}
+.pg-shell .pg-telegram-member-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.pg-shell .pg-telegram-identity{display:flex;align-items:center;gap:11px;min-width:0;flex:1}
+.pg-shell .pg-telegram-logo-badge{width:38px;height:38px;flex:0 0 auto;border-radius:50%;display:grid;place-items:center;color:#fff;background:linear-gradient(145deg,#37aee2 0%,#1e96c8 100%);box-shadow:0 0 14px rgba(42,171,238,.45),inset 0 1px 0 rgba(255,255,255,.45)}
+.pg-shell .pg-telegram-title-wrap{display:grid;gap:2px;min-width:0}
+.pg-shell .pg-telegram-title-row{display:flex;align-items:center;gap:8px;min-width:0}
+.pg-shell .pg-telegram-member-head h3{margin:0;font-size:.98rem;font-weight:800;line-height:1.22;color:var(--text-main,#fff)}
+.pg-shell .pg-telegram-state{font-size:.66rem;letter-spacing:.08em;font-weight:800;padding:6px 10px;border-radius:999px;color:#f6c56b;background:rgba(202,139,42,.12);border:1px solid rgba(202,139,42,.34);flex-shrink:0}
+.pg-shell .pg-telegram-state.is-connected{color:#69e4ad;background:rgba(43,190,125,.12);border-color:rgba(43,190,125,.34)}
+.pg-shell .pg-telegram-linked{display:flex;gap:8px;flex-wrap:wrap;align-items:center;color:var(--text-muted,#aeb5ca);font-size:.82rem}
+.pg-shell .pg-telegram-linked b{color:var(--text-main,#fff)}
+.pg-shell .pg-telegram-actions{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.pg-shell .pg-telegram-connect-btn{min-height:44px !important;padding:11px 22px !important;font-size:.84rem !important;border-radius:10px !important}
+.pg-shell .pg-telegram-success,.pg-shell .pg-telegram-error{margin:0;font-size:.8rem;line-height:1.4}
+.pg-shell .pg-telegram-success{color:#6fe2ad}.pg-shell .pg-telegram-error{color:#ff9696}
+@media(max-width:600px){.pg-shell .pg-telegram-member-card{padding:12px !important}.pg-shell .pg-telegram-actions>*{width:100%}.pg-shell .pg-telegram-member-head h3{font-size:.9rem}}

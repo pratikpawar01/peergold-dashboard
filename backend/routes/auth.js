@@ -115,12 +115,15 @@ router.get("/captcha/new", captchaLimiter, async (req,res,next) => {
   try {
     const id = crypto.randomUUID();
     const sessionHash=captchaSessionHash(req);
-    await pool.query("DELETE FROM auth_captcha_challenges WHERE expires_at < NOW() - INTERVAL '1 day'");
     const answer = Array.from({length:5},()=>captchaAlphabet[crypto.randomInt(0,captchaAlphabet.length)]).join("");
     await pool.query(`UPDATE auth_captcha_challenges SET consumed_at=NOW()
       WHERE session_hash=$1 AND consumed_at IS NULL`,[sessionHash]);
     await pool.query(`INSERT INTO auth_captcha_challenges(id,answer_hash,session_hash,expires_at)
       VALUES($1,$2,$3,NOW()+($4::int * INTERVAL '1 second'))`,[id,captchaDigest(id,answer),sessionHash,CAPTCHA_TTL_SECONDS]);
+    // Opportunistic expired-row cleanup on ~2% of requests so normal loads stay fast.
+    if (crypto.randomInt(0, 50) === 0) {
+      pool.query("DELETE FROM auth_captcha_challenges WHERE expires_at < NOW() - INTERVAL '1 day'").catch(() => {});
+    }
     res.set("Cache-Control","no-store, no-cache, must-revalidate, private");
     return res.json({success:true,challengeId:id,image:makeCaptchaSvg(answer),expiresIn:CAPTCHA_TTL_SECONDS});
   } catch(error){next(error);}
@@ -149,7 +152,7 @@ router.post("/captcha/verify", captchaLimiter, async(req,res,next)=>{
       await client.query("COMMIT");
       const newId=crypto.randomUUID();
       const newAnswer=Array.from({length:5},()=>captchaAlphabet[crypto.randomInt(0,captchaAlphabet.length)]).join("");
-      await pool.query(`INSERT INTO auth_captcha_challenges(id,answer_hash,session_hash,expires_at) VALUES($1,$2,$3,NOW()+($4::int * INTERVAL '1 second'))`,[newId,captchaDigest(newId,newAnswer),sessionHash,CAPTCHA_TTL_SECONDS]);
+      await client.query(`INSERT INTO auth_captcha_challenges(id,answer_hash,session_hash,expires_at) VALUES($1,$2,$3,NOW()+($4::int * INTERVAL '1 second'))`,[newId,captchaDigest(newId,newAnswer),sessionHash,CAPTCHA_TTL_SECONDS]);
       return res.status(400).json({success:false,refresh:true,challenge:{challengeId:newId,image:makeCaptchaSvg(newAnswer),expiresIn:CAPTCHA_TTL_SECONDS},message:"Incorrect CAPTCHA. A new code has been generated."});
     }
     const proof=crypto.randomBytes(32).toString("hex");
@@ -513,7 +516,7 @@ router.post("/register", registrationOtpLimiter, async (req, res, next) => {
       crypto.randomInt(0, 1000000)
     ).padStart(6, "0");
 
-    const passwordHash = await bcrypt.hash(password, 12);
+    const passwordHash = await bcrypt.hash(password, 10);
 
     const payload = {
       fullName,
@@ -866,7 +869,7 @@ router.post("/password-reset/complete", passwordResetVerifyLimiter, async (req, 
       return res.status(400).json({ success: false, message: "Password must be between 8 and 72 characters." });
     }
 
-    const passwordHash = await bcrypt.hash(password, 12);
+    const passwordHash = await bcrypt.hash(password, 10);
     const tokenHash = crypto.createHash("sha256").update(resetToken).digest("hex");
     await client.query("BEGIN");
     const found = await client.query(

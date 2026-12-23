@@ -26,7 +26,7 @@ export default function WalletConnectControl({ onLinked }) {
 
   const refreshStatus = useCallback(async () => {
     try {
-      const result = await apiRequest("/wallet/status", { timeoutMs: 30000 });
+      const result = await apiRequest("/wallet/status");
       const saved = result.verified ? (result.walletAddress || "") : "";
       setVerifiedAddress(saved);
       if (saved) onLinked?.(saved);
@@ -91,7 +91,6 @@ export default function WalletConnectControl({ onLinked }) {
       if (chainId !== BSC_CHAIN_ID) await switchChainAsync({ chainId: BSC_CHAIN_ID });
       setVerifyStage("nonce");
       const challenge = await apiRequest("/wallet/nonce", {
-        timeoutMs: 30000,
         method: "POST",
         headers: { "X-Connected-Wallet": address },
         body: JSON.stringify({ address, chainId: BSC_CHAIN_ID })

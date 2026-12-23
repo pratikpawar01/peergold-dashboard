@@ -11,3 +11,6 @@ backend/.env.*
 
 # Local deployment metadata
 .vercel/
+
+.vercel
+.env*

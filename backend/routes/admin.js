@@ -8,7 +8,7 @@ const { recordCompletedPhIncome } = require("../services/commissionEngine");
 const { readPinWalletSettings } = require("../services/pinWalletRotation");
 const router = express.Router();
 
-const DEPARTMENTS = ["members", "pin_management", "ph_requests", "treasury", "reports", "system_settings", "admin_roles", "link_swap", "system_wallet"];
+const DEPARTMENTS = ["members", "pin_management", "ph_requests", "treasury", "reports", "system_settings", "admin_roles", "link_swap", "system_wallet", "telegram_management"];
 function safeEqual(left, right) {
   const a = crypto.createHash("sha256").update(String(left || "")).digest();
   const b = crypto.createHash("sha256").update(String(right || "")).digest();

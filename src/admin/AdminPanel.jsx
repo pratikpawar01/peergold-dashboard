@@ -6,6 +6,7 @@ import "./AdminPanel.system-tools.css";
 import LinkSwapWorkspace from "./LinkSwapWorkspace";
 import SupportWorkspace from "./SupportWorkspace";
 import UserWalletChangeWorkspace from "./UserWalletChangeWorkspace";
+import TelegramBotWorkspace from "./TelegramBotWorkspace";
 
 const IS_DEV = import.meta.env.DEV;
 const DEMO_EMAIL = "admin@peergold.test";
@@ -36,7 +37,7 @@ export default function AdminPanel() {
       "PIN Management": "pin_management", "Pin Wallet Management": "pin_management",
       "System ID & Wallet": "system_wallet", "PH History": "ph_requests",
       "Link Swap Management": "link_swap", "User Wallet Change System": "support", "Treasury": "treasury", "GH Management": "treasury",
-      "Admin Roles Workspace": "admin_roles", "System Settings": "system_settings", "Support Center": "support"
+      "Admin Roles Workspace": "admin_roles", "System Settings": "system_settings", "Support Center": "support", "Telegram Bot Management": "telegram_management"
     };
     return Boolean(access[candidate] && (master || currentAdmin.departments?.includes(access[candidate])));
   };
@@ -92,7 +93,7 @@ export default function AdminPanel() {
       const order = [
         ["reports", "Overview"], ["members", "User Management"], ["pin_management", "PIN Management"],
         ["ph_requests", "PH History"], ["link_swap", "Link Swap Management"], ["support", "Support Center"],
-        ["system_wallet", "System ID & Wallet"], ["treasury", "Treasury"], ["system_settings", "System Settings"]
+        ["system_wallet", "System ID & Wallet"], ["treasury", "Treasury"], ["telegram_management", "Telegram Bot Management"], ["system_settings", "System Settings"]
       ];
       const first = order.find(([key]) => admin.departments?.includes(key));
       const nextPage = (admin.role === "master_admin" || admin.role === "admin") ? "Overview" : (first?.[1] || "Overview");
@@ -203,7 +204,8 @@ export default function AdminPanel() {
     { name: "Treasury", icon: Landmark, department: "treasury" },
     { name: "GH Management", icon: ArrowLeftRight, department: "treasury" },
     { name: "Admin Roles Workspace", icon: UserPlus, department: "admin_roles", masterOnly: true },
-    { name: "System Settings", icon: Settings, department: "system_settings" }
+    { name: "System Settings", icon: Settings, department: "system_settings" },
+    { name: "Telegram Bot Management", icon: Bell, department: "telegram_management" }
   ];
   const isMaster = admin.role === "master_admin" || admin.role === "admin";
   const navItems = allNavItems.filter(item => item.masterOnly ? isMaster : (isMaster || admin.departments?.includes(item.department)));
@@ -271,6 +273,7 @@ export default function AdminPanel() {
         {page === "GH Management" && <GHManagementWorkspace/>}
         {page === "Admin Roles Workspace" && <AdminRolesWorkspace/>}
         {page === "System Settings" && <><PlatformSettingsWorkspace/><CompensationSettingsWorkspace/></>}
+        {page === "Telegram Bot Management" && <TelegramBotWorkspace/>}
         <footer className="pg-admin-footer">PEERGOLD Admin Console <span>Development simulator · Not for real financial operations</span></footer>
       </main>
     </div>
