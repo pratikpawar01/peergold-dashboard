@@ -506,7 +506,7 @@ router.get('/team-overview', async (req,res,next)=>{
         ) ph ON TRUE
         LEFT JOIN LATERAL (
           SELECT SUM(amount) AS level_income FROM member_income_ledger
-          WHERE member_id=d.id AND source_type='LEVEL_INCOME' AND status<>'reversed'
+          WHERE member_id=$1::uuid AND metadata->>'sourceMemberId'=d.id::text AND source_type='LEVEL_INCOME' AND status<>'reversed'
         ) li ON TRUE
         LEFT JOIN LATERAL (
           SELECT COUNT(*)::integer AS pin_holding
