@@ -3,9 +3,11 @@ import { createRoot } from "react-dom/client";
 import App from "./App.jsx";
 import "./styles.css";
 import "./theme-overrides.css";
+import "./member-font.css";
 
 const root = createRoot(document.getElementById("root"));
 const isAdminRoute = window.location.pathname.startsWith("/admin");
+if (!isAdminRoute) document.documentElement.classList.add("pg-member");
 
 async function mountApplication() {
   if (isAdminRoute) {

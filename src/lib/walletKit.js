@@ -43,6 +43,7 @@ createAppKit({
   allWallets: "SHOW",
   themeMode: "dark",
   themeVariables: {
+    "--w3m-font-family": "'Plus Jakarta Sans', sans-serif",
     "--w3m-accent": "#c9a64a",
     "--w3m-color-mix": "#171323",
     "--w3m-color-mix-strength": 35,

@@ -1,0 +1,14 @@
+@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
+
+/* One font for the whole member UI (web and mobile). Admin pages never get the
+   pg-member class. Only the font family changes: sizes, colors and layout stay. */
+html.pg-member body,
+html.pg-member body *:not(#_),
+html.pg-member body *:not(#_)::before,
+html.pg-member body *:not(#_)::after,
+html.pg-member body *:not(#_)::placeholder {
+  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif !important;
+}
+
+/* Keep numbers and countdown timers from shifting as digits change */
+html.pg-member body .mono:not(#_) { font-variant-numeric: tabular-nums; }
