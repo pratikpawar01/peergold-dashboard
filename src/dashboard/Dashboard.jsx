@@ -3720,7 +3720,7 @@ export default function Dashboard({ user, onLogout }) {
               <div className="pg-ghr-head">
                 <div className="pg-ghr-head-left">
                   <span className="pg-ghr-head-icon" aria-hidden="true">
-                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                       <polygon points="12 2 2 7 12 12 22 7 12 2" />
                       <polyline points="2 12 12 17 22 12" />
                       <polyline points="2 17 12 22 22 17" />
@@ -3731,7 +3731,7 @@ export default function Dashboard({ user, onLogout }) {
                     <p className="pg-ghr-sub">Track GH for streak, assign, amount, received date and status.</p>
                   </div>
                 </div>
-                <div className="pg-ghr-tabs" role="tablist" aria-label="GH activity views">
+                <div className="pg-gh-tabs seg" role="tablist" aria-label="GH activity views">
                   <button
                     type="button"
                     role="tab"
@@ -3739,7 +3739,7 @@ export default function Dashboard({ user, onLogout }) {
                     className={ghView === "Active" ? "is-active" : ""}
                     onClick={() => { setGhView("Active"); setGhActivePage(1); }}
                   >
-                    Active ({ghActivity.length})
+                    ACTIVE <b>{ghActivity.length}</b>
                   </button>
                   <button
                     type="button"
@@ -3748,7 +3748,7 @@ export default function Dashboard({ user, onLogout }) {
                     className={ghView === "History" ? "is-active" : ""}
                     onClick={() => { setGhView("History"); setGhHistoryPage(1); }}
                   >
-                    History{ghHistory.length ? ` (${ghHistory.length})` : ""}
+                    HISTORY <b>{ghHistory.length}</b>
                   </button>
                 </div>
               </div>
@@ -3779,7 +3779,7 @@ export default function Dashboard({ user, onLogout }) {
                     <div className="pg-ghr-scroll">
                       <div className="pg-ghr-list">
                         {pagedList.map((row, index) => {
-                          const serial = String((currentPage - 1) * PAGE_SIZE + index + 1).padStart(2, "0");
+                          const serial = String(row.recordNumber ?? ((currentPage - 1) * PAGE_SIZE + index + 1));
                           const statusKey = String(row.status || "PENDING").toUpperCase();
                           const isCompleted = statusKey === "COMPLETED";
                           const isMatched = statusKey === "MATCHED" || statusKey === "PARTIAL";
@@ -3796,14 +3796,14 @@ export default function Dashboard({ user, onLogout }) {
                               <div className="pg-ghr-panel">
                                 <div className="pg-ghr-row-top">
                                   <div className="pg-ghr-cell pg-ghr-streak-cell">
-                                    <span className="pg-ghr-flame" aria-hidden="true"><FlameIcon size={17} /></span>
-                                    <strong>{row.streakBased ? `GH for Streak #${row.sourceStreakNumber || "—"}` : "GH Record"}</strong>
+                                    <span className="pg-ghr-flame" aria-hidden="true"><FlameIcon size={14} /></span>
+                                    <strong>{row.streakBased ? `GH for Streak ${row.sourceStreakNumber || "—"}` : "GH Record"}</strong>
                                   </div>
 
                                   <div className="pg-ghr-vdiv" aria-hidden="true" />
 
                                   <div className="pg-ghr-cell pg-ghr-ph-cell">
-                                    <svg className="pg-ghr-ic pg-ghr-ic-gold" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                    <svg className="pg-ghr-ic pg-ghr-ic-gold" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                                       <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
                                       <polyline points="14 2 14 8 20 8" />
                                       <line x1="8" y1="13" x2="16" y2="13" />
@@ -3818,7 +3818,7 @@ export default function Dashboard({ user, onLogout }) {
                                   <div className="pg-ghr-vdiv" aria-hidden="true" />
 
                                   <div className="pg-ghr-cell pg-ghr-ghid-cell">
-                                    <svg className="pg-ghr-ic pg-ghr-ic-cyan" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                    <svg className="pg-ghr-ic pg-ghr-ic-cyan" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                                       <polygon points="12 2 2 7 12 12 22 7 12 2" />
                                       <polyline points="2 12 12 17 22 12" />
                                       <polyline points="2 17 12 22 22 17" />
@@ -3831,12 +3831,12 @@ export default function Dashboard({ user, onLogout }) {
                                   <div className="pg-ghr-cell pg-ghr-status-cell">
                                     <span className={`pg-ghr-status ${statusClass}`}>
                                       {isCompleted ? (
-                                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round">
+                                        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round">
                                           <circle cx="12" cy="12" r="10" />
                                           <polyline points="8.5 12.5 11 15 16 9.5" />
                                         </svg>
                                       ) : (
-                                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                                        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
                                           <circle cx="12" cy="12" r="10" />
                                           <polyline points="12 6 12 12 16 14" />
                                         </svg>
@@ -3850,7 +3850,7 @@ export default function Dashboard({ user, onLogout }) {
 
                                 <div className="pg-ghr-row-bottom">
                                   <div className="pg-ghr-metric">
-                                    <svg className="pg-ghr-ic pg-ghr-ic-violet" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                                    <svg className="pg-ghr-ic pg-ghr-ic-violet" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
                                       <circle cx="12" cy="8" r="4" />
                                       <path d="M5 20a7 7 0 0 1 14 0" />
                                     </svg>
@@ -3863,7 +3863,7 @@ export default function Dashboard({ user, onLogout }) {
                                   <div className="pg-ghr-vdiv" aria-hidden="true" />
 
                                   <div className="pg-ghr-metric">
-                                    <svg className="pg-ghr-ic pg-ghr-ic-white" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                                    <svg className="pg-ghr-ic pg-ghr-ic-white" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
                                       <ellipse cx="12" cy="5" rx="8" ry="3" />
                                       <path d="M4 5v6c0 1.66 3.58 3 8 3s8-1.34 8-3V5" />
                                       <path d="M4 11v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6" />
@@ -3877,7 +3877,7 @@ export default function Dashboard({ user, onLogout }) {
                                   <div className="pg-ghr-vdiv" aria-hidden="true" />
 
                                   <div className="pg-ghr-metric">
-                                    <svg className="pg-ghr-ic pg-ghr-ic-violet" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                                    <svg className="pg-ghr-ic pg-ghr-ic-violet" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
                                       <rect x="3" y="4" width="18" height="18" rx="3" />
                                       <line x1="16" y1="2" x2="16" y2="6" />
                                       <line x1="8" y1="2" x2="8" y2="6" />
@@ -3896,7 +3896,7 @@ export default function Dashboard({ user, onLogout }) {
                                 className="pg-ghr-view-btn"
                                 onClick={() => setGhDetailsRow(row)}
                               >
-                                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
                                   <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" />
                                   <circle cx="12" cy="12" r="3" />
                                 </svg>
@@ -3930,8 +3930,8 @@ export default function Dashboard({ user, onLogout }) {
                     <div className="pg-ghr-modal-head">
                       <div>
                         <div className="pg-ghr-modal-title-row">
-                          <FlameIcon size={19} />
-                          <h3 id="pg-ghr-modal-title">{ghDetailsRow.streakBased ? `GH for Streak #${ghDetailsRow.sourceStreakNumber || "—"}` : "GH Payment Details"}</h3>
+                          <FlameIcon size={16} />
+                          <h3 id="pg-ghr-modal-title">{ghDetailsRow.streakBased ? `GH for Streak ${ghDetailsRow.sourceStreakNumber || "—"}` : "GH Payment Details"}</h3>
                         </div>
                         <div className="pg-ghr-modal-meta mono">
                           <span>PH: <b>{ghDetailsRow.phId || "—"}</b></span>

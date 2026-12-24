@@ -1233,6 +1233,18 @@ router.get('/activity', async (req, res, next) => {
       };
     });
 
+    // Assign permanent chronological record numbers (1, 2, 3, 4, ...) across
+    // ALL Master GH records (Active + History combined) so moving a GH into
+    // History never renumbers Active or History records.
+    groupedGhRecords.sort((a, b) => {
+      const tDiff = new Date(a.createdAt || a.dueAt || 0) - new Date(b.createdAt || b.dueAt || 0);
+      if (tDiff !== 0) return tDiff;
+      const pDiff = String(a.phId || '').localeCompare(String(b.phId || ''));
+      if (pDiff !== 0) return pDiff;
+      return String(a.masterGhId || a.id || '').localeCompare(String(b.masterGhId || b.id || ''));
+    });
+    groupedGhRecords.forEach((rec, idx) => { rec.recordNumber = idx + 1; });
+
     const ghActivity = groupedGhRecords.filter(row => row.status !== 'COMPLETED');
     const ghHistory = groupedGhRecords.filter(row => row.status === 'COMPLETED');
     res.json({
