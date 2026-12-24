@@ -997,7 +997,7 @@ router.get("/me", requireAuth, async (req, res, next) => {
     
 
     const result = await pool.query(
-      `SELECT id,full_name,email,referral_code,sponsor_code,user_code,status,role,created_at
+      `SELECT id,full_name,email,referral_code,sponsor_code,user_code,verified_wallet_address,status,role,created_at
        FROM members
        WHERE id=$1`,
       [req.auth.sub]

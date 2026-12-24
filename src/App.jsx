@@ -101,6 +101,38 @@ export default function App() {
   const isLoggedIn = Boolean(session?.token && session?.user);
   const handleWalletVerified = useCallback((nextSession) => { saveMemberSession(nextSession); setSession(nextSession); }, []);
 
+  // Keep cached localStorage user profile (userId, referralCode, sponsorCode, wallet)
+  // in sync with PostgreSQL on page load so ID migrations reflect immediately.
+  useEffect(() => {
+    const token = session?.token;
+    if (!token) return undefined;
+    let cancelled = false;
+    fetch(`${API}/auth/me`, { headers: { Authorization: `Bearer ${token}` } })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled || !data?.success || !data.user) return;
+        setSession((current) => {
+          if (!current || current.token !== token) return current;
+          const prev = current.user || {};
+          const next = { ...prev, ...data.user };
+          if (
+            prev.userId === next.userId &&
+            prev.referralCode === next.referralCode &&
+            prev.sponsorCode === next.sponsorCode &&
+            prev.fullName === next.fullName &&
+            prev.verifiedWalletAddress === next.verifiedWalletAddress
+          ) {
+            return current;
+          }
+          const updated = { ...current, user: next };
+          saveMemberSession(updated);
+          return updated;
+        });
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [session?.token]);
+
   const isSignup = mode === "signup";
 
   useEffect(() => {
