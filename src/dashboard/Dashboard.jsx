@@ -563,6 +563,7 @@ export default function Dashboard({ user, onLogout }) {
   const [ghQuantity, setGhQuantity] = useState(1);
   const [ghMessage, setGhMessage] = useState("");
   const [phSendRequest, setPhSendRequest] = useState(null);
+  const [phVerifyStep, setPhVerifyStep] = useState(0);
   const [pendingPhBatchConfirmation, setPendingPhBatchConfirmation] = useState(() => {
     try { return JSON.parse(sessionStorage.getItem(PH_BATCH_PENDING_STORAGE_KEY) || "null"); } catch { return null; }
   });
@@ -851,7 +852,7 @@ export default function Dashboard({ user, onLogout }) {
       if (showFullStreakProgress) setShowFullStreakProgress(false);
       if (drawerOpen) setDrawerOpen(false);
       if (pinConfirmOpen) cancelPinPurchase().catch(() => {});
-      if (phSendRequest) setPhSendRequest(null);
+      if (phSendRequest && !smartAccountBusy && phVerifyStep === 0 && !pendingPhBatchConfirmation?.txHash && !(pendingPhConfirmation && pendingPhConfirmation.id === phSendRequest.id)) setPhSendRequest(null);
       if (showStreakRestoreModal && !streakRestoreBusy) setShowStreakRestoreModal(false);
     };
     window.addEventListener("keydown", closeOverlays);
@@ -1652,11 +1653,14 @@ export default function Dashboard({ user, onLogout }) {
 
   const openSendAllPH = async () => {
     if (pendingPhBatchConfirmation?.txHash) {
+      setPhVerifyStep(3);
       setPhSendRequest({ mode: "batch", id: "BATCH", amount: Number(pendingPhBatchConfirmation.amount || 0), phRequestIds: pendingPhBatchConfirmation.phRequestIds || [] });
       return;
     }
     if (!sendAllReadyPHRequests.length) return;
     if (!(await ensureWalletReadyForAction())) return;
+    setPhVerifyStep(0);
+    setPhMessage("");
     const phRequestIds = sendAllReadyPHRequests.map((request) => request.id);
     const batchLinks = sendAllReadyPHRequests.flatMap((request) => phLinks
       .filter((link) => link.ph_id === request.id && ["PENDING", "SLIP_UPLOADED", "CONFIRMED"].includes(String(link.status || "").toUpperCase()) && Number(link.amount) > 0)
@@ -1732,34 +1736,40 @@ export default function Dashboard({ user, onLogout }) {
   const teamReportPages = Math.max(1, Number(teamReportData.pages || 1));
   const pagedTeamReportRows = teamReportData.members || [];
 
-  const verifyPendingPhBatchPayment = async (pending = pendingPhBatchConfirmation) => {
+  const verifyPendingPhBatchPayment = async (pending = pendingPhBatchConfirmation, options = {}) => {
     const phRequestIds = Array.isArray(pending?.phRequestIds) ? pending.phRequestIds : [];
     if (!pending?.txHash || phRequestIds.length < 1 || phRequestIds.length > 10) return;
     try {
-      // A reverted transaction is safe to release only after the public RPC confirms status=reverted.
-      try {
-        const receipt = await publicClient.getTransactionReceipt({ hash: pending.txHash });
-        if (receipt.status === "reverted") {
-          await apiRequest("/member/ph-requests/batch/fail-tx", {
+      // Skip redundant receipt & submit-tx round trips when called right after waitForTransactionReceipt succeeded.
+      if (!options.skipReceiptCheck) {
+        try {
+          const receipt = await publicClient.getTransactionReceipt({ hash: pending.txHash });
+          if (receipt.status === "reverted") {
+            await apiRequest("/member/ph-requests/batch/fail-tx", {
+              method: "POST",
+              body: JSON.stringify({ batchId: pending.batchId, phRequestIds, txHash: pending.txHash })
+            });
+            try { sessionStorage.removeItem(PH_BATCH_PENDING_STORAGE_KEY); } catch { /* ignore */ }
+            setPendingPhBatchConfirmation(null);
+            setPhVerifyStep(0);
+            setPhMessage("The batch transaction reverted. No PH payment was completed; the PH requests are released and can be sent again.");
+            return;
+          }
+        } catch { /* Pending/not-yet-indexed receipts continue to the normal reconciliation path. */ }
+      }
+      if (!options.skipSubmit) {
+        try {
+          await apiRequest("/member/ph-requests/batch/submit-tx", {
             method: "POST",
             body: JSON.stringify({ batchId: pending.batchId, phRequestIds, txHash: pending.txHash })
           });
-          try { sessionStorage.removeItem(PH_BATCH_PENDING_STORAGE_KEY); } catch { /* ignore */ }
-          setPendingPhBatchConfirmation(null);
-          setPhMessage("The batch transaction reverted. No PH payment was completed; the PH requests are released and can be sent again.");
-          return;
-        }
-      } catch { /* Pending/not-yet-indexed receipts continue to the normal reconciliation path. */ }
-      try {
-        await apiRequest("/member/ph-requests/batch/submit-tx", {
-          method: "POST",
-          body: JSON.stringify({ batchId: pending.batchId, phRequestIds, txHash: pending.txHash })
-        });
-      } catch (submitError) {
-        if (submitError.status !== 409) {
-          setPhMessage(`Batch transaction ${pending.txHash} is awaiting server-side reconciliation: ${submitError.message}. Do not send again.`);
+        } catch (submitError) {
+          if (submitError.status !== 409) {
+            setPhMessage(`Batch transaction ${pending.txHash} is awaiting server-side reconciliation: ${submitError.message}. Do not send again.`);
+          }
         }
       }
+      setPhVerifyStep(3);
       const result = await apiRequest("/member/ph-requests/batch/confirm-payment", {
         method: "POST",
         timeoutMs: 90000,
@@ -1767,53 +1777,62 @@ export default function Dashboard({ user, onLogout }) {
       });
       try { sessionStorage.removeItem(PH_BATCH_PENDING_STORAGE_KEY); } catch { /* storage may be unavailable */ }
       setPendingPhBatchConfirmation(null);
+      setPhVerifyStep(0);
       setPhSendRequest(null);
       setPhMessage("");
+      const verifiedCount = Number(result.requestCount || phRequestIds.length);
       setPhPaymentSuccess({
-        message: result.message || "All selected PH requests were verified in one BNB Testnet transaction.",
+        message: verifiedCount > 1
+          ? `Your ${verifiedCount} PH requests were verified in one BNB Testnet transaction.`
+          : "Your PH payment has been verified on BNB Testnet and recorded successfully.",
         amount: Number(result.amount || pending.amount || phRequestIds.length * 20),
-        requestCount: Number(result.requestCount || phRequestIds.length),
+        requestCount: verifiedCount,
         txHash: pending.txHash
       });
       Promise.all([loadMemberActivity(1, false, true), loadPHStreak(true)]).catch(() => {});
     } catch (error) {
-      setPhMessage(`Batch transaction submitted — confirming automatically. Please wait a moment.`);
+      setPhMessage("Transaction submitted — verifying automatically. Please wait a moment.");
     }
   };
 
-  const verifyPendingPhPayment = async (pending = pendingPhConfirmation) => {
-    if (pending?.mode === "batch") return verifyPendingPhBatchPayment(pending);
+  const verifyPendingPhPayment = async (pending = pendingPhConfirmation, options = {}) => {
+    if (pending?.mode === "batch") return verifyPendingPhBatchPayment(pending, options);
     if (!pending?.id || !pending?.txHash) return;
     if (autoVerifySingleRef.current) return;
     autoVerifySingleRef.current = true;
     try {
-      try {
-        await apiRequest(`/member/ph-requests/${encodeURIComponent(pending.id)}/submit-tx`, {
-          method: "POST",
-          body: JSON.stringify({ txHash: pending.txHash })
-        });
-      } catch (submitError) {
-        if (submitError.status !== 409) {
-          setPhMessage(`Transaction submitted — confirming automatically. Please wait a moment.`);
+      if (!options.skipSubmit) {
+        try {
+          await apiRequest(`/member/ph-requests/${encodeURIComponent(pending.id)}/submit-tx`, {
+            method: "POST",
+            body: JSON.stringify({ txHash: pending.txHash })
+          });
+        } catch (submitError) {
+          if (submitError.status !== 409) {
+            setPhMessage("Transaction submitted — verifying automatically. Please wait a moment.");
+          }
         }
       }
+      setPhVerifyStep(3);
       const result = await apiRequest(`/member/ph-requests/${encodeURIComponent(pending.id)}/confirm-payment`, {
         method: "POST",
         timeoutMs: 90000,
         body: JSON.stringify({ txHash: pending.txHash })
       });
       setPendingPhConfirmation(null);
+      setPhVerifyStep(0);
       setPhSendRequest(null);
       setPhMessage("");
       setPhPaymentSuccess({
-        message: result.message || "PH payment verified on BNB Testnet.",
-        amount: 20,
+        message: "Your PH payment has been verified on BNB Testnet and recorded successfully.",
+        amount: Number(result.amount || 20),
+        requestCount: 1,
         requestId: pending.id,
         txHash: pending.txHash
       });
       Promise.all([loadMemberActivity(1, false, true), loadPHStreak(true)]).catch(() => {});
     } catch (error) {
-      setPhMessage(`Transaction submitted — confirming automatically. Please wait a moment.`);
+      setPhMessage("Transaction submitted — verifying automatically. Please wait a moment.");
     } finally {
       autoVerifySingleRef.current = false;
     }
@@ -1831,23 +1850,27 @@ export default function Dashboard({ user, onLogout }) {
     }
     if (!walletClient || !publicClient || !connectedWalletAddress) { setPhMessage("Wallet provider is still loading. Please try again."); return; }
     setSmartAccountBusy(true);
+    setPhVerifyStep(1);
     let submittedTxHash = "";
     let approvalConfirmed = false;
     try {
-      setPhMessage("Checking the active Factory, MockUSDT token and your individual account before any approval…");
-      const runtime = await apiRequest("/wallet/contract-account");
+      setPhMessage("Checking your wallet and preparing secure PH authorization…");
+      const [runtime, rpcChainIdRaw, factoryToken, initialMappedAccount] = await Promise.all([
+        apiRequest("/wallet/contract-account"),
+        publicClient.getChainId(),
+        peergoldReadClient.readContract({ address: PEERGOLD_FACTORY_ADDRESS, abi: FACTORY_ABI, functionName: "token" }),
+        peergoldReadClient.readContract({ address: PEERGOLD_FACTORY_ADDRESS, abi: FACTORY_ABI, functionName: "accountOf", args: [connectedWalletAddress] })
+      ]);
       const sameAddress = (a, b) => Boolean(a && b && String(a).toLowerCase() === String(b).toLowerCase());
       if (Number(runtime.chainId) !== PEERGOLD_CHAIN_ID) throw new Error(`Backend network mismatch: expected chain ${PEERGOLD_CHAIN_ID}, received ${runtime.chainId || "unknown"}. No approval or PH payment was sent.`);
       if (!sameAddress(runtime.factoryAddress, PEERGOLD_FACTORY_ADDRESS)) throw new Error(`Factory mismatch: frontend ${PEERGOLD_FACTORY_ADDRESS}; backend ${runtime.factoryAddress || "not configured"}. Update backend/.env and frontend deployment variables. No approval or PH payment was sent.`);
       if (!sameAddress(runtime.tokenAddress, PEERGOLD_TOKEN_ADDRESS)) throw new Error(`MockUSDT mismatch: frontend ${PEERGOLD_TOKEN_ADDRESS}; backend ${runtime.tokenAddress || "not configured"}. Update backend/.env and frontend deployment variables. No approval or PH payment was sent.`);
-      const rpcChainId = Number(await publicClient.getChainId());
+      const rpcChainId = Number(rpcChainIdRaw);
       if (rpcChainId !== PEERGOLD_CHAIN_ID) throw new Error(`Public RPC is connected to chain ${rpcChainId}; expected BNB Testnet ${PEERGOLD_CHAIN_ID}. No approval or PH payment was sent.`);
-
-      const factoryToken = await peergoldReadClient.readContract({ address: PEERGOLD_FACTORY_ADDRESS, abi: FACTORY_ABI, functionName: "token" });
       if (!sameAddress(factoryToken, PEERGOLD_TOKEN_ADDRESS)) throw new Error(`On-chain Factory token mismatch: Factory uses ${factoryToken}, but the app expects ${PEERGOLD_TOKEN_ADDRESS}. No approval or PH payment was sent.`);
 
       let activeAccountAddress = runtime.accountAddress || "";
-      let mappedAccount = await peergoldReadClient.readContract({ address: PEERGOLD_FACTORY_ADDRESS, abi: FACTORY_ABI, functionName: "accountOf", args: [connectedWalletAddress] });
+      let mappedAccount = initialMappedAccount;
       const zeroAddress = "0x0000000000000000000000000000000000000000";
       if (!mappedAccount || mappedAccount.toLowerCase() === zeroAddress) {
         if (activeAccountAddress) throw new Error("Backend has a saved individual account, but the new Factory has no account for this wallet. Verify the Factory migration before continuing.");
@@ -1866,28 +1889,27 @@ export default function Dashboard({ user, onLogout }) {
       if (!activeAccountAddress || !sameAddress(activeAccountAddress, mappedAccount)) {
         throw new Error(`Individual account mismatch: backend ${activeAccountAddress || "not linked"}; Factory ${mappedAccount || "not mapped"}. Refresh wallet/account linkage before sending PH.`);
       }
-      const [accountOwner, accountToken] = await Promise.all([
+      const [accountOwner, accountToken, accountPreflight, decimalsRaw, balance, allowance] = await Promise.all([
         peergoldReadClient.readContract({ address: activeAccountAddress, abi: USER_ACCOUNT_ABI, functionName: "owner" }),
-        peergoldReadClient.readContract({ address: activeAccountAddress, abi: USER_ACCOUNT_ABI, functionName: "token" })
+        peergoldReadClient.readContract({ address: activeAccountAddress, abi: USER_ACCOUNT_ABI, functionName: "token" }),
+        apiRequest("/wallet/contract-account/preflight", { method: "POST", body: JSON.stringify({ accountAddress: activeAccountAddress }) }),
+        peergoldReadClient.readContract({ address: PEERGOLD_TOKEN_ADDRESS, abi: TOKEN_ABI, functionName: "decimals" }),
+        peergoldReadClient.readContract({ address: PEERGOLD_TOKEN_ADDRESS, abi: TOKEN_ABI, functionName: "balanceOf", args: [connectedWalletAddress] }),
+        peergoldReadClient.readContract({ address: PEERGOLD_TOKEN_ADDRESS, abi: TOKEN_ABI, functionName: "allowance", args: [connectedWalletAddress, activeAccountAddress] })
       ]);
       if (!sameAddress(accountOwner, connectedWalletAddress)) throw new Error(`Individual account owner mismatch: on-chain owner ${accountOwner} is not the connected wallet. No approval or PH payment was sent.`);
       if (!sameAddress(accountToken, PEERGOLD_TOKEN_ADDRESS)) throw new Error(`Individual account token mismatch: account uses ${accountToken}, not the configured MockUSDT ${PEERGOLD_TOKEN_ADDRESS}. No approval or PH payment was sent.`);
-      const accountPreflight=await apiRequest("/wallet/contract-account/preflight",{
-        method:"POST",body:JSON.stringify({accountAddress:activeAccountAddress})
-      });
-      if(!accountPreflight.signerReady || !sameAddress(accountPreflight.factoryAddress,PEERGOLD_FACTORY_ADDRESS) ||
-         !sameAddress(accountPreflight.tokenAddress,PEERGOLD_TOKEN_ADDRESS) || !sameAddress(accountPreflight.accountAddress,activeAccountAddress) ||
-         !sameAddress(accountPreflight.ownerAddress,connectedWalletAddress) || Number(accountPreflight.chainId)!==PEERGOLD_CHAIN_ID) {
+      if (!accountPreflight.signerReady || !sameAddress(accountPreflight.factoryAddress, PEERGOLD_FACTORY_ADDRESS) ||
+         !sameAddress(accountPreflight.tokenAddress, PEERGOLD_TOKEN_ADDRESS) || !sameAddress(accountPreflight.accountAddress, activeAccountAddress) ||
+         !sameAddress(accountPreflight.ownerAddress, connectedWalletAddress) || Number(accountPreflight.chainId) !== PEERGOLD_CHAIN_ID) {
         throw new Error("Backend signer, Factory, token or individual account failed preflight. No token approval or PH payment was sent.");
       }
       setSmartAccountAddress(activeAccountAddress);
 
       const totalUnits = BigInt(phRequestIds.length) * 20_000_000n;
-      const decimals = Number(await peergoldReadClient.readContract({ address: PEERGOLD_TOKEN_ADDRESS, abi: TOKEN_ABI, functionName: "decimals" }));
+      const decimals = Number(decimalsRaw);
       if (decimals !== 6) throw new Error(`MockUSDT returned ${decimals} decimals; PEERGOLD requires 6. No PH payment was sent.`);
-      const balance = await peergoldReadClient.readContract({ address: PEERGOLD_TOKEN_ADDRESS, abi: TOKEN_ABI, functionName: "balanceOf", args: [connectedWalletAddress] });
       if (balance < totalUnits) throw new Error(`Your wallet needs ${(Number(totalUnits) / 1_000_000).toFixed(2)} mUSDT for this batch.`);
-      const allowance = await peergoldReadClient.readContract({ address: PEERGOLD_TOKEN_ADDRESS, abi: TOKEN_ABI, functionName: "allowance", args: [connectedWalletAddress, activeAccountAddress] });
       if (allowance < totalUnits) {
         setPhMessage(`Approve ${(Number(totalUnits) / 1_000_000).toFixed(2)} mUSDT for your verified individual PEERGOLD account…`);
         const approvalHash = await walletClient.writeContract({ account: connectedWalletAddress, address: PEERGOLD_TOKEN_ADDRESS, abi: TOKEN_ABI, functionName: "approve", args: [activeAccountAddress, totalUnits] });
@@ -1917,7 +1939,8 @@ export default function Dashboard({ user, onLogout }) {
       const recipients = instructions.flatMap((item) => [item.recipientA, item.recipientB]);
       const deadlines = instructions.map((item) => BigInt(item.deadline));
       const signatures = instructions.map((item) => item.signature);
-      setPhMessage(`Confirm one transaction: ${prepared.phCount} PH requests · ${prepared.recipientCount} transfers · ${(Number(totalUnits) / 1_000_000).toFixed(2)} mUSDT…`);
+      setPhVerifyStep(2);
+      setPhMessage(`Confirm transfer in your connected wallet: ${prepared.phCount} PH · ${(Number(totalUnits) / 1_000_000).toFixed(2)} USDT`);
       submittedTxHash = await walletClient.writeContract({
         account: connectedWalletAddress,
         address: activeAccountAddress,
@@ -1927,9 +1950,12 @@ export default function Dashboard({ user, onLogout }) {
       });
       const pending = { mode: "batch", batchId: prepared.batchId, phRequestIds, txHash: submittedTxHash, amount: Number(prepared.totalAmount), requestCount: Number(prepared.phCount) };
       setPendingPhBatchConfirmation(pending);
+      setPhVerifyStep(3);
       try { sessionStorage.setItem(PH_BATCH_PENDING_STORAGE_KEY, JSON.stringify(pending)); } catch { /* server-side transaction record remains authoritative */ }
+      let batchSubmittedOk = false;
       try {
         await apiRequest("/member/ph-requests/batch/submit-tx", { method: "POST", body: JSON.stringify({ batchId: prepared.batchId, phRequestIds, txHash: submittedTxHash }) });
+        batchSubmittedOk = true;
       } catch (submitError) {
         setPhMessage(`Batch transaction submitted, but the server has not recorded its hash yet: ${submitError.message}. Keep this transaction hash and do not send again.`);
       }
@@ -1941,10 +1967,12 @@ export default function Dashboard({ user, onLogout }) {
         }
         try { sessionStorage.removeItem(PH_BATCH_PENDING_STORAGE_KEY); } catch { /* ignore */ }
         setPendingPhBatchConfirmation(null);
+        setPhVerifyStep(0);
         throw new Error("The PH batch transaction reverted on BNB Testnet. No PH payments were completed; you can retry Send All PH.");
       }
-      await verifyPendingPhBatchPayment(pending);
+      await verifyPendingPhBatchPayment(pending, { skipSubmit: batchSubmittedOk, skipReceiptCheck: true });
     } catch (error) {
+      if (!submittedTxHash) setPhVerifyStep(0);
       const message = error.shortMessage || error.message || "PH batch transaction failed. Check your wallet and try again.";
       setPhMessage(approvalConfirmed && !submittedTxHash
         ? `${message} Your confirmed transaction was only the mUSDT allowance approval; no PH payment transaction was sent.`
@@ -1973,7 +2001,9 @@ export default function Dashboard({ user, onLogout }) {
       return;
     }
     setSmartAccountBusy(true);
+    setPhVerifyStep(1);
     let activeAccountAddress = smartAccountAddress;
+    let submittedSingleTxHash = "";
     try {
       if (!activeAccountAddress) {
         setPhMessage("Checking your individual PEERGOLD account…");
@@ -2005,22 +2035,24 @@ export default function Dashboard({ user, onLogout }) {
         if (!activeAccountAddress) throw new Error("Backend could not verify your individual account. PH payment was not started.");
         setSmartAccountAddress(activeAccountAddress);
       }
-      setPhMessage("Preparing the admin-authorized PH transaction…");
-      const balance = await peergoldReadClient.readContract({
-        address: PEERGOLD_TOKEN_ADDRESS,
-        abi: TOKEN_ABI,
-        functionName: "balanceOf",
-        args: [connectedWalletAddress]
-      });
+      setPhMessage("Preparing your PH transfer authorization…");
+      const [balance, allowance] = await Promise.all([
+        peergoldReadClient.readContract({
+          address: PEERGOLD_TOKEN_ADDRESS,
+          abi: TOKEN_ABI,
+          functionName: "balanceOf",
+          args: [connectedWalletAddress]
+        }),
+        peergoldReadClient.readContract({
+          address: PEERGOLD_TOKEN_ADDRESS,
+          abi: TOKEN_ABI,
+          functionName: "allowance",
+          args: [connectedWalletAddress, activeAccountAddress]
+        })
+      ]);
       if (balance < 20_000_000n) throw new Error("Your wallet needs at least 20 mUSDT. Ask the testnet administrator to mint MockUSDT to this test wallet.");
-      const allowance = await peergoldReadClient.readContract({
-        address: PEERGOLD_TOKEN_ADDRESS,
-        abi: TOKEN_ABI,
-        functionName: "allowance",
-        args: [connectedWalletAddress, activeAccountAddress]
-      });
       if (allowance < 20_000_000n) {
-        setPhMessage("Please approve 20 mUSDT for your individual PEERGOLD account in MetaMask…");
+        setPhMessage("Please approve 20 mUSDT for your individual PEERGOLD account in your wallet…");
         const approvalHash = await walletClient.writeContract({
           account: connectedWalletAddress,
           address: PEERGOLD_TOKEN_ADDRESS,
@@ -2035,7 +2067,8 @@ export default function Dashboard({ user, onLogout }) {
         method: "POST",
         body: JSON.stringify({})
       });
-      setPhMessage("Please confirm the two 10 mUSDT transfers in MetaMask…");
+      setPhVerifyStep(2);
+      setPhMessage("Confirm the 20 USDT PH transfer in your connected wallet…");
       const txHash = await walletClient.writeContract({
         account: connectedWalletAddress,
         address: activeAccountAddress,
@@ -2043,7 +2076,9 @@ export default function Dashboard({ user, onLogout }) {
         functionName: "executePH",
         args: [prepared.phRequestBytes32, prepared.recipientA, prepared.recipientB, BigInt(prepared.deadline), prepared.signature]
       });
+      submittedSingleTxHash = txHash;
       setPendingPhConfirmation({ id: phSendRequest.id, txHash });
+      setPhVerifyStep(3);
       let submittedHashRecorded = false;
       try {
         await apiRequest(`/member/ph-requests/${encodeURIComponent(phSendRequest.id)}/submit-tx`, {
@@ -2054,15 +2089,17 @@ export default function Dashboard({ user, onLogout }) {
       } catch (submitError) {
         setPhMessage(`Transaction submitted, but the server has not recorded its hash yet: ${submitError.message}. Keep this transaction hash and do not send again.`);
       }
-      if (submittedHashRecorded) setPhMessage("PH transaction submitted and recorded. Waiting for blockchain confirmation…");
+      if (submittedHashRecorded) setPhMessage("PH transaction submitted. Verifying on BNB Testnet…");
       const phReceipt = await peergoldReadClient.waitForTransactionReceipt({ hash: txHash });
       if (phReceipt.status !== "success") {
         setPendingPhConfirmation(null);
+        setPhVerifyStep(0);
         throw new Error("The PH transaction reverted on BNB Testnet. No PH payment was recorded.");
       }
-      await verifyPendingPhPayment({ id: phSendRequest.id, txHash });
+      await verifyPendingPhPayment({ id: phSendRequest.id, txHash }, { skipSubmit: submittedHashRecorded });
     } catch (error) {
-      setPhMessage(error.shortMessage || error.message || "PH transaction failed. Check MetaMask and try again.");
+      if (!submittedSingleTxHash) setPhVerifyStep(0);
+      setPhMessage(error.shortMessage || error.message || "PH transaction failed. Check your wallet and try again.");
     } finally {
       setSmartAccountBusy(false);
     }
@@ -3355,65 +3392,230 @@ export default function Dashboard({ user, onLogout }) {
               </p>
             </HaloShell>
 
-            {phSendRequest && (() => {
+            {phSendRequest && createPortal((() => {
               const isBatchMode = phSendRequest.mode === "batch";
-              const isAutoVerifying = isBatchMode
-                ? Boolean(pendingPhBatchConfirmation?.txHash)
-                : Boolean(pendingPhConfirmation && pendingPhConfirmation.id === phSendRequest.id);
+              const phCount = isBatchMode ? Math.max(1, phSendRequest.phRequestIds?.length || 1) : 1;
+              const phTotalVal = Number(phSendRequest.amount || phCount * 20);
+              const phBal = Number(mockUsdtBalance || 0);
+              const phSufficient = phBal >= phTotalVal;
+              const phShortfall = Math.max(0, phTotalVal - phBal);
+              const phMeterWidth = !phSufficient
+                ? "100%"
+                : `${Math.min(100, Math.max(4, phBal > 0 ? (phTotalVal / phBal) * 100 : 4)).toFixed(1)}%`;
+              const phWallet = connectedWalletAddress || walletAddress || "";
+              const activeTxHash = isBatchMode
+                ? String(pendingPhBatchConfirmation?.txHash || "").trim()
+                : String((pendingPhConfirmation && pendingPhConfirmation.id === phSendRequest.id ? pendingPhConfirmation.txHash : "") || "").trim();
+              const isAutoVerifying = Boolean(activeTxHash) || phVerifyStep > 0;
+              const currentStep = activeTxHash ? 3 : phVerifyStep;
+              const beamPct = currentStep >= 3 ? "92%" : currentStep === 2 ? "56%" : "22%";
+
+              const phStepClass = (num) => {
+                if (currentStep > num) return "pg-ps-track-step is-done";
+                if (currentStep === num) return "pg-ps-track-step is-active";
+                return "pg-ps-track-step";
+              };
+              const phStepCheck = (num) => currentStep > num ? (
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round">
+                  <polyline points="20 6 9 17 4 12" />
+                </svg>
+              ) : null;
+
               return (
-                <div className="pg-modal-backdrop" onClick={() => { if (!smartAccountBusy && !isAutoVerifying) setPhSendRequest(null); }}>
-                  <HaloShell
-                    halo="imperial-dual"
-                    className="pg-pin-modal pg-ph-wallet-modal pg-rn-modal-host"
-                    innerClassName="pg-rn-modal-inner"
+                <div
+                  className="pg-modal-backdrop pg-pin-purchase-backdrop pg-ps-backdrop"
+                  onClick={() => { if (!smartAccountBusy && !isAutoVerifying) setPhSendRequest(null); }}
+                >
+                  <div
+                    className="pg-ps-modal pg-phv-modal"
                     role="dialog"
                     aria-modal="true"
                     aria-labelledby="pg-ph-send-title"
                     onClick={(e) => e.stopPropagation()}
                   >
-                    <div className="pg-ph-modal-token">₮</div>
-                    <div style={{ textAlign: "center" }}>
-                      <p className="pg-eyebrow">WALLET CONFIRMATION</p>
-                      <h2 id="pg-ph-send-title" className="pg-rn-h2">{isBatchMode ? "Review Send All PH batch" : "Review USDT transfer"}</h2>
-                      <p className="pg-subheading">{isBatchMode ? `One wallet transaction will execute ${phSendRequest.phRequestIds?.length || 0} fully matched PH requests.` : "Confirm this transfer in your connected wallet."}</p>
-                    </div>
-                    <div className="inset-panel between">
-                      <span>You are sending</span>
-                      <strong className="mono" style={{ fontSize: "1.3rem", color: "#FFBA2B" }}>{money(phSendRequest.amount || 20)}</strong>
-                    </div>
-                    <div className="inset-panel between pg-ph-modal-balance">
-                      <span>Available USDT balance</span>
-                      <strong className="mono">{Number(mockUsdtBalance || 0).toFixed(2)} USDT</strong>
-                    </div>
-                    {isBatchMode ? (
-                      <>
-                        <div className="pg-modal-line"><span>PH requests</span><strong>{phSendRequest.phRequestIds?.length || 0}</strong></div>
-                        <div className="pg-modal-line"><span>Each recipient receives</span><strong>10 USDT</strong></div>
-                      </>
+                    {!isAutoVerifying ? (
+                      <section className="pg-ps-view">
+                        <div className="pg-ps-modal-header">
+                          <div className="pg-ps-eyebrow">PH Transfer Summary</div>
+                          <h2 className="pg-ps-modal-title" id="pg-ph-send-title">
+                            {isBatchMode ? "Confirm Send All PH" : "Confirm PH Send"}
+                          </h2>
+                        </div>
+
+                        <div className="pg-ps-grouped-card">
+                          <div className="pg-ps-gc-row">
+                            <span className="pg-ps-gc-label">{isBatchMode ? "Total PH Count" : "PH Quantity"}</span>
+                            <span className="pg-ps-gc-val pg-ps-tabular">{phCount} PH{phCount > 1 ? "s" : ""}</span>
+                          </div>
+                          <div className="pg-ps-gc-row">
+                            <span className="pg-ps-gc-label">Network</span>
+                            <span className="pg-ps-gc-val">
+                              <BnbChainIcon size={15} />
+                              <span>BNB Testnet</span>
+                            </span>
+                          </div>
+                          <div className="pg-ps-gc-row pg-ps-gc-total">
+                            <span className="pg-ps-gc-total-label">Total Value</span>
+                            <span className="pg-ps-gc-total-val pg-ps-tabular">
+                              <UsdtCoinIcon size={19} />
+                              <span>{formatUsdtAmount(phTotalVal)} USDT</span>
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className={`pg-ps-wallet-card ${phSufficient ? "" : "is-insufficient"}`}>
+                          <div className="pg-ps-wallet-top">
+                            <div className="pg-ps-wallet-eyebrow">Available USDT Balance</div>
+                            <span className={`pg-ps-status-line ${phSufficient ? "" : "is-error"}`}>
+                              <span className="pg-ps-status-dot" />
+                              <span>{phSufficient ? "Sufficient balance" : "Insufficient balance"}</span>
+                            </span>
+                          </div>
+
+                          <div className="pg-ps-wallet-bal pg-ps-tabular">
+                            <span>{formatUsdtAmount(phBal)}</span>
+                            <span className="pg-ps-unit">USDT</span>
+                            {!phSufficient && (
+                              <span className="pg-ps-shortfall-note">Shortfall: {formatUsdtAmount(phShortfall)} USDT</span>
+                            )}
+                          </div>
+
+                          <div className="pg-ps-meter-track" aria-hidden="true">
+                            <div
+                              className="pg-ps-meter-fill"
+                              style={{
+                                width: phMeterWidth,
+                                background: phSufficient
+                                  ? "linear-gradient(90deg, #10B981, #34D399)"
+                                  : "linear-gradient(90deg, #EF4444, #F87171)"
+                              }}
+                            />
+                          </div>
+
+                          <div className="pg-ps-wallet-divider" />
+
+                          <div className="pg-ps-wallet-addr-row">
+                            <span className="pg-ps-wallet-addr-label">Connected Wallet</span>
+                            <div className="pg-ps-wallet-addr-right">
+                              <span className="pg-ps-addr-pill" title={phWallet || "Not connected"}>
+                                <span className="pg-ps-addr-dot" />
+                                <span className="pg-ps-addr-text">{shortAddress(phWallet)}</span>
+                              </span>
+                              <button
+                                type="button"
+                                className={`pg-ps-inline-icon-btn ${pinCopiedKey === "ph-wallet" ? "is-copied" : ""}`}
+                                title="Copy wallet address"
+                                aria-label="Copy wallet address"
+                                disabled={!phWallet}
+                                onClick={() => copyPinField("ph-wallet", phWallet, "Wallet address copied!")}
+                              >
+                                {pinCopiedKey === "ph-wallet" ? (
+                                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round">
+                                    <polyline points="20 6 9 17 4 12" />
+                                  </svg>
+                                ) : (
+                                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                                    <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+                                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                                  </svg>
+                                )}
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+
+                        <p className="pg-ps-info-text">
+                          Confirm to open your connected wallet and approve the USDT transfer. Verification completes automatically on BNB Testnet.
+                        </p>
+
+                        <div className="pg-ps-callout" role={phMessage ? "status" : undefined}>
+                          {phMessage || (isBatchMode ? `Ready to execute ${phCount} PH request${phCount > 1 ? "s" : ""} in one secure wallet transaction.` : "Review the amount and confirm to send your PH transfer.")}
+                        </div>
+
+                        <div className="pg-ps-btn-row">
+                          <button
+                            type="button"
+                            className="pg-ps-btn-cancel"
+                            onClick={() => setPhSendRequest(null)}
+                            disabled={smartAccountBusy}
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            className="pg-ps-btn-gold"
+                            onClick={confirmBlockchainPHSend}
+                            disabled={smartAccountBusy || !phSufficient}
+                          >
+                            {smartAccountBusy ? "Processing…" : !phSufficient ? "Insufficient USDT" : isBatchMode ? "Send All PH" : `Send ${formatUsdtAmount(phTotalVal)} USDT`}
+                          </button>
+                        </div>
+                      </section>
                     ) : (
-                      <>
-                        <div className="pg-modal-line"><span>Transfer 1 · 10 USDT</span><strong>{shortAddress(phSendRequest.links?.[0]?.address)}</strong></div>
-                        <div className="pg-modal-line"><span>Transfer 2 · 10 USDT</span><strong>{shortAddress(phSendRequest.links?.[1]?.address || phSendRequest.links?.[0]?.address)}</strong></div>
-                      </>
+                      <section className="pg-ps-view pg-ps-verify-center">
+                        <div className="pg-phv-stage" aria-hidden="true">
+                          <span className="pg-phv-sonar" />
+                          <span className="pg-phv-sonar is-delayed" />
+                          <div className="pg-phv-reticle" />
+                          <div className="pg-phv-sweep" />
+                          <div className="pg-phv-core">
+                            <UsdtCoinIcon size={44} style={{ filter: "drop-shadow(0 6px 16px rgba(38,161,123,0.52))" }} />
+                          </div>
+                        </div>
+
+                        <div className="pg-ps-eyebrow">BNB Testnet · Live Verification</div>
+                        <h2 className="pg-ps-modal-title pg-ps-verify-title" id="pg-ph-send-title">
+                          {currentStep === 1 ? "Preparing Authorization..." : currentStep === 2 ? "Confirming in Wallet..." : "Verifying On-Chain..."}
+                        </h2>
+
+                        <div className="pg-ps-verify-pill pg-ps-mono">
+                          {phCount} PH{phCount > 1 ? "s" : ""} · {formatUsdtAmount(phTotalVal)} USDT · BNB Testnet
+                        </div>
+
+                        <div className="pg-phv-beam-wrap" aria-hidden="true">
+                          <div className="pg-phv-beam-track">
+                            <div className="pg-phv-beam-fill" style={{ width: beamPct }} />
+                          </div>
+                          <div className="pg-phv-beam-labels">
+                            <span className={currentStep >= 1 ? "is-on" : ""}>Authorize</span>
+                            <span className={currentStep >= 2 ? "is-on" : ""}>Confirm</span>
+                            <span className={currentStep >= 3 ? "is-on" : ""}>Verify</span>
+                          </div>
+                        </div>
+
+                        <div className="pg-ps-tracker" role="status" aria-live="polite">
+                          <div className={phStepClass(1)}>
+                            <span className="pg-ps-step-ind">{phStepCheck(1)}</span>
+                            <span className="pg-ps-step-text">Preparing secure PH authorization</span>
+                          </div>
+                          <div className={phStepClass(2)}>
+                            <span className="pg-ps-step-ind">{phStepCheck(2)}</span>
+                            <span className="pg-ps-step-text">Confirming transfer in wallet</span>
+                          </div>
+                          <div className={phStepClass(3)}>
+                            <span className="pg-ps-step-ind">{phStepCheck(3)}</span>
+                            <span className="pg-ps-step-text">Verifying transfer on BNB Testnet</span>
+                          </div>
+                        </div>
+
+                        {activeTxHash && (
+                          <a
+                            className="pg-ps-tx-track-link pg-ps-mono"
+                            href={`https://testnet.bscscan.com/tx/${activeTxHash}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >
+                            TX: {shortAddress(activeTxHash)} ↗
+                          </a>
+                        )}
+
+                        {phMessage && <p className="pg-ps-verify-note">{phMessage}</p>}
+                      </section>
                     )}
-                    <div className="pg-modal-line"><span>Network</span><strong>BNB Testnet</strong></div>
-                    {isAutoVerifying ? (
-                      <div className="pg-ph-modal-verifying" role="status">
-                        <span className="pg-ph-spinner" aria-hidden="true" />
-                        <span>Confirming &amp; verifying your transfer automatically…</span>
-                      </div>
-                    ) : (
-                      <div className="pg-modal-actions">
-                        <button type="button" className="pg-secondary-button" onClick={() => setPhSendRequest(null)} disabled={smartAccountBusy}>Cancel</button>
-                        <button type="button" className="pg-gold-button" onClick={confirmBlockchainPHSend} disabled={smartAccountBusy}>
-                          {isBatchMode ? (smartAccountBusy ? "Processing…" : "Send All PH") : (smartAccountBusy ? "Processing…" : "Send 20 USDT")}
-                        </button>
-                      </div>
-                    )}
-                  </HaloShell>
+                  </div>
                 </div>
               );
-            })()}
+            })(), document.querySelector(".pg-shell") || document.body)}
           </>
         )}
 
@@ -4821,24 +5023,127 @@ export default function Dashboard({ user, onLogout }) {
       )}
 
       {/* PH PAYMENT SUCCESS MODAL */}
-      {phPaymentSuccess && (
-        <div className="pg-modal-backdrop" onClick={() => setPhPaymentSuccess(null)}>
-          <HaloShell halo="imperial-dual" className="pg-rn-modal-host" innerClassName="pg-rn-modal-inner pg-rn-modal-center" role="dialog" aria-modal="true" aria-labelledby="pg-ph-payment-success-title" onClick={(e) => e.stopPropagation()}>
-            <div className="pg-success-mark"><Icon name="check" size={34} /></div>
-            <p className="pg-eyebrow" style={{ margin: 0 }}>PH PAYMENT · BNB TESTNET</p>
-            <h2 id="pg-ph-payment-success-title" className="pg-rn-h2">PH Payment Successfully Recorded!</h2>
-            <p className="pg-subheading">{phPaymentSuccess.message}</p>
-            <div className="pg-success-details">
-              <span>PH amount <b>{money(phPaymentSuccess.amount)}</b></span>
-              {Number(phPaymentSuccess.requestCount || 1) > 1 && <span>PH requests completed <b>{phPaymentSuccess.requestCount}</b></span>}
-              <span>Level Income pool <b>{(Number(phPaymentSuccess.requestCount || 1) * 5).toFixed(2)} USDT</b></span>
-              <span>GH eligibility <b>Streak-based</b></span>
+      {phPaymentSuccess && createPortal((() => {
+        const sentCount = Number(phPaymentSuccess.requestCount || 1);
+        const sentTx = String(phPaymentSuccess.txHash || "");
+        const copyPhReceipt = () => {
+          const text = [
+            "PeerGold PH Transfer — Payment Verified",
+            `PH Quantity: ${sentCount} PH${sentCount > 1 ? "s" : ""}`,
+            `Total Value: ${formatUsdtAmount(phPaymentSuccess.amount)} USDT`,
+            ...(sentTx ? [`Transaction: ${sentTx}`] : []),
+            "Network: BNB Testnet"
+          ].join("\n");
+          copyPinField("ph-receipt", text, "Receipt copied to clipboard!");
+        };
+        return (
+          <div className="pg-modal-backdrop pg-pin-purchase-backdrop pg-ps-backdrop" onClick={() => setPhPaymentSuccess(null)}>
+            <div
+              className="pg-ps-modal"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="pg-ph-payment-success-title"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <section className="pg-ps-view">
+                <div className="pg-ps-success-hero">
+                  <div className="pg-ps-check-stage">
+                    <div className="pg-ps-check-aura" />
+                    <div className="pg-ps-check-circle">
+                      <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round">
+                        <polyline className="pg-ps-check-path" points="20 6 9 17 4 12" />
+                      </svg>
+                    </div>
+                    {PIN_SUCCESS_SPARKLES.map((s) => (
+                      <span
+                        key={s.key}
+                        className="pg-ps-sparkle is-burst"
+                        aria-hidden="true"
+                        style={{ background: s.color, "--dx": s.dx, "--dy": s.dy }}
+                      />
+                    ))}
+                  </div>
+                  <div className="pg-ps-eyebrow">PH Transfer · Payment Confirmed</div>
+                  <h2 id="pg-ph-payment-success-title" className="pg-ps-modal-title">PH Sent Successfully!</h2>
+                  <p className="pg-ps-success-sub">{phPaymentSuccess.message}</p>
+                </div>
+
+                <div className="pg-ps-grouped-card">
+                  <div className="pg-ps-gc-row">
+                    <span className="pg-ps-gc-label">{sentCount > 1 ? "Total PH Count" : "PH Quantity"}</span>
+                    <span className="pg-ps-gc-val pg-ps-rcpt-gold pg-ps-tabular">{sentCount} PH{sentCount > 1 ? "s" : ""}</span>
+                  </div>
+                  <div className="pg-ps-gc-row">
+                    <span className="pg-ps-gc-label">Total Sent</span>
+                    <span className="pg-ps-gc-val pg-ps-rcpt-gold pg-ps-tabular">
+                      <UsdtCoinIcon size={15} />
+                      <span>{formatUsdtAmount(phPaymentSuccess.amount)} USDT</span>
+                    </span>
+                  </div>
+                  {sentTx && (
+                    <div className="pg-ps-gc-row">
+                      <span className="pg-ps-gc-label">Transaction</span>
+                      <span className="pg-ps-gc-val">
+                        <span className="pg-ps-mono pg-ps-rcpt-gold pg-ps-ellipsis-text" style={{ fontSize: "12px" }} title={sentTx}>
+                          {shortAddress(sentTx)}
+                        </span>
+                        <button
+                          type="button"
+                          className={`pg-ps-inline-icon-btn ${pinCopiedKey === "ph-tx" ? "is-copied" : ""}`}
+                          title="Copy Transaction Hash"
+                          aria-label="Copy Transaction Hash"
+                          onClick={() => copyPinField("ph-tx", sentTx, "Transaction hash copied!")}
+                        >
+                          {pinCopiedKey === "ph-tx" ? (
+                            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round">
+                              <polyline points="20 6 9 17 4 12" />
+                            </svg>
+                          ) : (
+                            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                              <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+                              <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                            </svg>
+                          )}
+                        </button>
+                        {isBscScanHash(sentTx) && (
+                          <a
+                            className="pg-ps-inline-icon-btn"
+                            href={`https://testnet.bscscan.com/tx/${sentTx}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title="View on BSC Testnet Explorer"
+                            aria-label="View on BSC Testnet Explorer"
+                          >
+                            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                              <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+                              <polyline points="15 3 21 3 21 9" />
+                              <line x1="10" y1="14" x2="21" y2="3" />
+                            </svg>
+                          </a>
+                        )}
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                <div className="pg-ps-verified-pill">
+                  <span className="pg-ps-pulse-dot-green" />
+                  <span>ON-CHAIN PAYMENT VERIFIED · BNB TESTNET</span>
+                </div>
+
+                <div className="pg-ps-success-actions">
+                  <button type="button" className="pg-ps-btn-cancel" onClick={copyPhReceipt}>
+                    {pinCopiedKey === "ph-receipt" ? "Copied!" : "Copy Receipt"}
+                  </button>
+                  <button type="button" className="pg-ps-btn-gold" onClick={() => setPhPaymentSuccess(null)}>
+                    Continue
+                  </button>
+                </div>
+              </section>
             </div>
-            <span className="pg-success-practice-tag">BNB TESTNET · BLOCKCHAIN VERIFIED</span>
-            <button type="button" className="pg-gold-button" onClick={() => setPhPaymentSuccess(null)}>Continue</button>
-          </HaloShell>
-        </div>
-      )}
+          </div>
+        );
+      })(), document.querySelector(".pg-shell") || document.body)}
 
       {/* CHART HOVER TOOLTIP */}
       {chartTip && (
