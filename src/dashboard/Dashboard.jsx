@@ -2671,15 +2671,24 @@ export default function Dashboard({ user, onLogout }) {
                 <div className="pg-streak-seven-track">
                   {Array.from({ length: 7 }, (_, i) => {
                     const event = phStreakData.cycleHistory[phStreakData.cycleHistory.length - 1 - i];
+                    const eventDateSource = event?.completed_at || (event?.cycle_date ? `${String(event.cycle_date).slice(0, 10)}T00:00:00+05:30` : null);
+                    const eventDateObj = eventDateSource ? new Date(eventDateSource) : null;
+                    const eventDateValid = Boolean(eventDateObj && !Number.isNaN(eventDateObj.getTime()));
+                    const shortEventDate = eventDateValid
+                      ? eventDateObj.toLocaleDateString("en-IN", { day: "2-digit", month: "short", timeZone: "Asia/Kolkata" })
+                      : "—";
+                    const fullEventDate = eventDateValid
+                      ? eventDateObj.toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" })
+                      : "";
                     return (
                       <div
                         className={`pg-streak-day ${event ? "is-recorded" : ""}`}
                         key={event?.id || `streak-empty-${i}`}
-                        title={event ? `${new Date(event.created_at).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" })} · ${event.status}` : "No recorded event"}
+                        title={event ? `${fullEventDate ? `${fullEventDate} · ` : ""}${event.status}` : "No recorded event"}
                       >
                         <span className="pg-streak-day-icon"><Icon name={event ? "check" : "minus"} size={14} /></span>
                         <b>{event ? `#${Number(event.successful_cycle_number || 0)}` : "—"}</b>
-                        <small>{event ? new Date(event.created_at).toLocaleDateString("en-IN", { day: "2-digit", month: "short", timeZone: "Asia/Kolkata" }) : "Pending"}</small>
+                        <small>{event ? shortEventDate : "Pending"}</small>
                       </div>
                     );
                   })}

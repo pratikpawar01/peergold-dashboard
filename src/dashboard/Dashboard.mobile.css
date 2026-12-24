@@ -1056,7 +1056,7 @@
     border-top-width: 2px !important;
   }
   .pg-shell.pg-shell .pg-rn-timer-clock { font-size: clamp(1.04rem, 4.2vw, 1.24rem) !important; line-height: 1.12 !important; }
-  .pg-shell.pg-shell .pg-rn-streak-done-text { font-size: clamp(1rem, 4vw, 1.2rem) !important; }
+  .pg-shell.pg-shell .pg-rn-streak-done-text { font-size: clamp(0.95rem, 3.6vw, 1.12rem) !important; white-space: nowrap !important; }
   .pg-shell.pg-shell .pg-rn-timer-card .pg-eyebrow { font-size: 0.64rem !important; letter-spacing: 0.08em !important; }
   .pg-shell.pg-shell .pg-rn-timer-notice,
   .pg-shell.pg-shell .pg-rn-timer-card small { font-size: 0.67rem !important; line-height: 1.28 !important; }
