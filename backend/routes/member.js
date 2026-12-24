@@ -905,9 +905,12 @@ router.get('/activity', async (req, res, next) => {
           CASE WHEN metadata->>'streakCycleStart' IS NOT NULL THEN (metadata->>'streakCycleStart')::timestamptz + INTERVAL '48 hours' ELSE ph_payment_deadline_at END AS streak_grace_deadline_at
         FROM ph_requests WHERE member_id=$1::uuid ORDER BY created_at DESC LIMIT 100`, [memberId]);
       gh = await db.query(`SELECT g.id,g.requested_amount,g.unmatched_balance,g.status,g.created_at,g.eligible_at,g.gh_type,g.source_ph_id,g.source_installment,g.metadata,
+          sp.payment_sent_at AS source_ph_completed_at,
           COALESCE(linked.gh_user_id,'') AS gh_user_id, COALESCE(linked.gh_username,'') AS gh_username,
           COALESCE(linked.gh_wallet_address,'') AS gh_wallet_address,
+          COALESCE(linked.payments,'[]'::jsonb) AS payments,
           linked.completed_at,linked.assignment_expires_at,linked.payment_submitted,
+          linked.has_match,
           CASE
             WHEN g.status='COMPLETED' THEN 'COMPLETED'
             WHEN NOW() < g.eligible_at THEN 'UPCOMING'
@@ -916,6 +919,7 @@ router.get('/activity', async (req, res, next) => {
             ELSE 'DUE'
           END AS activity_status
         FROM gh_requests g
+        LEFT JOIN ph_requests sp ON sp.id=g.source_ph_id
         LEFT JOIN LATERAL (
           SELECT
             STRING_AGG(DISTINCT COALESCE(NULLIF(m.user_code,''),NULLIF(m.referral_code,''),l.sender_id::text), ', ' ORDER BY COALESCE(NULLIF(m.user_code,''),NULLIF(m.referral_code,''),l.sender_id::text)) AS gh_user_id,
@@ -925,7 +929,23 @@ router.get('/activity', async (req, res, next) => {
             MIN(l.expires_at) FILTER (WHERE l.status IN ('PENDING','SLIP_UPLOADED') AND p.payment_tx_hash IS NULL AND p.payment_sent_at IS NULL) AS assignment_expires_at,
             BOOL_AND(p.payment_tx_hash IS NOT NULL OR p.payment_sent_at IS NOT NULL)
               FILTER (WHERE l.status IN ('PENDING','SLIP_UPLOADED')) AS payment_submitted,
-            MAX(p.payment_sent_at) FILTER (WHERE p.payment_sent_at IS NOT NULL) AS completed_at
+            MAX(p.payment_sent_at) FILTER (WHERE p.payment_sent_at IS NOT NULL) AS completed_at,
+            COALESCE(
+              jsonb_agg(
+                jsonb_build_object(
+                  'linkId', l.id,
+                  'phUserId', COALESCE(NULLIF(m.user_code,''),NULLIF(m.referral_code,''),l.sender_id::text),
+                  'phUsername', COALESCE(NULLIF(m.full_name,''),'Member'),
+                  'phWallet', COALESCE(NULLIF(m.verified_wallet_address,''),NULLIF(m.wallet_address,''),''),
+                  'amount', l.amount,
+                  'linkStatus', l.status,
+                  'ghStatus', g.status,
+                  'receivedAt', COALESCE(NULLIF(g.metadata->>'receiverConfirmedAt',''), p.payment_sent_at::text),
+                  'txHash', COALESCE(NULLIF(p.payment_tx_hash,''),NULLIF(g.metadata->>'transactionHash',''),NULLIF(g.metadata->>'txHash',''),'')
+                ) ORDER BY l.created_at ASC
+              ) FILTER (WHERE l.id IS NOT NULL),
+              '[]'::jsonb
+            ) AS payments
           FROM help_links l
           LEFT JOIN members m ON m.id=l.sender_id
           LEFT JOIN ph_requests p ON p.id=l.ph_id
@@ -1016,29 +1036,138 @@ router.get('/activity', async (req, res, next) => {
       workingIncomeGroups.set(groupId,group);
     }
     const workingIncomeGhRows=[...workingIncomeGroups.values()];
-    const ghActivity = timeBasedGhRows.filter(row => row.status !== 'COMPLETED' && row.status !== 'CANCELLED').map(row => ({
-      id: row.id,
-      masterGhId: row.metadata?.masterGhId || row.metadata?.memberRequestId || row.id,
-      phId: row.source_ph_id || '—', sequence: Number(row.source_installment || 0),
-      streakBased: row.metadata?.source === 'PH_STREAK',
-      sourceStreakNumber: Number(row.metadata?.sourceStreakNumber || 0),
-      releasedAtStreak: Number(row.metadata?.releasedAtStreak || 0),
-      amount: Number(row.requested_amount || 0), ghUserId: new Date(row.eligible_at).getTime() <= Date.now() ? (row.gh_user_id || '') : '', ghUsername: new Date(row.eligible_at).getTime() <= Date.now() ? (row.gh_username || '') : '', ghWallet: new Date(row.eligible_at).getTime() <= Date.now() ? (row.gh_wallet_address || '') : '',
-      dueAt: row.eligible_at, deadlineAt: new Date(new Date(row.eligible_at).getTime() + platformSettings.ghDueHours*60*60*1000).toISOString(),
-      assignmentExpiresAt: row.assignment_expires_at || null,
-      paymentSubmitted: Boolean(row.payment_submitted),
-      status: row.activity_status
-    }));
-    const ghHistory = timeBasedGhRows.filter(row => row.status === 'COMPLETED').map(row => ({
-      id: row.id,
-      masterGhId: row.metadata?.masterGhId || row.metadata?.memberRequestId || row.id,
-      phId: row.source_ph_id || '—', sequence: Number(row.source_installment || 0),
-      streakBased: row.metadata?.source === 'PH_STREAK',
-      sourceStreakNumber: Number(row.metadata?.sourceStreakNumber || 0),
-      releasedAtStreak: Number(row.metadata?.releasedAtStreak || 0),
-      amount: Number(row.requested_amount || 0), ghUserId: row.gh_user_id || '', ghUsername: row.gh_username || '', ghWallet: row.gh_wallet_address || '',
-      completedAt: row.metadata?.receiverConfirmedAt || row.completed_at || row.metadata?.simulatedCompletedAt || null
-    }));
+    // Group streak PH child GH rows (typically 3 x 10 USDT) into ONE logical
+    // Master GH card for members so they never see duplicate cards or GHO IDs.
+    const masterGhGroups = new Map();
+    for (const row of timeBasedGhRows) {
+      if (row.status === 'CANCELLED') continue;
+      const masterGhId = String(row.metadata?.masterGhId || row.metadata?.memberRequestId || row.id);
+      const groupKey = row.source_ph_id ? `${masterGhId}:${row.source_ph_id}` : masterGhId;
+      let group = masterGhGroups.get(groupKey);
+      if (!group) {
+        group = {
+          id: masterGhId,
+          masterGhId,
+          phId: row.source_ph_id || '—',
+          phCompletedAt: row.source_ph_completed_at || null,
+          streakBased: row.metadata?.source === 'PH_STREAK',
+          sourceStreakNumber: Number(row.metadata?.sourceStreakNumber || 0),
+          releasedAtStreak: Number(row.metadata?.releasedAtStreak || 0),
+          amount: 0,
+          unmatchedAmount: 0,
+          childCount: 0,
+          completedCount: 0,
+          matchedCount: 0,
+          createdAt: row.created_at,
+          dueAt: row.eligible_at,
+          completedAt: null,
+          paymentSubmitted: false,
+          rawPayments: [],
+          confirmableGhIds: []
+        };
+        masterGhGroups.set(groupKey, group);
+      }
+      group.amount += Number(row.requested_amount || 0);
+      group.unmatchedAmount += Number(row.unmatched_balance || 0);
+      group.childCount += 1;
+      if (row.source_ph_completed_at && !group.phCompletedAt) group.phCompletedAt = row.source_ph_completed_at;
+      if (Number(row.metadata?.sourceStreakNumber || 0) && !group.sourceStreakNumber) {
+        group.sourceStreakNumber = Number(row.metadata.sourceStreakNumber);
+      }
+      const isRowCompleted = row.status === 'COMPLETED';
+      const rowPayments = Array.isArray(row.payments) ? row.payments : [];
+      const isRowMatched = Boolean(row.has_match || rowPayments.length > 0 || row.status === 'MATCHED' || isRowCompleted);
+      if (isRowCompleted) group.completedCount += 1;
+      if (isRowMatched) group.matchedCount += 1;
+      if (row.payment_submitted) group.paymentSubmitted = true;
+      if (row.activity_status === 'MATCHED' && Number(row.unmatched_balance || 0) <= 0 && new Date(row.eligible_at).getTime() <= Date.now()) {
+        group.confirmableGhIds.push({ ghId: row.id, amount: Number(row.requested_amount || 0) });
+      }
+      const rowCompletedAt = row.metadata?.receiverConfirmedAt || row.completed_at || row.metadata?.simulatedCompletedAt || null;
+      if (rowCompletedAt && (!group.completedAt || new Date(rowCompletedAt) > new Date(group.completedAt))) {
+        group.completedAt = rowCompletedAt;
+      }
+      for (const p of rowPayments) {
+        group.rawPayments.push({
+          ...p,
+          confirmGhId: (!isRowCompleted && row.activity_status === 'MATCHED' && Number(row.unmatched_balance || 0) <= 0 && new Date(row.eligible_at).getTime() <= Date.now()) ? row.id : null
+        });
+      }
+    }
+
+    const groupedGhRecords = [...masterGhGroups.values()].map((group) => {
+      // Combine split links sent by the exact same PH sender in the exact same
+      // transaction hash (e.g., one 20 USDT transfer split across two 10 USDT rows).
+      const paymentMap = new Map();
+      for (const p of group.rawPayments) {
+        const tx = String(p.txHash || '').trim();
+        const key = tx ? `${p.phUserId}|${tx.toLowerCase()}` : `${p.phUserId}|link:${p.linkId}`;
+        const existing = paymentMap.get(key);
+        if (!existing) {
+          paymentMap.set(key, {
+            phUserId: p.phUserId || '—',
+            phUsername: p.phUsername || 'Member',
+            phWallet: p.phWallet || '',
+            amount: Number(p.amount || 0),
+            receivedAt: p.receivedAt || null,
+            txHash: tx,
+            status: p.ghStatus === 'COMPLETED' ? 'COMPLETED' : (tx ? 'SUBMITTED' : 'MATCHED'),
+            confirmGhIds: p.confirmGhId ? [p.confirmGhId] : []
+          });
+        } else {
+          existing.amount += Number(p.amount || 0);
+          if (p.receivedAt && (!existing.receivedAt || new Date(p.receivedAt) > new Date(existing.receivedAt))) {
+            existing.receivedAt = p.receivedAt;
+          }
+          if (p.ghStatus !== 'COMPLETED') existing.status = tx ? 'SUBMITTED' : 'MATCHED';
+          if (p.confirmGhId && !existing.confirmGhIds.includes(p.confirmGhId)) {
+            existing.confirmGhIds.push(p.confirmGhId);
+          }
+        }
+      }
+      const payments = [...paymentMap.values()];
+      const allCompleted = group.childCount > 0 && group.completedCount >= group.childCount;
+      const anyMatched = group.matchedCount > 0;
+      const status = allCompleted ? 'COMPLETED' : (anyMatched ? (group.completedCount > 0 ? 'PARTIAL' : 'MATCHED') : 'PENDING');
+      const assignLabel = allCompleted
+        ? 'Completed'
+        : group.matchedCount === group.childCount && group.childCount > 0
+          ? 'Matched'
+          : group.matchedCount > 0
+            ? `Matched (${group.matchedCount}/${group.childCount})`
+            : 'Waiting';
+      const receivedAt = payments.reduce((latest, p) => {
+        if (!p.receivedAt) return latest;
+        if (!latest || new Date(p.receivedAt) > new Date(latest)) return p.receivedAt;
+        return latest;
+      }, group.completedAt);
+      return {
+        id: group.id,
+        masterGhId: group.masterGhId,
+        phId: group.phId,
+        phCompletedAt: group.phCompletedAt,
+        streakBased: group.streakBased,
+        sourceStreakNumber: group.sourceStreakNumber,
+        releasedAtStreak: group.releasedAtStreak,
+        amount: Number(group.amount.toFixed(2)),
+        unmatchedAmount: Number(group.unmatchedAmount.toFixed(2)),
+        childCount: group.childCount,
+        completedCount: group.completedCount,
+        matchedCount: group.matchedCount,
+        assignLabel,
+        dueAt: group.dueAt,
+        createdAt: group.createdAt,
+        completedAt: allCompleted ? receivedAt : null,
+        receivedAt: receivedAt || null,
+        paymentSubmitted: group.paymentSubmitted,
+        status,
+        payments,
+        confirmableGhIds: group.confirmableGhIds
+      };
+    });
+
+    const ghActivity = groupedGhRecords.filter(row => row.status !== 'COMPLETED');
+    const ghHistory = groupedGhRecords.filter(row => row.status === 'COMPLETED');
     res.json({
       success:true,
       pins:pins.rows,

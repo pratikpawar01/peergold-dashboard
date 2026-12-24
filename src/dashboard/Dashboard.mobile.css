@@ -1110,4 +1110,45 @@ html body button.pg-streak-info-btn:not(#_) {
   padding: 0 !important;
   border-radius: 50% !important;
 }
+
+@media (max-width: 768px) {
+  .pg-shell .pg-ghr-shell {
+    padding: 12px !important;
+    border-radius: 14px !important;
+    gap: 12px !important;
+  }
+  .pg-shell .pg-ghr-head {
+    align-items: flex-start !important;
+  }
+  .pg-shell .pg-ghr-title {
+    font-size: 1.08rem !important;
+  }
+  .pg-shell .pg-ghr-sub {
+    font-size: 0.72rem !important;
+  }
+  .pg-shell .pg-ghr-tabs {
+    width: 100%;
+    justify-content: center;
+  }
+  .pg-shell .pg-ghr-tabs button {
+    flex: 1;
+    padding: 7px 10px !important;
+    font-size: 0.74rem !important;
+  }
+  .pg-shell .pg-ghr-scroll {
+    margin: 0 -2px;
+    padding: 0 2px 6px;
+  }
+  .pg-shell .pg-ghr-modal {
+    padding: 14px !important;
+    border-radius: 14px !important;
+  }
+  .pg-shell .pg-ghr-modal-foot {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .pg-shell .pg-ghr-modal-foot .pg-ghr-view-btn {
+    width: 100%;
+  }
+}
  

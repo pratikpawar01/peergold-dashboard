@@ -251,6 +251,14 @@ const isExplicitWalletRejection = (error) => {
       /user rejected|user denied|rejected the request|request rejected/i.test(message);
   });
 };
+const formatDateTimeNoTz = (value) => {
+  if (!value) return "—";
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return "—";
+  const datePart = d.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
+  const timePart = d.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: true, timeZone: "Asia/Kolkata" });
+  return `${datePart}, ${timePart}`;
+};
 const formatPHDate = (value) => value
   ? new Date(value).toLocaleString("en-IN", {
       timeZone: "Asia/Kolkata",
@@ -560,6 +568,9 @@ export default function Dashboard({ user, onLogout }) {
   const [ghHistory, setGhHistory] = useState([]);
   const [totalProfitUsdt, setTotalProfitUsdt] = useState(0);
   const [ghView, setGhView] = useState("Active");
+  const [ghDetailsRow, setGhDetailsRow] = useState(null);
+  const [ghDetailsBusy, setGhDetailsBusy] = useState(false);
+  const [ghTxCopied, setGhTxCopied] = useState("");
   const [ghQuantity, setGhQuantity] = useState(1);
   const [ghMessage, setGhMessage] = useState("");
   const [phSendRequest, setPhSendRequest] = useState(null);
@@ -2176,14 +2187,24 @@ export default function Dashboard({ user, onLogout }) {
     }
   };
 
-  const confirmGHReceived = async (ghId) => {
+  const confirmGHReceived = async (ghIds) => {
+    const ids = (Array.isArray(ghIds) ? ghIds : [ghIds]).filter(Boolean);
+    if (!ids.length) return;
+    setGhDetailsBusy(true);
     try {
-      const result = await apiRequest(`/member/gh-requests/${encodeURIComponent(ghId)}/received`, { method: "POST", body: JSON.stringify({}) });
-      setGhMessage(result.message || "GH receipt confirmed.");
+      let lastMessage = "GH receipt confirmed.";
+      for (const ghId of ids) {
+        const result = await apiRequest(`/member/gh-requests/${encodeURIComponent(ghId)}/received`, { method: "POST", body: JSON.stringify({}) });
+        if (result?.message) lastMessage = result.message;
+      }
+      setGhMessage(lastMessage);
       showToast("GH receipt confirmed!");
-      await loadMemberActivity();
+      setGhDetailsRow(null);
+      await loadMemberActivity(true);
     } catch (error) {
       setGhMessage(error.message);
+    } finally {
+      setGhDetailsBusy(false);
     }
   };
 
@@ -3717,137 +3738,313 @@ export default function Dashboard({ user, onLogout }) {
               </div>
             </div>
 
-            <div className="between">
-              <div>
-                <h3 className="pg-rn-h3">GH records</h3>
-                <p className="pg-subheading">GH eligibility follows successful streak completion and the recorded receiving window.</p>
-              </div>
-              <div className="pg-gh-tabs seg" role="tablist" aria-label="GH activity views">
-                <button type="button" role="tab" aria-selected={ghView === "Active"} className={ghView === "Active" ? "is-active" : ""} onClick={() => setGhView("Active")}>
-                  Active <b>{ghActivity.length}</b>
-                </button>
-                <button type="button" role="tab" aria-selected={ghView === "History"} className={ghView === "History" ? "is-active" : ""} onClick={() => setGhView("History")}>
-                  History <b>{ghHistory.length}</b>
-                </button>
-              </div>
-            </div>
-
-            {ghView === "Active" ? (
-              <div className="pg-rn-stack" style={{ gap: 12 }}>
-                {ghActivity.length ? pagedGhActivity.map((row, index) => {
-                  const now = istNow.getTime();
-                  const due = row.dueAt ? new Date(row.dueAt).getTime() : null;
-                  const deadline = row.deadlineAt ? new Date(row.deadlineAt).getTime() : null;
-                  const timer = (target) => {
-                    if (!target || !Number.isFinite(target)) return "—";
-                    const ms = Math.max(0, target - now);
-                    const d = Math.floor(ms / 86400000);
-                    const h = Math.floor((ms % 86400000) / 3600000);
-                    const m = Math.floor((ms % 3600000) / 60000);
-                    return d ? `${d}d ${h}h ${m}m` : `${h}h ${m}m`;
-                  };
-                  const status = String(row.status || "UPCOMING").toUpperCase();
-                  const dueLabel = status === "UPCOMING" ? timer(due) : status === "OVERDUE" ? "Overdue" : "Due now";
-                  const actionLabel = status === "MATCHED" || status === "DUE" ? timer(deadline || (due ? due + 86400000 : null)) : status === "OVERDUE" ? "Window expired" : "Starts when due";
-                  return (
-                    <article className="inset-panel pg-gh-record-rn" key={row.id || `${row.phId}-${row.sequence}`}>
-                      <div className="between">
-                        <div className="row" style={{ gap: 12 }}>
-                          <span className="badge b-ind mono">{String((ghActivePage - 1) * PAGE_SIZE + index + 1).padStart(2, "0")}</span>
-                          <div>
-                            <p className="pg-eyebrow" style={{ margin: 0 }}>
-                              {row.streakBased ? `GH for streak #${row.sourceStreakNumber || "—"}` : (Number(row.sequence || ((index % 2) + 1)) === 1 ? "Legacy 1st GH" : "Legacy 2nd GH")}
-                            </p>
-                            <div className="mono" style={{ fontWeight: 800 }}>GH ID: {row.masterGhId || row.phId || "Pending"}</div>
-                            <small className="mono" style={{ color: "var(--text-muted)" }}>Source PH: {row.phId || "—"}</small>
-                          </div>
-                        </div>
-                        <span className={`pg-gh-status-pill status-${status.toLowerCase()}`}>{status.replaceAll("_", " ")}</span>
-                      </div>
-
-                      {status !== "UPCOMING" && (
-                        <div className="pg-rn-grid-3">
-                          <div><p className="pg-eyebrow">PH USER ID</p><div className="mono">{row.ghUserId || "Awaiting PH sender"}</div></div>
-                          <div><p className="pg-eyebrow">PH USERNAME</p><div>{row.ghUsername || "Not assigned yet"}</div></div>
-                          {row.ghWallet && <div><p className="pg-eyebrow">PH WALLET ADDRESS</p><div className="mono" style={{ wordBreak: "break-all" }}>{shortAddress(row.ghWallet)}</div></div>}
-                        </div>
-                      )}
-
-                      <div className="pg-rn-grid-2">
-                        <div className="inset-panel pg-gh-countdown-indigo">
-                          <p className="pg-eyebrow"><Icon name="calendar-clock" size={13} /> 12–24 HOUR RECEIVING WINDOW</p>
-                          <div className="mono" style={{ fontSize: "1.15rem", fontWeight: 800 }}>{dueLabel}</div>
-                          <small style={{ color: "var(--text-muted)" }}>{status === "UPCOMING" ? "Time until this GH is due" : "Scheduled release"}</small>
-                        </div>
-                        <div className="inset-panel pg-gh-countdown-saffron">
-                          <p className="pg-eyebrow"><Icon name="timer" size={13} /> {ghDueHours}-HOUR ACTION WINDOW</p>
-                          <div className="mono" style={{ fontSize: "1.15rem", fontWeight: 800, color: "#FFBA2B" }}>{actionLabel}</div>
-                          <small style={{ color: "var(--text-muted)" }}>
-                            {status === "MATCHED" || status === "DUE" ? `${ghDueHours}-hour confirmation window after GH eligibility` : status === "OVERDUE" ? `${ghDueHours}-hour window has ended` : "Begins when GH becomes due"}
-                          </small>
-                        </div>
-                        {status === "MATCHED" && row.paymentSubmitted && (
-                          <div className="inset-panel" style={{ borderColor: "rgba(52, 211, 153, 0.35)" }}>
-                            <p className="pg-eyebrow">BLOCKCHAIN PAYMENT RECONCILIATION</p>
-                            <div className="mono" style={{ fontSize: "1rem", fontWeight: 800, color: "#34D399" }}>Assignment held</div>
-                            <small style={{ color: "var(--text-muted)" }}>A PH payment has been submitted. The GH link is preserved until its blockchain status is reconciled.</small>
-                          </div>
-                        )}
-                        {status === "MATCHED" && !row.paymentSubmitted && row.assignmentExpiresAt && (
-                          <div className="inset-panel" style={{ borderColor: "rgba(255, 90, 102, 0.35)" }}>
-                            <p className="pg-eyebrow"><Icon name="timer" size={13} /> 24-HOUR GH ASSIGNMENT VALIDITY</p>
-                            <div className="mono" style={{ fontSize: "1.15rem", fontWeight: 800, color: "#FF5A66" }}>{timer(new Date(row.assignmentExpiresAt).getTime())}</div>
-                            <small style={{ color: "var(--text-muted)" }}>Time left for this assigned PH/GH link. If it expires, the GH request is re-queued for a new PH assignment.</small>
-                          </div>
-                        )}
-                      </div>
-
-                      {status === "MATCHED" && (
-                        <button type="button" className="pg-gold-button" style={{ width: "fit-content" }} onClick={() => confirmGHReceived(row.id)}>
-                          Confirm GH Received · {money(row.amount)}
-                        </button>
-                      )}
-                    </article>
-                  );
-                }) : (
-                  <div className="pg-gh-empty-state">
-                    <span><Icon name="calendar-check" size={24} /></span>
-                    <strong>No active GH schedules</strong>
-                    <p>Your streak-linked GH entitlement will appear here after the required successful PH streak is completed.</p>
+            <div className="pg-ghr-shell">
+              <div className="pg-ghr-head">
+                <div className="pg-ghr-head-left">
+                  <span className="pg-ghr-head-icon" aria-hidden="true">
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <polygon points="12 2 2 7 12 12 22 7 12 2" />
+                      <polyline points="2 12 12 17 22 12" />
+                      <polyline points="2 17 12 22 22 17" />
+                    </svg>
+                  </span>
+                  <div>
+                    <h3 className="pg-ghr-title">GH Records</h3>
+                    <p className="pg-ghr-sub">Track GH for streak, assign, amount, received date and status.</p>
                   </div>
-                )}
-                <Pagination page={ghActivePage} total={ghActivity.length} onChange={setGhActivePage} />
+                </div>
+                <div className="pg-ghr-tabs" role="tablist" aria-label="GH activity views">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={ghView === "Active"}
+                    className={ghView === "Active" ? "is-active" : ""}
+                    onClick={() => { setGhView("Active"); setGhActivePage(1); }}
+                  >
+                    Active ({ghActivity.length})
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={ghView === "History"}
+                    className={ghView === "History" ? "is-active" : ""}
+                    onClick={() => { setGhView("History"); setGhHistoryPage(1); }}
+                  >
+                    History{ghHistory.length ? ` (${ghHistory.length})` : ""}
+                  </button>
+                </div>
               </div>
-            ) : (
-              <div className="pg-rn-stack" style={{ gap: 12 }}>
-                {ghHistory.length ? pagedGhHistory.map((row, index) => (
-                  <article className="inset-panel pg-gh-history-card-rn" key={row.id || index}>
-                    <div className="row" style={{ gap: 12 }}>
-                      <span className="pg-streak-day-icon" style={{ background: "rgba(16,185,129,0.2)", color: "#34D399" }}>
-                        <Icon name="check" size={15} />
-                      </span>
-                      <div>
-                        <strong className="mono">
-                          {row.masterGhId ? `${row.masterGhId} · ` : ""}{row.phId || "PH record"} · {row.streakBased ? `STREAK ${row.sourceStreakNumber || "—"}` : `LEGACY GH ${row.sequence || "—"}`}
-                        </strong>
-                        <div style={{ fontSize: "0.78rem", color: "var(--text-sub)" }}>
-                          PH: {row.ghUserId || "—"} · {row.ghUsername || "Member"}
-                          {row.ghWallet ? ` · ${shortAddress(row.ghWallet)}` : ""} · Received {formatPHDate(row.completedAt)}
-                        </div>
+
+              {(() => {
+                const isActiveTab = ghView === "Active";
+                const list = isActiveTab ? ghActivity : ghHistory;
+                const pagedList = isActiveTab ? pagedGhActivity : pagedGhHistory;
+                const currentPage = isActiveTab ? ghActivePage : ghHistoryPage;
+                const setCurrentPage = isActiveTab ? setGhActivePage : setGhHistoryPage;
+
+                if (!list.length) {
+                  return (
+                    <div className="pg-gh-empty-state">
+                      <span><Icon name={isActiveTab ? "calendar-check" : "history"} size={24} /></span>
+                      <strong>{isActiveTab ? "No active GH schedules" : "No completed GH yet"}</strong>
+                      <p>
+                        {isActiveTab
+                          ? "Your streak-linked GH entitlement will appear here after the required successful PH streak is completed."
+                          : "Completed GH records will move here once all payments for a streak PH are received."}
+                      </p>
+                    </div>
+                  );
+                }
+
+                return (
+                  <>
+                    <div className="pg-ghr-scroll">
+                      <div className="pg-ghr-list">
+                        {pagedList.map((row, index) => {
+                          const serial = String((currentPage - 1) * PAGE_SIZE + index + 1).padStart(2, "0");
+                          const statusKey = String(row.status || "PENDING").toUpperCase();
+                          const isCompleted = statusKey === "COMPLETED";
+                          const isMatched = statusKey === "MATCHED" || statusKey === "PARTIAL";
+                          const statusClass = isCompleted ? "is-completed" : isMatched ? "is-matched" : "is-pending";
+                          const statusLabel = isCompleted ? "Completed" : statusKey === "PARTIAL" ? "Partial" : statusKey === "MATCHED" ? "Matched" : "Pending";
+                          const displayGhId = row.masterGhId || row.id || "—";
+                          const displayPhId = row.phId || "—";
+                          const receivedDisplay = formatDateTimeNoTz(isCompleted ? (row.completedAt || row.receivedAt) : row.receivedAt);
+                          const phDoneDisplay = row.phCompletedAt ? formatDateTimeNoTz(row.phCompletedAt) : "";
+                          return (
+                            <article className={`pg-ghr-card ${statusClass}`} key={`${row.id}-${row.phId}-${index}`}>
+                              <span className="pg-ghr-num mono">{serial}</span>
+
+                              <div className="pg-ghr-panel">
+                                <div className="pg-ghr-row-top">
+                                  <div className="pg-ghr-cell pg-ghr-streak-cell">
+                                    <span className="pg-ghr-flame" aria-hidden="true"><FlameIcon size={17} /></span>
+                                    <strong>{row.streakBased ? `GH for Streak #${row.sourceStreakNumber || "—"}` : "GH Record"}</strong>
+                                  </div>
+
+                                  <div className="pg-ghr-vdiv" aria-hidden="true" />
+
+                                  <div className="pg-ghr-cell pg-ghr-ph-cell">
+                                    <svg className="pg-ghr-ic pg-ghr-ic-gold" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                                      <polyline points="14 2 14 8 20 8" />
+                                      <line x1="8" y1="13" x2="16" y2="13" />
+                                      <line x1="8" y1="17" x2="13" y2="17" />
+                                    </svg>
+                                    <div className="pg-ghr-ph-stack">
+                                      <span className="pg-ghr-ph-id mono">{displayPhId}</span>
+                                      {phDoneDisplay && <small className="pg-ghr-ph-date">{phDoneDisplay}</small>}
+                                    </div>
+                                  </div>
+
+                                  <div className="pg-ghr-vdiv" aria-hidden="true" />
+
+                                  <div className="pg-ghr-cell pg-ghr-ghid-cell">
+                                    <svg className="pg-ghr-ic pg-ghr-ic-cyan" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                      <polygon points="12 2 2 7 12 12 22 7 12 2" />
+                                      <polyline points="2 12 12 17 22 12" />
+                                      <polyline points="2 17 12 22 22 17" />
+                                    </svg>
+                                    <span className="pg-ghr-gh-id mono">{displayGhId}</span>
+                                  </div>
+
+                                  <div className="pg-ghr-vdiv" aria-hidden="true" />
+
+                                  <div className="pg-ghr-cell pg-ghr-status-cell">
+                                    <span className={`pg-ghr-status ${statusClass}`}>
+                                      {isCompleted ? (
+                                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round">
+                                          <circle cx="12" cy="12" r="10" />
+                                          <polyline points="8.5 12.5 11 15 16 9.5" />
+                                        </svg>
+                                      ) : (
+                                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                                          <circle cx="12" cy="12" r="10" />
+                                          <polyline points="12 6 12 12 16 14" />
+                                        </svg>
+                                      )}
+                                      <span>{statusLabel}</span>
+                                    </span>
+                                  </div>
+                                </div>
+
+                                <div className="pg-ghr-hdiv" aria-hidden="true" />
+
+                                <div className="pg-ghr-row-bottom">
+                                  <div className="pg-ghr-metric">
+                                    <svg className="pg-ghr-ic pg-ghr-ic-violet" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                                      <circle cx="12" cy="8" r="4" />
+                                      <path d="M5 20a7 7 0 0 1 14 0" />
+                                    </svg>
+                                    <div>
+                                      <small>GH Assign</small>
+                                      <strong>{row.assignLabel || (isCompleted ? "Completed" : "Waiting")}</strong>
+                                    </div>
+                                  </div>
+
+                                  <div className="pg-ghr-vdiv" aria-hidden="true" />
+
+                                  <div className="pg-ghr-metric">
+                                    <svg className="pg-ghr-ic pg-ghr-ic-white" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                                      <ellipse cx="12" cy="5" rx="8" ry="3" />
+                                      <path d="M4 5v6c0 1.66 3.58 3 8 3s8-1.34 8-3V5" />
+                                      <path d="M4 11v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6" />
+                                    </svg>
+                                    <div>
+                                      <small>GH Amount</small>
+                                      <strong className="mono pg-ghr-amount">{Number(row.amount || 0).toFixed(2)} USDT</strong>
+                                    </div>
+                                  </div>
+
+                                  <div className="pg-ghr-vdiv" aria-hidden="true" />
+
+                                  <div className="pg-ghr-metric">
+                                    <svg className="pg-ghr-ic pg-ghr-ic-violet" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                                      <rect x="3" y="4" width="18" height="18" rx="3" />
+                                      <line x1="16" y1="2" x2="16" y2="6" />
+                                      <line x1="8" y1="2" x2="8" y2="6" />
+                                      <line x1="3" y1="10" x2="21" y2="10" />
+                                    </svg>
+                                    <div>
+                                      <small>Received Date</small>
+                                      <strong className="pg-ghr-date">{receivedDisplay}</strong>
+                                    </div>
+                                  </div>
+                                </div>
+                              </div>
+
+                              <button
+                                type="button"
+                                className="pg-ghr-view-btn"
+                                onClick={() => setGhDetailsRow(row)}
+                              >
+                                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                                  <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" />
+                                  <circle cx="12" cy="12" r="3" />
+                                </svg>
+                                <span>View Details</span>
+                              </button>
+                            </article>
+                          );
+                        })}
                       </div>
                     </div>
-                    <span className="pg-gh-status-pill status-completed">COMPLETED</span>
-                  </article>
-                )) : (
-                  <div className="pg-gh-empty-state">
-                    <span><Icon name="history" size={24} /></span>
-                    <strong>No completed GH yet</strong>
-                    <p>Completed GH records will be listed here with their matching member details.</p>
+                    <Pagination page={currentPage} total={list.length} onChange={setCurrentPage} />
+                  </>
+                );
+              })()}
+            </div>
+
+            {ghDetailsRow && createPortal((() => {
+              const payments = Array.isArray(ghDetailsRow.payments) ? ghDetailsRow.payments : [];
+              const copyHash = async (hash) => {
+                try {
+                  await navigator.clipboard.writeText(hash);
+                  setGhTxCopied(hash);
+                  showToast("Transaction hash copied!");
+                  window.setTimeout(() => setGhTxCopied(""), 1800);
+                } catch { /* ignore */ }
+              };
+              const isCompleted = String(ghDetailsRow.status || "").toUpperCase() === "COMPLETED";
+              return (
+                <div className="pg-ghr-modal-backdrop" onClick={() => { if (!ghDetailsBusy) setGhDetailsRow(null); }}>
+                  <div className="pg-ghr-modal" role="dialog" aria-modal="true" aria-labelledby="pg-ghr-modal-title" onClick={(e) => e.stopPropagation()}>
+                    <div className="pg-ghr-modal-head">
+                      <div>
+                        <div className="pg-ghr-modal-title-row">
+                          <FlameIcon size={19} />
+                          <h3 id="pg-ghr-modal-title">{ghDetailsRow.streakBased ? `GH for Streak #${ghDetailsRow.sourceStreakNumber || "—"}` : "GH Payment Details"}</h3>
+                        </div>
+                        <div className="pg-ghr-modal-meta mono">
+                          <span>PH: <b>{ghDetailsRow.phId || "—"}</b></span>
+                          <span>GH: <b>{ghDetailsRow.masterGhId || ghDetailsRow.id || "—"}</b></span>
+                          <span>Total: <b className="pg-ghr-amount">{Number(ghDetailsRow.amount || 0).toFixed(2)} USDT</b></span>
+                        </div>
+                      </div>
+                      <button type="button" className="pg-ghr-modal-close" aria-label="Close details" onClick={() => setGhDetailsRow(null)} disabled={ghDetailsBusy}>
+                        <Icon name="close" size={16} />
+                      </button>
+                    </div>
+
+                    <div className="pg-ghr-table-scroll">
+                      <table className="pg-ghr-table">
+                        <thead>
+                          <tr>
+                            <th>PH User ID</th>
+                            <th>Amount</th>
+                            <th>Date &amp; Time Received</th>
+                            <th>Transaction Hash</th>
+                            <th>Status</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {payments.length ? payments.map((p, idx) => {
+                            const hasHash = isBscScanHash(p.txHash);
+                            const pStatus = String(p.status || "MATCHED").toUpperCase();
+                            const canConfirm = Array.isArray(p.confirmGhIds) && p.confirmGhIds.length > 0 && !isCompleted;
+                            return (
+                              <tr key={`${p.phUserId}-${p.txHash || idx}`}>
+                                <td className="mono">{p.phUserId || "—"}</td>
+                                <td className="mono pg-ghr-amount">{Number(p.amount || 0).toFixed(2)} USDT</td>
+                                <td>{formatDateTimeNoTz(p.receivedAt)}</td>
+                                <td className="mono">
+                                  {hasHash ? (
+                                    <span className="pg-ghr-hash-wrap">
+                                      <a href={`https://testnet.bscscan.com/tx/${p.txHash}`} target="_blank" rel="noopener noreferrer">
+                                        {shortWalletValue(p.txHash)}
+                                      </a>
+                                      <button type="button" className="pg-ghr-copy-btn" onClick={() => copyHash(p.txHash)} aria-label="Copy transaction hash">
+                                        {ghTxCopied === p.txHash ? <Icon name="check" size={12} /> : <Icon name="copy" size={12} />}
+                                      </button>
+                                    </span>
+                                  ) : (p.txHash ? shortWalletValue(p.txHash) : "—")}
+                                </td>
+                                <td>
+                                  <div className="pg-ghr-modal-status-cell">
+                                    <span className={`pg-ghr-status ${pStatus === "COMPLETED" ? "is-completed" : pStatus === "SUBMITTED" ? "is-matched" : "is-pending"}`}>
+                                      {pStatus === "COMPLETED" ? "Completed" : pStatus === "SUBMITTED" ? "Sent" : "Matched"}
+                                    </span>
+                                    {canConfirm && (
+                                      <button
+                                        type="button"
+                                        className="pg-ghr-confirm-mini"
+                                        disabled={ghDetailsBusy}
+                                        onClick={() => confirmGHReceived(p.confirmGhIds)}
+                                      >
+                                        {ghDetailsBusy ? "…" : "Confirm"}
+                                      </button>
+                                    )}
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          }) : (
+                            <tr>
+                              <td colSpan={5} className="pg-ghr-table-empty">
+                                Waiting for PH assignment · Remaining: {Number(ghDetailsRow.unmatchedAmount || ghDetailsRow.amount || 0).toFixed(2)} USDT
+                              </td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    <div className="pg-ghr-modal-foot">
+                      <span className="pg-ghr-modal-note">
+                        {isCompleted
+                          ? "All payments for this streak PH have been completed."
+                          : ghDetailsRow.unmatchedAmount > 0
+                            ? `Waiting to match ${Number(ghDetailsRow.unmatchedAmount).toFixed(2)} USDT remaining.`
+                            : "All installments are matched. Review and confirm receipt above."}
+                      </span>
+                      <button type="button" className="pg-ghr-view-btn" onClick={() => setGhDetailsRow(null)} disabled={ghDetailsBusy}>
+                        Close
+                      </button>
+                    </div>
                   </div>
-                )}
-                <Pagination page={ghHistoryPage} total={ghHistory.length} onChange={setGhHistoryPage} />
-              </div>
-            )}
+                </div>
+              );
+            })(), document.querySelector(".pg-shell") || document.body)}
 
             {ghMessage && <p className="pg-wallet-message" role="status">{ghMessage}</p>}
             <p className="pg-notice">
