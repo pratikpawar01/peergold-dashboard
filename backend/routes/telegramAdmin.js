@@ -47,7 +47,7 @@ router.get('/status', async (_req,res,next) => {
 router.post('/webhook/register', async (req,res,next) => {
   try {
     const base = String(process.env.PUBLIC_APP_URL || process.env.APP_BASE_URL || process.env.VERCEL_PROJECT_PRODUCTION_URL || process.env.VERCEL_URL || '').trim().replace(/\/+$/,'');
-    if (!base) return res.status(503).json({success:false,message:'Set PUBLIC_APP_URL to your public PEERGOLD application URL before registering the Telegram webhook.'});
+    if (!base) return res.status(503).json({success:false,message:'Set PUBLIC_APP_URL to your public PeerOrbit application URL before registering the Telegram webhook.'});
     const normalizedBase = /^https?:\/\//i.test(base) ? base : `https://${base}`;
     const url = `${normalizedBase}/api/telegram/webhook`;
     const secret = String(process.env.TELEGRAM_WEBHOOK_SECRET || '').trim();
@@ -97,16 +97,16 @@ router.get('/logs', async (req,res,next) => {
 router.post('/test', async (req,res,next) => {
   try {
     const uid=String(req.body?.uid||'').trim().toUpperCase();
-    if(!uid) return res.status(400).json({success:false,message:'Enter a linked PEERGOLD UID.'});
+    if(!uid) return res.status(400).json({success:false,message:'Enter a linked PeerOrbit UID.'});
     const result=await pool.query(`
       SELECT m.id,m.full_name,m.user_code,m.referral_code,l.chat_id
       FROM telegram_account_links l JOIN members m ON m.id=l.member_id
       WHERE UPPER(m.user_code)=UPPER($1) OR UPPER(m.referral_code)=UPPER($1)
       LIMIT 1
     `,[uid]);
-    if(!result.rowCount) return res.status(404).json({success:false,message:'No Telegram-linked PEERGOLD UID was found.'});
+    if(!result.rowCount) return res.status(404).json({success:false,message:'No Telegram-linked PeerOrbit UID was found.'});
     const member=result.rows[0];
-    const sent=await sendMessage(member.chat_id,buildNotificationText('TEST_NOTIFICATION',member,{message:'Admin test'}).replace('PEERGOLD account update','Telegram connection test')+'\n\nThis is an administrator test message.');
+    const sent=await sendMessage(member.chat_id,buildNotificationText('TEST_NOTIFICATION',member,{message:'Admin test'}).replace('PeerOrbit account update','Telegram connection test')+'\n\nThis is an administrator test message.');
     res.json({success:true,messageId:sent.message_id,message:'Test notification sent.'});
   } catch(error){next(error);}
 });

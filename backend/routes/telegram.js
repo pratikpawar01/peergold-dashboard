@@ -34,7 +34,7 @@ router.post('/link-token', requireAuth, linkTokenLimiter, async (req, res, next)
       [req.auth.sub]
     );
     if (!member.rowCount || member.rows[0].status !== 'active') {
-      return res.status(403).json({ success: false, message: 'An active PEERGOLD account is required.' });
+      return res.status(403).json({ success: false, message: 'An active PeerOrbit account is required.' });
     }
     await pool.query(
       `INSERT INTO telegram_link_tokens(token_hash,member_id,expires_at)
@@ -49,7 +49,7 @@ router.post('/link-token', requireAuth, linkTokenLimiter, async (req, res, next)
       deepLink,
       expiresInSeconds: 600,
       userId: member.rows[0].user_code || '',
-      message: 'Open the Telegram link within 10 minutes to verify and connect this PEERGOLD account.'
+      message: 'Open the Telegram link within 10 minutes to verify and connect this PeerOrbit account.'
     });
   } catch (error) { next(error); }
 });
@@ -79,17 +79,17 @@ router.delete('/link', requireAuth, async (req, res, next) => {
 async function handleStart(message, token) {
   const chat = message.chat;
   if (chat.type !== 'private') {
-    await sendMessage(chat.id, 'For account security, PEERGOLD account linking is available only in a private chat with this bot.');
+    await sendMessage(chat.id, 'For account security, PeerOrbit account linking is available only in a private chat with this bot.');
     return;
   }
   if (!token) {
     await sendMessage(chat.id,
       '👋 <b>Welcome to PeerOrbit Notifications!</b>\n\n' +
-      'Connect each PEERGOLD UID separately from its authenticated Profile page. Use /myaccounts to view linked accounts or /help for commands.');
+      'Connect each PeerOrbit UID separately from your authenticated PeerOrbit dashboard. Use /myaccounts to view linked accounts or /help for commands.');
     return;
   }
   if (!/^[A-Za-z0-9_-]{30,64}$/.test(token)) {
-    await sendMessage(chat.id, 'This account-linking link is invalid. Generate a new link from your PEERGOLD Profile.');
+    await sendMessage(chat.id, 'This account-linking link is invalid. Generate a new link from your PeerOrbit dashboard.');
     return;
   }
   const client = await pool.connect();
@@ -105,7 +105,7 @@ async function handleStart(message, token) {
     const row = tokenRow.rows[0];
     if (!row || row.consumed_at || new Date(row.expires_at).getTime() <= Date.now() || row.status !== 'active') {
       await client.query('ROLLBACK');
-      await sendMessage(chat.id, 'This linking link has expired or was already used. Sign in to PEERGOLD and generate a new one.');
+      await sendMessage(chat.id, 'This linking link has expired or was already used. Sign in to PeerOrbit and generate a new one.');
       return;
     }
     const existing = await client.query(
@@ -114,7 +114,7 @@ async function handleStart(message, token) {
     );
     if (existing.rowCount && existing.rows[0].chat_id !== String(chat.id)) {
       await client.query('ROLLBACK');
-      await sendMessage(chat.id, 'This PEERGOLD UID is already linked to another Telegram chat. Disconnect it from that account first, then generate a new linking link.');
+      await sendMessage(chat.id, 'This PeerOrbit UID is already linked to another Telegram chat. Disconnect it from that account first, then generate a new linking link.');
       return;
     }
     await client.query(`
@@ -132,14 +132,14 @@ async function handleStart(message, token) {
     `, [row.member_id, String(chat.id)]);
     if (!linkInsert.rowCount) {
       await client.query('ROLLBACK');
-      await sendMessage(chat.id, 'This PEERGOLD UID is already connected to a different Telegram chat. Disconnect the old connection from its PEERGOLD Profile before linking it here.');
+      await sendMessage(chat.id, 'This PeerOrbit UID is already connected to a different Telegram chat. Disconnect the old connection from its PeerOrbit dashboard before linking it here.');
       return;
     }
     await client.query('UPDATE telegram_link_tokens SET consumed_at=NOW() WHERE token_hash=$1', [hashToken(token)]);
     await client.query('INSERT INTO telegram_notification_preferences(member_id) VALUES($1::uuid) ON CONFLICT(member_id) DO NOTHING', [row.member_id]);
     await client.query('COMMIT');
     await sendMessage(chat.id,
-      `✅ <b>PEERGOLD account connected successfully!</b>\n\n<b>${escapeHtml(row.user_code || 'PEERGOLD UID')}</b> · ${escapeHtml(row.full_name)}\n\nUse /myaccounts to view all accounts linked to this Telegram chat.`);
+      `✅ <b>PeerOrbit account connected successfully!</b>\n\n<b>${escapeHtml(row.user_code || 'PeerOrbit UID')}</b> · ${escapeHtml(row.full_name)}\n\nUse /myaccounts to view all accounts linked to this Telegram chat.`);
   } catch (error) {
     try { await client.query('ROLLBACK'); } catch (_) {}
     throw error;
@@ -163,7 +163,7 @@ async function handleCommand(message) {
   if (command === '/help') {
     await sendMessage(chatId,
       '<b>PeerOrbit Bot commands</b>\n' +
-      '/myaccounts — View connected PEERGOLD UIDs\n' +
+      '/myaccounts — View connected PeerOrbit UIDs\n' +
       '/adduid — Instructions to connect another UID\n' +
       '/removeuid UID — Disconnect one linked UID\n' +
       '/notifications — View notification settings\n' +
@@ -172,7 +172,7 @@ async function handleCommand(message) {
     return;
   }
   if (command === '/adduid') {
-    await sendMessage(chatId, 'To add another UID, sign in to that PEERGOLD account, open Profile → Connect Telegram, then open the new one-time link here. Each UID must be verified separately.');
+    await sendMessage(chatId, 'To add another UID, sign in to that PeerOrbit account, tap Connect Telegram, then open the new one-time link here. Each UID must be verified separately.');
     return;
   }
   if (command === '/myaccounts') {
@@ -185,13 +185,13 @@ async function handleCommand(message) {
       ORDER BY l.linked_at ASC
     `, [chatId]);
     if (!accounts.rowCount) {
-      await sendMessage(chatId, 'No PEERGOLD accounts are connected yet. Sign in to PEERGOLD → Profile → Connect Telegram.');
+      await sendMessage(chatId, 'No PeerOrbit accounts are connected yet. Sign in to PeerOrbit → Connect Telegram.');
       return;
     }
     const list = accounts.rows.map((a, index) =>
       `${index + 1}. <b>${escapeHtml(a.user_code || a.referral_code)}</b> · ${escapeHtml(a.full_name)}\n   Notifications: ${a.enabled ? 'ON' : 'OFF'}`
     ).join('\n\n');
-    await sendMessage(chatId, `<b>Your connected PEERGOLD accounts</b>\n\n${list}`);
+    await sendMessage(chatId, `<b>Your connected PeerOrbit accounts</b>\n\n${list}`);
     return;
   }
   if (command === '/removeuid') {

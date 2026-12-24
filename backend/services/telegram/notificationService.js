@@ -38,7 +38,7 @@ async function sendMessage(chatId, text, options = {}) {
 }
 
 function buildNotificationText(eventType, member, payload = {}) {
-  const identity = `<b>${escapeHtml(member.user_code || member.referral_code || 'PEERGOLD UID')}</b> · ${escapeHtml(member.full_name || 'Member')}`;
+  const identity = `<b>${escapeHtml(member.user_code || member.referral_code || 'PeerOrbit UID')}</b> · ${escapeHtml(member.full_name || 'Member')}`;
   const streak = Number(payload.streakCount || 0);
   const amount = Number(payload.amount || 0);
   const amountText = amount ? `${amount.toFixed(2)} USDT` : '';
@@ -54,7 +54,7 @@ function buildNotificationText(eventType, member, payload = {}) {
     PH_REMINDER: `⏰ <b>PH deadline approaching</b>\nYour PH is still pending. Complete it before today's cycle ends.\nCurrent streak: <b>${streak} day${streak === 1 ? '' : 's'}</b>.`,
     PH_GRACE_REMINDER: `🚨 <b>PH grace period reminder</b>\nYour PH is still pending. Complete it before the grace period expires.\nCurrent streak: <b>${streak} day${streak === 1 ? '' : 's'}</b>.`
   };
-  const body = messages[eventType] || `📢 <b>PEERGOLD account update</b>\n${escapeHtml(eventType)}`;
+  const body = messages[eventType] || `📢 <b>PeerOrbit account update</b>\n${escapeHtml(eventType)}`;
   return `${identity}\n\n${body}\n\n<i>PeerOrbit Notifications</i>`;
 }
 
