@@ -2,7 +2,7 @@
 const express = require('express');
 const { pool } = require('../db');
 const { requireAuth, requireAdmin } = require('../auth');
-const { telegramApi, sendMessage, buildNotificationText } = require('../services/telegram/notificationService');
+const { telegramApi, sendMessage, buildNotificationText, processNotificationQueue, enqueueReminders } = require('../services/telegram/notificationService');
 
 const router = express.Router();
 router.use(requireAuth, requireAdmin);
@@ -111,6 +111,14 @@ router.post('/test', async (req,res,next) => {
   } catch(error){next(error);}
 });
 
+router.post('/queue/process', async (_req,res,next) => {
+  try {
+    const remindersQueued = await enqueueReminders();
+    const delivery = await processNotificationQueue({ limit: 50 });
+    res.json({ success:true, remindersQueued, delivery });
+  } catch(error){next(error);}
+});
+
 router.post('/queue/retry', async (_req,res,next) => {
   try {
     const result=await pool.query(`
@@ -118,7 +126,8 @@ router.post('/queue/retry', async (_req,res,next) => {
       WHERE status='FAILED' AND attempts>=6
       RETURNING id
     `);
-    res.json({success:true,requeued:result.rowCount});
+    const delivery = await processNotificationQueue({ limit: 50 }).catch(() => null);
+    res.json({success:true,requeued:result.rowCount,delivery});
   } catch(error){next(error);}
 });
 

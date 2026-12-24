@@ -71,8 +71,11 @@ app.get("/api/cron/link-swap-expiry", async (req, res) => {
   }
 });
 
-// Protected external scheduler endpoint: reminders use the existing PH streak deadlines.
-app.post("/api/cron/telegram-notifications", async (req, res) => {
+// Protected scheduler endpoint: accepts both GET (Vercel Cron) and POST (external schedulers).
+app.all("/api/cron/telegram-notifications", async (req, res) => {
+  if (!["GET", "POST"].includes(req.method)) {
+    return res.status(405).json({ success: false, message: "Method not allowed." });
+  }
   const crypto = require("crypto");
   const configuredSecret = String(process.env.CRON_SECRET || "").trim();
   const supplied = String(req.headers.authorization || "").replace(/^Bearer\s+/i, "").trim();

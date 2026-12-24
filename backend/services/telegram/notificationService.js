@@ -135,8 +135,29 @@ async function enqueueReminders() {
   return Number(result.rows[0]?.queued || 0);
 }
 
+// Best-effort instant delivery right after a DB commit so Vercel serverless
+// sends Telegram alerts immediately without waiting for an external cron.
+// Never throws and never blocks longer than timeoutMs.
+async function flushQueueSafely({ limit = 12, timeoutMs = 5500 } = {}) {
+  try {
+    if (!String(process.env.TELEGRAM_BOT_TOKEN || '').trim()) return { skipped: true, reason: 'NOT_CONFIGURED' };
+    let timer = null;
+    const result = await Promise.race([
+      processNotificationQueue({ limit }),
+      new Promise((resolve) => {
+        timer = setTimeout(() => resolve({ timedOut: true }), timeoutMs);
+      })
+    ]);
+    if (timer) clearTimeout(timer);
+    return result;
+  } catch (error) {
+    console.error('[TELEGRAM FLUSH] Deferred:', error?.message || error);
+    return { error: true };
+  }
+}
+
 function hashToken(token) {
   return crypto.createHash('sha256').update(String(token)).digest('hex');
 }
 
-module.exports = { BOT_USERNAME, telegramApi, sendMessage, buildNotificationText, processNotificationQueue, enqueueReminders, hashToken, escapeHtml };
+module.exports = { BOT_USERNAME, telegramApi, sendMessage, buildNotificationText, processNotificationQueue, enqueueReminders, flushQueueSafely, hashToken, escapeHtml };

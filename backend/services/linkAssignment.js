@@ -251,6 +251,9 @@ async function processAutomaticAssignments({ limit = 40, actor = "automation" } 
     }
   }
 
+  if (assignedLinks > 0) {
+    await require("./telegram/notificationService").flushQueueSafely({ limit: Math.min(25, assignedLinks * 2 + 4) });
+  }
   return { enabled: true, assignedLinks, checkedWallets };
 }
 

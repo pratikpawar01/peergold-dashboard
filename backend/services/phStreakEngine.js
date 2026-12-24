@@ -1,6 +1,21 @@
 const { generateId } = require('../idGenerator');
 const { getStreakCycleStartMs, getPhGraceDeadlineMs } = require('./phStreakDeadlines');
 
+// PostgreSQL DATE columns come back from node-pg as JS Date objects in local time.
+// String(date).slice(0, 10) produces "Thu Dec 24" (Invalid Date!) instead of "2026-12-24".
+function toIsoDateKey(value) {
+  if (!value) return '';
+  if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}/.test(value.trim())) {
+    return value.trim().slice(0, 10);
+  }
+  const d = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(d.getTime())) return '';
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
 async function releaseQualifiedGroupGH(client, { memberId, group, cycleId, successNumber }) {
   if (successNumber < 7) return;
   const source = await client.query(
@@ -166,7 +181,7 @@ async function recordVerifiedPH(client, { ph, memberId, transactionHash, verifie
         await client.query(`UPDATE ph_streak_member_state SET
             overall_successful_streak_count=GREATEST(overall_successful_streak_count,$2::int),
             last_successful_cycle_date=$3::date,streak_active=TRUE,updated_at=NOW()
-          WHERE member_id=$1::uuid`,[memberId,streakToRestore,cycle.cycle_date]);
+          WHERE member_id=$1::uuid`,[memberId,streakToRestore,toIsoDateKey(cycle.cycle_date)]);
         await client.query(`UPDATE ph_streak_daily_cycles SET status='COMPLETED',post_completion_upgrade_pending=FALSE,
             post_completion_upgrade_completed_at=NOW(),restoration_deadline_at=NULL,restore_available_at=NULL,restore_expires_at=NULL
           WHERE id=$1::uuid AND post_completion_upgrade_pending=TRUE`,[cycleId]);
@@ -202,15 +217,18 @@ async function recordVerifiedPH(client, { ph, memberId, transactionHash, verifie
   }
 
   await client.query(`INSERT INTO ph_streak_member_state(member_id) VALUES($1::uuid) ON CONFLICT(member_id) DO NOTHING`,[memberId]);
-  const memberState=await client.query(`SELECT overall_successful_streak_count,last_successful_cycle_date
+  const memberState=await client.query(`SELECT overall_successful_streak_count,last_successful_cycle_date::text AS last_successful_cycle_date
     FROM ph_streak_member_state WHERE member_id=$1::uuid FOR UPDATE`,[memberId]);
-  const lastDate=memberState.rows[0]?.last_successful_cycle_date;
-  const cycleDate=String(cycle.cycle_date).slice(0,10);
-  const sameCycleDate = lastDate && String(lastDate).slice(0,10) === cycleDate;
-  const consecutive=lastDate && new Date(`${cycleDate}T00:00:00Z`).getTime()-new Date(`${String(lastDate).slice(0,10)}T00:00:00Z`).getTime()===86400000;
+  const lastDateKey=toIsoDateKey(memberState.rows[0]?.last_successful_cycle_date);
+  const cycleDate=toIsoDateKey(cycle.cycle_date);
+  const sameCycleDate = Boolean(lastDateKey && cycleDate && lastDateKey === cycleDate);
+  const dayDiffMs = (lastDateKey && cycleDate)
+    ? Date.parse(`${cycleDate}T00:00:00Z`) - Date.parse(`${lastDateKey}T00:00:00Z`)
+    : NaN;
+  const consecutive = dayDiffMs === 86400000;
   const overallCurrent=Number(memberState.rows[0].overall_successful_streak_count||0);
   const overallNext=sameCycleDate?overallCurrent:(consecutive?overallCurrent+1:1);
-  await client.query(`UPDATE ph_streak_member_state SET overall_successful_streak_count=$2,last_successful_cycle_date=$3,updated_at=NOW() WHERE member_id=$1::uuid`,[memberId,overallNext,cycle.cycle_date]);
+  await client.query(`UPDATE ph_streak_member_state SET overall_successful_streak_count=$2,last_successful_cycle_date=$3::date,updated_at=NOW() WHERE member_id=$1::uuid`,[memberId,overallNext,cycleDate]);
   await client.query(`UPDATE ph_streak_daily_cycles SET successful_cycle_number=$2 WHERE id=$1::uuid`,[cycleId,overallNext]);
   await client.query(`UPDATE ph_streak_event_history SET streak_number=$2
     WHERE cycle_id=$1::uuid AND event_type IN ('PH_REQUESTED','PH_COMPLETED')`,[cycleId,overallNext]);

@@ -236,7 +236,7 @@ router.get('/ph-streak', async (req,res,next) => {
       LEFT JOIN ph_streak_cycle_requests cr ON cr.cycle_id=c.id
       WHERE c.member_id=$1::uuid AND c.cycle_date=(NOW() AT TIME ZONE 'Asia/Kolkata')::date
       GROUP BY c.id LIMIT 1`,[req.auth.sub]);
-    const cycleHistory = await pool.query(`SELECT id,cycle_date,successful_cycle_number,commitment_total,
+    const cycleHistory = await pool.query(`SELECT id,cycle_date::text AS cycle_date,successful_cycle_number,commitment_total,
         requested_quantity,completed_quantity,status,completed_at
       FROM ph_streak_daily_cycles
       WHERE member_id=$1 AND status='COMPLETED' AND post_completion_upgrade_pending=FALSE
@@ -1498,7 +1498,7 @@ router.post('/ph-requests/request-batch', async (req,res,next)=>{
         AND post_completion_upgrade_grace_deadline_at>NOW() LIMIT 1 FOR UPDATE`,[req.auth.sub]);
     if(pendingUpgrade.rowCount) throw fail('Your additional PH is still pending. Complete its payment before requesting the next daily PH cycle.',409);
 
-    const istCycle=await client.query(`SELECT (NOW() AT TIME ZONE 'Asia/Kolkata')::date AS cycle_date,
+    const istCycle=await client.query(`SELECT (NOW() AT TIME ZONE 'Asia/Kolkata')::date::text AS cycle_date,
       (date_trunc('day',NOW() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata') AS cycle_start`);
     const cycleDate=istCycle.rows[0].cycle_date;
     const existingCycleResult=await client.query(`SELECT id,status,commitment_total,requested_quantity,completed_quantity,successful_cycle_number,
@@ -1608,8 +1608,16 @@ router.post('/ph-requests/request-batch', async (req,res,next)=>{
       if (upgradeIntent.rowCount) {
         const streakBefore = Number(existingCycle.successful_cycle_number || streakState.rows[0]?.overall_successful_streak_count || 0);
         const currentStateCount = Number(streakState.rows[0]?.overall_successful_streak_count || 0);
-        const currentStateDate = streakState.rows[0]?.last_successful_cycle_date ? String(streakState.rows[0].last_successful_cycle_date).slice(0,10) : null;
-        if (streakBefore < 1 || currentStateCount !== streakBefore || currentStateDate !== String(cycleDate).slice(0,10))
+        const toIsoDateKey = (value) => {
+          if (!value) return null;
+          if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}/.test(value.trim())) return value.trim().slice(0, 10);
+          const d = value instanceof Date ? value : new Date(value);
+          if (Number.isNaN(d.getTime())) return null;
+          return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        };
+        const currentStateDate = toIsoDateKey(streakState.rows[0]?.last_successful_cycle_date);
+        const targetCycleDate = toIsoDateKey(cycleDate);
+        if (streakBefore < 1 || currentStateCount !== streakBefore || !currentStateDate || currentStateDate !== targetCycleDate)
           throw fail('Your completed streak state changed. Refresh PH Activity before requesting the upgraded PH.',409);
         const graceDeadline = await client.query(`SELECT ((($1::date + 2)::timestamp) AT TIME ZONE 'Asia/Kolkata') AS deadline`,[cycleDate]);
         await client.query(`UPDATE ph_streak_daily_cycles SET post_completion_upgrade_pending=TRUE,
@@ -1619,7 +1627,7 @@ router.post('/ph-requests/request-batch', async (req,res,next)=>{
           [cycleId,streakBefore,graceDeadline.rows[0].deadline]);
         // Suspend the just-counted day immediately. Preserve the prior completed
         // streak stage so successful PH or the existing restoration workflow can reinstate it.
-        const previousCycle = await client.query(`SELECT MAX(cycle_date) AS cycle_date
+        const previousCycle = await client.query(`SELECT MAX(cycle_date)::text AS cycle_date
           FROM ph_streak_daily_cycles WHERE member_id=$1::uuid AND status='COMPLETED'
             AND cycle_date<$2::date AND successful_cycle_number=$3::int-1`,[req.auth.sub,cycleDate,streakBefore]);
         await client.query(`UPDATE ph_streak_member_state SET
@@ -1641,6 +1649,7 @@ router.post('/ph-requests/request-batch', async (req,res,next)=>{
     }
     const remainingPins = await client.query(`SELECT COUNT(*)::int AS available FROM pin_purchases WHERE member_id=$1::uuid AND status='AVAILABLE'`, [req.auth.sub]);
     await client.query('COMMIT');
+    await require('../services/telegram/notificationService').flushQueueSafely({ limit: 12 });
     res.status(201).json({success:true,cycleId,requests,requested:requests.length,streakReinstatementPending,
       availablePinCount:Number(remainingPins.rows[0]?.available||0),
       phRequestsToday:Number(used.rows[0].total||0)+requests.length,
@@ -1922,6 +1931,7 @@ router.post('/ph-requests/batch/confirm-payment', async(req,res,next)=>{
     await client.query('COMMIT');
     try{await require('../services/linkAssignment').processAutomaticAssignments({limit:40,actor:'post-ph-batch-confirmation'});}
     catch(assignmentError){console.error('[LINK ASSIGNMENT] Post-PH batch matching deferred:',assignmentError.message);}
+    await require('../services/telegram/notificationService').flushQueueSafely({ limit: 20 });
     res.json({success:true,blockchainVerified:true,batchId,txHash:verified.transactionHash,blockNumber:verified.blockNumber,
       amount:verified.totalAmount,requestCount:verified.phCount,recipientCount:verified.recipientCount,
       message:`${verified.phCount} PH requests were verified in one BNB Testnet transaction. ${verified.recipientCount} recipient transfers were confirmed.`});
@@ -2111,6 +2121,7 @@ router.post('/ph-requests/:id/confirm-payment', async (req,res,next)=>{
     } catch (assignmentError) {
       console.error('[LINK ASSIGNMENT] Post-PH matching deferred:', assignmentError.message);
     }
+    await require('../services/telegram/notificationService').flushQueueSafely({ limit: 15 });
     res.json({success:true,blockchainVerified:true,txHash:verified.transactionHash,blockNumber:verified.blockNumber,amount:20,message:'Two 10 mUSDT transfers were verified on BNB Testnet. PH is completed.'});
   } catch(error) { try{await client.query('ROLLBACK');}catch(_){} next(error); }
   finally { client.release(); }
@@ -2126,6 +2137,7 @@ router.post('/gh-requests/:id/received', async(req,res,next)=>{
         AND NOT EXISTS (SELECT 1 FROM help_links l WHERE l.gh_id=g.id AND l.status NOT IN ('SLIP_UPLOADED','CONFIRMED','SWAPPED'))
       RETURNING id,source_ph_id,source_installment,requested_amount,metadata`,[req.params.id,req.auth.sub]);
     if(!result.rowCount) return res.status(409).json({success:false,message:'GH is not yet eligible, fully matched, or ready for receipt confirmation.'});
+    await require('../services/telegram/notificationService').flushQueueSafely({ limit: 10 });
     res.json({success:true,practiceMode:true,message:'GH receipt confirmed and saved to GH History. This is a practice confirmation, not blockchain verification.'});
   }catch(error){next(error);}
 });

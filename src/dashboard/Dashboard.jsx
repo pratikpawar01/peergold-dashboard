@@ -2261,6 +2261,11 @@ export default function Dashboard({ user, onLogout }) {
     istNow.getTime() >= new Date(phStreakData.timer.grace_started_at).getTime() &&
     istNow.getTime() < new Date(phStreakData.timer.grace_deadline_at).getTime()
   );
+  const isTodayStreakDone = Boolean(
+    phStreakData.todayCycle?.status === "COMPLETED" &&
+    !isGraceActive &&
+    !phStreakData.streakReinstatementPending
+  );
   const hasUpcomingGrace = Boolean(
     phStreakData.timer?.grace_started_at &&
     istNow.getTime() < new Date(phStreakData.timer.grace_started_at).getTime()
@@ -2677,36 +2682,62 @@ export default function Dashboard({ user, onLogout }) {
               </div>
 
               <div className="pg-ph-timer-commit-grid">
-                <div className={`inset-panel pg-rn-timer-card ${isGraceActive ? "pg-rn-timer-card-grace is-grace-active" : "pg-rn-timer-card-daily"}`}>
+                <div className={`inset-panel pg-rn-timer-card ${isGraceActive ? "pg-rn-timer-card-grace is-grace-active" : isTodayStreakDone ? "pg-rn-timer-card-done is-streak-done" : "pg-rn-timer-card-daily"}`}>
                   <div className="pg-rn-timer-copy">
-                    <p className="pg-eyebrow">{isGraceActive ? "PH GRACE PERIOD" : "DAILY PH CYCLE"}</p>
-                    <div className="pg-rn-timer-clock" style={{ color: isGraceActive ? "#FF4D5E" : "#FFBA2B" }}>
-                      {isGraceActive
-                        ? streakCountdown(phStreakData.timer.grace_deadline_at)
-                        : streakCountdown(phStreakData.timer?.regular_deadline_at)}
-                    </div>
-                    <small className={`pg-rn-timer-notice ${isGraceActive ? "is-grace" : ""}`}>
-                      {isGraceActive
-                        ? "Grace active — complete PH now to protect your streak"
-                        : (hasUpcomingGrace ? "Resets 12:00 AM · Grace follows if missed" : "Resets daily at 12:00 AM")}
-                    </small>
+                    <p className="pg-eyebrow">
+                      {isGraceActive ? "PH GRACE PERIOD" : isTodayStreakDone ? "TODAY'S STREAK" : "DAILY PH CYCLE"}
+                    </p>
+                    {isTodayStreakDone ? (
+                      <>
+                        <div className="pg-rn-timer-clock pg-rn-streak-done-text">
+                          Streak Done
+                        </div>
+                        <small className="pg-rn-timer-notice is-done">
+                          Completed today · Next cycle at 12:00 AM
+                        </small>
+                      </>
+                    ) : (
+                      <>
+                        <div className="pg-rn-timer-clock" style={{ color: isGraceActive ? "#FF4D5E" : "#FFBA2B" }}>
+                          {isGraceActive
+                            ? streakCountdown(phStreakData.timer.grace_deadline_at)
+                            : streakCountdown(phStreakData.timer?.regular_deadline_at)}
+                        </div>
+                        <small className={`pg-rn-timer-notice ${isGraceActive ? "is-grace" : ""}`}>
+                          {isGraceActive
+                            ? "Complete PH now to protect your streak"
+                            : (hasUpcomingGrace ? "Resets 12:00 AM · Grace follows if missed" : "Resets daily at 12:00 AM IST")}
+                        </small>
+                      </>
+                    )}
                   </div>
-                  <svg className={`pg-rn-timer-svg ${isGraceActive ? "is-grace-red" : "is-saffron"}`} width="58" height="58" viewBox="0 0 120 120" aria-hidden="true">
-                    <circle cx="60" cy="60" r="46" fill="none" stroke="var(--track-bg)" strokeWidth="10" />
-                    <circle
-                      cx="60"
-                      cy="60"
-                      r="46"
-                      fill="none"
-                      stroke={isGraceActive ? "#FF4D5E" : "#FFBA2B"}
-                      strokeWidth="10"
-                      strokeLinecap="round"
-                      strokeDasharray={ARC_CIRCUMFERENCE}
-                      strokeDashoffset={isGraceActive
-                        ? arcDashOffset(phStreakData.timer?.grace_deadline_at, 86400)
-                        : arcDashOffset(phStreakData.timer?.regular_deadline_at, 86400)}
-                    />
-                  </svg>
+                  {isTodayStreakDone ? (
+                    <div className="pg-rn-done-badge" aria-label="Today's streak completed">
+                      <svg className="pg-rn-done-ring" viewBox="0 0 120 120" aria-hidden="true">
+                        <circle cx="60" cy="60" r="46" fill="rgba(16, 185, 129, 0.14)" stroke="#34D399" strokeWidth="9" />
+                      </svg>
+                      <svg className="pg-rn-done-check" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#6EE7B7" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <polyline points="20 6 9 17 4 12" />
+                      </svg>
+                    </div>
+                  ) : (
+                    <svg className={`pg-rn-timer-svg ${isGraceActive ? "is-grace-red" : "is-saffron"}`} width="62" height="62" viewBox="0 0 120 120" aria-hidden="true">
+                      <circle cx="60" cy="60" r="46" fill="none" stroke="var(--track-bg)" strokeWidth="10" />
+                      <circle
+                        cx="60"
+                        cy="60"
+                        r="46"
+                        fill="none"
+                        stroke={isGraceActive ? "#FF4D5E" : "#FFBA2B"}
+                        strokeWidth="10"
+                        strokeLinecap="round"
+                        strokeDasharray={ARC_CIRCUMFERENCE}
+                        strokeDashoffset={isGraceActive
+                          ? arcDashOffset(phStreakData.timer?.grace_deadline_at, 86400)
+                          : arcDashOffset(phStreakData.timer?.regular_deadline_at, 86400)}
+                      />
+                    </svg>
+                  )}
                 </div>
 
                 {!phStreakData.streakStarted ? (

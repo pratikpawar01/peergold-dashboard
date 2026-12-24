@@ -1,6 +1,7 @@
 const { pool } = require('../db');
 const linkAssignment = require('./linkAssignment');
 const { assertStreakMaintenanceOpen, getPhPaymentDeadline } = require('./phStreakDeadlines');
+const { flushQueueSafely } = require('./telegram/notificationService');
 
 const ACTIVE_LINK_STATUSES = ['PENDING', 'SLIP_UPLOADED'];
 const SWAPPABLE_SENDER_STATUSES = ['PENDING', 'SLIP_UPLOADED', 'EXPIRED', 'DISPUTED'];
@@ -135,7 +136,7 @@ async function interceptLink({ phId, ghId, amount, adminEmail, reason = '', exte
   const cleanReason = String(reason || '').trim().slice(0,500);
   if (!cleanReason) throw Object.assign(new Error('A reason is required for manual link assignment.'), { status: 400 });
   if (phId === ghId) throw Object.assign(new Error('PH and GH request IDs must be different.'), { status: 400 });
-  return withTransaction(async (client) => {
+  const out = await withTransaction(async (client) => {
     const phResult = await client.query('SELECT * FROM ph_requests WHERE id=$1 FOR UPDATE', [phId]);
     const ghResult = await client.query('SELECT * FROM gh_requests WHERE id=$1 FOR UPDATE', [ghId]);
     const ph = phResult.rows[0], gh = ghResult.rows[0];
@@ -192,6 +193,8 @@ async function interceptLink({ phId, ghId, amount, adminEmail, reason = '', exte
     await audit(client, adminEmail, 'INTERCEPT_CREATE', inserted.rows[0].id, { phId, ghId, amount: matchAmount, reason: cleanReason });
     return { success: true, link: inserted.rows[0] };
   });
+  await flushQueueSafely({ limit: 8 });
+  return out;
 }
 
 async function swapReceiver({ linkId, newGhId, adminEmail, reason = '', extendHours: hours }) {
@@ -199,7 +202,7 @@ async function swapReceiver({ linkId, newGhId, adminEmail, reason = '', extendHo
   const timer = extendHours(hours);
   const cleanReason = String(reason || '').trim().slice(0,500);
   if (!cleanReason) throw Object.assign(new Error('A reason is required for a manual receiver swap.'), { status: 400 });
-  return withTransaction(async (client) => {
+  const out = await withTransaction(async (client) => {
     const lr = await client.query('SELECT * FROM help_links WHERE id=$1 FOR UPDATE', [linkId]);
     const link = lr.rows[0];
     if (!link) throw Object.assign(new Error('Link not found.'), { status: 404 });
@@ -245,6 +248,8 @@ async function swapReceiver({ linkId, newGhId, adminEmail, reason = '', extendHo
     await audit(client, adminEmail, 'RECEIVER_SWAP', link.id, { oldGhId: oldGh.id, newGhId, oldReceiverId: link.receiver_id, newReceiverId: newGh.member_id, systemWalletProfileId:newGh.system_wallet_profile_id||null, reason: cleanReason });
     return { success: true, linkId: link.id, oldReceiverId: link.receiver_id, newReceiverId: newGh.member_id, systemWalletProfileId:newGh.system_wallet_profile_id||null };
   });
+  await flushQueueSafely({ limit: 8 });
+  return out;
 }
 
 async function swapSender({ linkId, newPhId, adminEmail, blockOldSender = false, reason = '', extendHours: hours }) {
@@ -252,7 +257,7 @@ async function swapSender({ linkId, newPhId, adminEmail, blockOldSender = false,
   const timer = extendHours(hours);
   const cleanReason = String(reason || '').trim().slice(0,500);
   if (!cleanReason) throw Object.assign(new Error('A reason is required for a manual sender swap.'), { status: 400 });
-  return withTransaction(async (client) => {
+  const out = await withTransaction(async (client) => {
     const lr = await client.query('SELECT * FROM help_links WHERE id=$1 FOR UPDATE', [linkId]);
     const old = lr.rows[0];
     if (!old) throw Object.assign(new Error('Link not found.'), { status: 404 });
@@ -327,6 +332,8 @@ async function swapSender({ linkId, newPhId, adminEmail, blockOldSender = false,
     await audit(client, adminEmail, 'SENDER_SWAP', old.id, { replacementLinkId: inserted.rows[0].id, oldPhId: old.ph_id, newPhId, oldSenderId: old.sender_id, newSenderId: newPh.member_id, blockOldSender, reason: cleanReason });
     return { success: true, oldLinkId: old.id, newLink: inserted.rows[0] };
   });
+  await flushQueueSafely({ limit: 8 });
+  return out;
 }
 
 async function sweepExpiredLinks({ limit = 100, adminEmail = 'system' } = {}) {
@@ -584,7 +591,7 @@ async function assignBatch({ phIds, ghIds, adminEmail, reason = '' }) {
   const uniquePh = [...new Set(phIds.map(v => requiredId(v, 'PH request')) )];
   const uniqueGh = [...new Set(ghIds.map(v => requiredId(v, 'GH request')) )];
   if (uniquePh.length !== phIds.length || uniqueGh.length !== ghIds.length) throw Object.assign(new Error('Duplicate selections are not allowed.'), { status: 400 });
-  return withTransaction(async client => {
+  const out = await withTransaction(async client => {
     const phRows = await client.query('SELECT * FROM ph_requests WHERE id=ANY($1::text[]) ORDER BY id FOR UPDATE', [uniquePh]);
     const ghRows = await client.query('SELECT * FROM gh_requests WHERE id=ANY($1::text[]) ORDER BY id FOR UPDATE', [uniqueGh]);
     if (phRows.rowCount !== uniquePh.length || ghRows.rowCount !== uniqueGh.length) throw Object.assign(new Error('One or more selected requests could not be found.'), { status: 404 });
@@ -645,6 +652,8 @@ async function assignBatch({ phIds, ghIds, adminEmail, reason = '' }) {
     const totalAmount = created.reduce((sum, link) => sum + Number(link.amount || 0), 0);
     return {success:true,links:created,assignedCount:created.length,totalAmount:Number(totalAmount.toFixed(6)),split:splitSinglePh};
   });
+  await flushQueueSafely({ limit: 15 });
+  return out;
 }
 
 module.exports = { getQueues, interceptLink, assignBatch, swapReceiver, swapSender, sweepExpiredLinks };

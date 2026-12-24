@@ -1049,22 +1049,31 @@
   .pg-shell.pg-shell .pg-ph-timer-grid { width: 100%; max-width: 100%; gap: 7px !important; }
   .pg-shell.pg-shell .pg-rn-timer-card {
     height: 100% !important;
-    min-height: 102px !important;
-    padding: 9px 10px !important;
-    gap: 6px !important;
+    min-height: 108px !important;
+    padding: 10px 11px !important;
+    gap: 8px !important;
     border-radius: 14px !important;
     border-top-width: 2px !important;
   }
-  .pg-shell.pg-shell .pg-rn-timer-clock { font-size: clamp(0.88rem, 3.6vw, 1.04rem) !important; }
-  .pg-shell.pg-shell .pg-rn-timer-card .pg-eyebrow { font-size: 0.52rem !important; letter-spacing: 0.08em !important; }
+  .pg-shell.pg-shell .pg-rn-timer-clock { font-size: clamp(1.04rem, 4.2vw, 1.24rem) !important; line-height: 1.12 !important; }
+  .pg-shell.pg-shell .pg-rn-streak-done-text { font-size: clamp(1rem, 4vw, 1.2rem) !important; }
+  .pg-shell.pg-shell .pg-rn-timer-card .pg-eyebrow { font-size: 0.64rem !important; letter-spacing: 0.08em !important; }
   .pg-shell.pg-shell .pg-rn-timer-notice,
-  .pg-shell.pg-shell .pg-rn-timer-card small { font-size: 0.57rem !important; line-height: 1.25 !important; }
-  .pg-shell.pg-shell .pg-rn-timer-svg { width: 38px !important; height: 38px !important; }
+  .pg-shell.pg-shell .pg-rn-timer-card small { font-size: 0.67rem !important; line-height: 1.28 !important; }
+  .pg-shell.pg-shell .pg-rn-timer-svg,
+  .pg-shell.pg-shell .pg-rn-done-badge { width: 46px !important; height: 46px !important; flex: 0 0 46px !important; }
+  .pg-shell.pg-shell .pg-rn-done-check { width: 20px !important; height: 20px !important; }
 }
 
 @media (max-width: 370px) {
-  .pg-shell.pg-shell .pg-rn-timer-svg { width: 32px !important; height: 32px !important; }
-  .pg-shell.pg-shell .pg-rn-timer-clock { font-size: 0.82rem !important; }
+  .pg-shell.pg-shell .pg-rn-timer-svg,
+  .pg-shell.pg-shell .pg-rn-done-badge { width: 38px !important; height: 38px !important; flex: 0 0 38px !important; }
+  .pg-shell.pg-shell .pg-rn-done-check { width: 17px !important; height: 17px !important; }
+  .pg-shell.pg-shell .pg-rn-timer-clock { font-size: 0.94rem !important; }
+  .pg-shell.pg-shell .pg-rn-streak-done-text { font-size: 0.92rem !important; }
+  .pg-shell.pg-shell .pg-rn-timer-card .pg-eyebrow { font-size: 0.58rem !important; }
+  .pg-shell.pg-shell .pg-rn-timer-notice,
+  .pg-shell.pg-shell .pg-rn-timer-card small { font-size: 0.62rem !important; }
   .pg-shell.pg-shell .pg-ph-streak-action-card .pg-ph-streak-upgrade-heading strong { font-size: 0.67rem; }
 }
 

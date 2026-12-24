@@ -390,6 +390,7 @@ router.post('/ph-requests/:id/confirm', requireDepartment('ph_requests'), async 
     } catch (assignmentError) {
       console.error('[LINK ASSIGNMENT] Post-approval matching deferred:', assignmentError.message);
     }
+    await require('../services/telegram/notificationService').flushQueueSafely({ limit: 12 });
     res.json({success:true,request:updated.rows[0],message:'PH confirmed. The sender is now available in Link Swap Management.'});
   } catch(error) { try{await client.query('ROLLBACK');}catch(_){} next(error); } finally { client.release(); }
 });

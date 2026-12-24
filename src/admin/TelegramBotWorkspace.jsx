@@ -66,7 +66,13 @@ export default function TelegramBotWorkspace() {
   };
   const retry=async()=>{
     setBusy(true);setError('');setNotice('');
-    try{const d=await request('/queue/retry',{method:'POST'});setNotice(`${d.requeued} failed notification(s) returned to the queue.`);await refresh();}
+    try{const d=await request('/queue/retry',{method:'POST'});setNotice(`${d.requeued} failed notification(s) returned to the queue${d.delivery?.sent?` · ${d.delivery.sent} sent`:''}.`);await refresh();}
+    catch(e){setError(e.message);}
+    finally{setBusy(false);}
+  };
+  const sendPending=async()=>{
+    setBusy(true);setError('');setNotice('');
+    try{const d=await request('/queue/process',{method:'POST'});setNotice(`Queue processed: ${d.delivery?.sent||0} sent · ${d.delivery?.skipped||0} skipped · ${d.delivery?.failed||0} failed${d.remindersQueued?` · ${d.remindersQueued} reminder(s) queued`:''}.`);await refresh();}
     catch(e){setError(e.message);}
     finally{setBusy(false);}
   };
@@ -104,7 +110,7 @@ export default function TelegramBotWorkspace() {
     </div>
     <div className="pg-tg-panel">
       <div className="pg-tg-panel-head"><div><h3>Test notification & recovery</h3><p>Send a test message to a linked UID or requeue notifications that reached their retry limit.</p></div></div>
-      <div className="pg-tg-controls"><input value={testUid} onChange={e=>setTestUid(e.target.value)} placeholder="Enter linked PEERGOLD UID"/><button type="button" onClick={sendTest} disabled={busy||!testUid.trim()}>Send test notification</button><button type="button" className="secondary" onClick={retry} disabled={busy||!(status?.counts?.failed>0)}>Retry failed notifications</button></div>
+      <div className="pg-tg-controls"><input value={testUid} onChange={e=>setTestUid(e.target.value)} placeholder="Enter linked PeerOrbit UID"/><button type="button" onClick={sendTest} disabled={busy||!testUid.trim()}>Send test notification</button><button type="button" className="secondary" onClick={sendPending} disabled={busy}>Send pending now</button><button type="button" className="secondary" onClick={retry} disabled={busy||!(status?.counts?.failed>0)}>Retry failed notifications</button></div>
     </div>
     <div className="pg-tg-panel">
       <div className="pg-tg-panel-head"><div><h3>Recent notification activity</h3><p>Delivery results recorded by PEERGOLD's own PostgreSQL database.</p></div></div>
