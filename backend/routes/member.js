@@ -18,7 +18,13 @@ router.use((req, res, next) => {
   if (req.method === "GET" || req.method === "HEAD" || req.method === "OPTIONS") return next();
   return requireVerifiedWallet(req, res, next);
 });
-const id = (prefix) => generateId(prefix === 'PGPIN' ? 'PIN' : prefix.startsWith('GH') ? 'GH' : prefix);
+const id = (prefix) => {
+  const upper = String(prefix || '').toUpperCase();
+  if (prefix === 'PGPIN') return generateId('PIN');
+  if (upper === 'GHO') return generateId('GHO');
+  if (upper.startsWith('GH')) return generateId('GH');
+  return generateId(prefix);
+};
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
 
 // A streak commitment is only a count commitment. Every PH request must also
@@ -625,7 +631,7 @@ router.get('/team-overview', async (req,res,next)=>{
     workingIncome.eligibleRequests = Math.floor((workingIncome.available + 0.000001) / 20);
     const workingGroups = new Map();
     for (const row of workingHistory.rows) {
-      const groupId = String(row.metadata?.memberRequestId || row.id);
+      const groupId = String(row.metadata?.masterGhId || row.metadata?.memberRequestId || row.id);
       const group = workingGroups.get(groupId) || { id: groupId, requested_amount: 0, status: 'COMPLETED', created_at: row.created_at, received_at: null, tx_hash: row.tx_hash || null, childGhIds: [] };
       group.requested_amount += Number(row.requested_amount || 0);
       group.childGhIds.push(row.id);
@@ -999,7 +1005,7 @@ router.get('/activity', async (req, res, next) => {
     // the two underlying 10 USDT gh_requests as independent matchable rows.
     const workingIncomeGroups = new Map();
     for (const row of workingIncomeGhRowsRaw) {
-      const groupId=String(row.metadata?.memberRequestId||row.id);
+      const groupId=String(row.metadata?.masterGhId||row.metadata?.memberRequestId||row.id);
       const group=workingIncomeGroups.get(groupId)||{id:groupId,requested_amount:0,unmatched_balance:0,status:'OPEN',created_at:row.created_at,gh_type:'WORKING_INCOME',childGhIds:[]};
       group.requested_amount+=Number(row.requested_amount||0);
       group.unmatched_balance+=Number(row.unmatched_balance||0);
@@ -1011,7 +1017,9 @@ router.get('/activity', async (req, res, next) => {
     }
     const workingIncomeGhRows=[...workingIncomeGroups.values()];
     const ghActivity = timeBasedGhRows.filter(row => row.status !== 'COMPLETED' && row.status !== 'CANCELLED').map(row => ({
-      id: row.id, phId: row.source_ph_id || '—', sequence: Number(row.source_installment || 0),
+      id: row.id,
+      masterGhId: row.metadata?.masterGhId || row.metadata?.memberRequestId || row.id,
+      phId: row.source_ph_id || '—', sequence: Number(row.source_installment || 0),
       streakBased: row.metadata?.source === 'PH_STREAK',
       sourceStreakNumber: Number(row.metadata?.sourceStreakNumber || 0),
       releasedAtStreak: Number(row.metadata?.releasedAtStreak || 0),
@@ -1022,7 +1030,9 @@ router.get('/activity', async (req, res, next) => {
       status: row.activity_status
     }));
     const ghHistory = timeBasedGhRows.filter(row => row.status === 'COMPLETED').map(row => ({
-      id: row.id, phId: row.source_ph_id || '—', sequence: Number(row.source_installment || 0),
+      id: row.id,
+      masterGhId: row.metadata?.masterGhId || row.metadata?.memberRequestId || row.id,
+      phId: row.source_ph_id || '—', sequence: Number(row.source_installment || 0),
       streakBased: row.metadata?.source === 'PH_STREAK',
       sourceStreakNumber: Number(row.metadata?.sourceStreakNumber || 0),
       releasedAtStreak: Number(row.metadata?.releasedAtStreak || 0),
@@ -1221,7 +1231,13 @@ router.post('/pins/prepare', async (req,res,next) => {
     const unitPrice=(await getPlatformSettings(client)).pinPrice;
     if(!Number.isFinite(unitPrice)||unitPrice<=0) throw fail('PIN price is not configured correctly.',503);
     const totalAmount=Number((quantity*unitPrice).toFixed(6));
-    const orderId=`PIN-${crypto.randomBytes(8).toString('hex').toUpperCase()}`;
+    let orderId = '';
+    for (let attempt = 0; attempt < 20; attempt++) {
+      const candidate = id('TX');
+      const exists = await client.query('SELECT 1 FROM pin_purchase_orders WHERE id=$1 LIMIT 1', [candidate]);
+      if (!exists.rowCount) { orderId = candidate; break; }
+    }
+    if (!orderId) throw fail('Could not generate a unique Order ID. Please retry.', 503);
     const expiresAt=new Date(Date.now()+30*60*1000).toISOString();
     await client.query(`INSERT INTO pin_purchase_orders(id,member_id,quantity,total_amount,status,recipient_wallet,token_address,chain_id,expires_at,metadata)
       VALUES($1,$2,$3,$4,'PENDING',$5,$6,$7,$8,$9::jsonb)`,
@@ -2276,12 +2292,19 @@ router.post('/gh-requests', async (req,res,next) => {
       const memberRequestId=id('GH');
       const childRows=[];
       for(let part=1;part<=2;part++){
-        const requestId=id('GH');
-        const result=await client.query(`INSERT INTO gh_requests(id,member_id,member_name,requested_amount,unmatched_balance,status,metadata,gh_type,eligible_at)
-          VALUES($1,$2,$3,10,10,'OPEN',$4::jsonb,'WORKING_INCOME',NOW())
-          RETURNING id,requested_amount,unmatched_balance,status,created_at,eligible_at,gh_type`,
-          [requestId,req.auth.sub,member.rows[0].full_name,JSON.stringify({practiceMode:true,memberSubmitted:true,source:'WORKING_INCOME',memberRequestId,memberRequestAmount:20,splitPart:part,splitTotal:2})]);
-        childRows.push(result.rows[0]);
+        let insertedRow=null;
+        for(let attempt=0;attempt<10&&!insertedRow;attempt++){
+          const requestId=id('GHO');
+          const exists=await client.query('SELECT 1 FROM gh_requests WHERE id=$1 LIMIT 1',[requestId]);
+          if(exists.rowCount) continue;
+          const result=await client.query(`INSERT INTO gh_requests(id,member_id,member_name,requested_amount,unmatched_balance,status,metadata,gh_type,eligible_at)
+            VALUES($1,$2,$3,10,10,'OPEN',$4::jsonb,'WORKING_INCOME',NOW())
+            RETURNING id,requested_amount,unmatched_balance,status,created_at,eligible_at,gh_type`,
+            [requestId,req.auth.sub,member.rows[0].full_name,JSON.stringify({practiceMode:true,memberSubmitted:true,source:'WORKING_INCOME',masterGhId:memberRequestId,memberRequestId,memberRequestAmount:20,splitPart:part,splitTotal:2})]);
+          insertedRow=result.rows[0];
+        }
+        if(!insertedRow) throw fail('Could not generate a unique GH system ID. Please retry.',503);
+        childRows.push(insertedRow);
       }
       created.push({id:memberRequestId,requested_amount:20,parts:childRows});
     }

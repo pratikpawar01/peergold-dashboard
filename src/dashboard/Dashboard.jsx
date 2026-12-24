@@ -662,6 +662,9 @@ export default function Dashboard({ user, onLogout }) {
   const [ghActivePage, setGhActivePage] = useState(1);
   const [ghHistoryPage, setGhHistoryPage] = useState(1);
   const [pinPurchasePage, setPinPurchasePage] = useState(1);
+  const [pinInventoryTab, setPinInventoryTab] = useState("AVAILABLE");
+  const [pinAvailablePage, setPinAvailablePage] = useState(1);
+  const [pinConsumedPage, setPinConsumedPage] = useState(1);
   const [pinTransferPage, setPinTransferPage] = useState(1);
   const [pinUsePage, setPinUsePage] = useState(1);
   const [pinReceivedPage, setPinReceivedPage] = useState(1);
@@ -1729,6 +1732,10 @@ export default function Dashboard({ user, onLogout }) {
   const pagedGhActivity = sortedGhActivity.slice((ghActivePage - 1) * PAGE_SIZE, ghActivePage * PAGE_SIZE);
   const pagedGhHistory = sortedGhHistory.slice((ghHistoryPage - 1) * PAGE_SIZE, ghHistoryPage * PAGE_SIZE);
   const pagedPurchaseHistory = purchaseHistory.slice((pinPurchasePage - 1) * PAGE_SIZE, pinPurchasePage * PAGE_SIZE);
+  const availablePinRecords = pinRecords.filter((pin) => String(pin.status || "").toUpperCase() === "AVAILABLE");
+  const consumedPinRecords = pinRecords.filter((pin) => String(pin.status || "").toUpperCase() !== "AVAILABLE");
+  const pagedAvailablePinRecords = availablePinRecords.slice((pinAvailablePage - 1) * PAGE_SIZE, pinAvailablePage * PAGE_SIZE);
+  const pagedConsumedPinRecords = consumedPinRecords.slice((pinConsumedPage - 1) * PAGE_SIZE, pinConsumedPage * PAGE_SIZE);
   const pagedPinTransfers = pinTransfers.slice((pinTransferPage - 1) * PAGE_SIZE, pinTransferPage * PAGE_SIZE);
   const pagedPinUseHistory = pinUseHistory.slice((pinUsePage - 1) * PAGE_SIZE, pinUsePage * PAGE_SIZE);
   const receivedPinTransfers = pinTransfers.filter((row) => row.direction === "RECEIVED");
@@ -3751,7 +3758,8 @@ export default function Dashboard({ user, onLogout }) {
                             <p className="pg-eyebrow" style={{ margin: 0 }}>
                               {row.streakBased ? `GH for streak #${row.sourceStreakNumber || "—"}` : (Number(row.sequence || ((index % 2) + 1)) === 1 ? "Legacy 1st GH" : "Legacy 2nd GH")}
                             </p>
-                            <div className="mono" style={{ fontWeight: 800 }}>{row.phId || "PH ID pending"}</div>
+                            <div className="mono" style={{ fontWeight: 800 }}>GH ID: {row.masterGhId || row.phId || "Pending"}</div>
+                            <small className="mono" style={{ color: "var(--text-muted)" }}>Source PH: {row.phId || "—"}</small>
                           </div>
                         </div>
                         <span className={`pg-gh-status-pill status-${status.toLowerCase()}`}>{status.replaceAll("_", " ")}</span>
@@ -3820,7 +3828,7 @@ export default function Dashboard({ user, onLogout }) {
                       </span>
                       <div>
                         <strong className="mono">
-                          {row.phId || "PH record"} · {row.streakBased ? `STREAK ${row.sourceStreakNumber || "—"}` : `LEGACY GH ${row.sequence || "—"}`}
+                          {row.masterGhId ? `${row.masterGhId} · ` : ""}{row.phId || "PH record"} · {row.streakBased ? `STREAK ${row.sourceStreakNumber || "—"}` : `LEGACY GH ${row.sequence || "—"}`}
                         </strong>
                         <div style={{ fontSize: "0.78rem", color: "var(--text-sub)" }}>
                           PH: {row.ghUserId || "—"} · {row.ghUsername || "Member"}
@@ -4286,7 +4294,7 @@ export default function Dashboard({ user, onLogout }) {
                     <thead>
                       <tr>
                         <th>Sr. No.</th>
-                        <th>TX ID</th>
+                        <th>Order ID</th>
                         <th>Quantity</th>
                         <th>Value</th>
                         <th>Date &amp; Time</th>
@@ -4322,33 +4330,74 @@ export default function Dashboard({ user, onLogout }) {
             </div>
 
             <div>
-              <div className="between" style={{ marginBottom: 10 }}>
+              <div className="between" style={{ marginBottom: 12, flexWrap: "wrap", gap: 10 }}>
                 <div>
                   <p className="pg-eyebrow">YOUR PIN INVENTORY</p>
                   <h2 className="pg-rn-h2">My PINs</h2>
                 </div>
-                <span className="pg-demo-tag">{pinRecords.length} RECORDS</span>
+                <div className="pg-gh-tabs seg" role="tablist" aria-label="PIN inventory views">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={pinInventoryTab === "AVAILABLE"}
+                    className={pinInventoryTab === "AVAILABLE" ? "is-active" : ""}
+                    onClick={() => setPinInventoryTab("AVAILABLE")}
+                  >
+                    AVAILABLE <b>{availablePinRecords.length}</b>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={pinInventoryTab === "CONSUMED"}
+                    className={pinInventoryTab === "CONSUMED" ? "is-active" : ""}
+                    onClick={() => setPinInventoryTab("CONSUMED")}
+                  >
+                    CONSUMED <b>{consumedPinRecords.length}</b>
+                  </button>
+                </div>
               </div>
-              {pinRecords.length ? (
-                <div className="pg-rn-stack" style={{ gap: 8 }}>
-                  {pinRecords.map((pin) => (
-                    <div className="pg-pin-record" key={pin.id}>
-                      <span className="pg-pin-record-icon"><Icon name="pin" size={18} /></span>
-                      <div>
-                        <strong>{pin.id}</strong>
-                        <small>{new Date(pin.createdAt).toLocaleString()}</small>
-                      </div>
-                      <span className="pg-pin-pending">{pin.status}</span>
+              {(() => {
+                const isAvailableTab = pinInventoryTab === "AVAILABLE";
+                const tabRows = isAvailableTab ? availablePinRecords : consumedPinRecords;
+                const pagedRows = isAvailableTab ? pagedAvailablePinRecords : pagedConsumedPinRecords;
+                const activePage = isAvailableTab ? pinAvailablePage : pinConsumedPage;
+                const setActivePage = isAvailableTab ? setPinAvailablePage : setPinConsumedPage;
+                return tabRows.length ? (
+                  <>
+                    <div className="table-scroll pg-pin-wallet-table-wrap">
+                      <table className="pg-table pg-pin-wallet-table">
+                        <thead>
+                          <tr>
+                            <th>PIN ID</th>
+                            <th>Date &amp; Time</th>
+                            <th>Status</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {pagedRows.map((pin) => {
+                            const upperStatus = String(pin.status || "").toUpperCase();
+                            const badgeClass = upperStatus === "AVAILABLE" ? "badge b-ok" : "badge b-warn";
+                            return (
+                              <tr key={pin.id}>
+                                <td className="mono">{pin.id}</td>
+                                <td>{pin.createdAt ? formatPHDate(pin.createdAt) : "—"}</td>
+                                <td><span className={badgeClass}>{pin.status}</span></td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
                     </div>
-                  ))}
-                </div>
-              ) : (
-                <div className="pg-empty-state">
-                  <span><Icon name="pin" size={25} /></span>
-                  <b>No PINs purchased yet</b>
-                  <p>Your PIN purchase records will appear here.</p>
-                </div>
-              )}
+                    <Pagination page={activePage} total={tabRows.length} onChange={setActivePage} />
+                  </>
+                ) : (
+                  <div className="pg-empty-state">
+                    <span><Icon name="pin" size={25} /></span>
+                    <b>{isAvailableTab ? "No available PINs" : "No consumed PINs yet"}</b>
+                    <p>{isAvailableTab ? "Your available PINs will appear here after purchase or transfer." : "Used, requested, or burned PINs will appear here."}</p>
+                  </div>
+                );
+              })()}
             </div>
 
             {pinConfirmOpen && createPortal((() => {
@@ -4591,7 +4640,7 @@ export default function Dashboard({ user, onLogout }) {
                   "PeerGold PIN Shop — Payment Confirmed",
                   `Quantity: ${pinPurchaseSuccess.quantity} PIN(s)`,
                   `Order value: ${formatUsdtAmount(pinPurchaseSuccess.totalAmount)} USDT`,
-                  `Order reference: ${rcptRef}`,
+                  `Order ID: ${rcptRef}`,
                   `Transaction: ${rcptTx}`,
                   "Network: BNB Testnet"
                 ].join("\n");
@@ -4642,15 +4691,15 @@ export default function Dashboard({ user, onLogout }) {
                           </span>
                         </div>
                         <div className="pg-ps-gc-row">
-                          <span className="pg-ps-gc-label">Order reference</span>
+                          <span className="pg-ps-gc-label">Order ID</span>
                           <span className="pg-ps-gc-val">
                             <span className="pg-ps-mono pg-ps-rcpt-ref-text" title={rcptRef}>{rcptRef}</span>
                             <button
                               type="button"
                               className={`pg-ps-inline-icon-btn ${pinCopiedKey === "ref" ? "is-copied" : ""}`}
-                              title="Copy Order Reference"
-                              aria-label="Copy Order Reference"
-                              onClick={() => copyPinField("ref", rcptRef, "Order reference copied!")}
+                              title="Copy Order ID"
+                              aria-label="Copy Order ID"
+                              onClick={() => copyPinField("ref", rcptRef, "Order ID copied!")}
                             >
                               {pinCopiedKey === "ref" ? (
                                 <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round">
@@ -4817,53 +4866,6 @@ export default function Dashboard({ user, onLogout }) {
                 <div className="mono" style={{ fontSize: "1.35rem", fontWeight: 800, color: "#FDA4AF" }}>{Number(pinWalletSummary.used_burned || 0)}</div>
                 <small style={{ color: "var(--text-muted)" }}>Permanently consumed</small>
               </div>
-            </div>
-
-            <div>
-              <div className="between" style={{ marginBottom: 8 }}>
-                <div>
-                  <p className="pg-eyebrow">SHOP TRANSACTIONS</p>
-                  <h3 className="pg-rn-h3">Purchase History</h3>
-                  <p className="pg-subheading">Each PIN Shop order remains a separate purchase record.</p>
-                </div>
-                <span className="badge b-warn">{purchaseHistory.length} ORDERS</span>
-              </div>
-              {
-                <div className="table-scroll pg-pin-wallet-table-wrap">
-                  <table className="pg-table pg-pin-wallet-table">
-                    <thead>
-                      <tr>
-                        <th>Sr. No.</th>
-                        <th>TX ID</th>
-                        <th>Purchase Quantity</th>
-                        <th>Value</th>
-                        <th>Date &amp; Time</th>
-                        <th>Transaction Hash / Reference</th>
-                        <th>Status</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {pagedPurchaseHistory.map((row, i) => (
-                        <tr key={row.tx_id}>
-                          <td>{(pinPurchasePage - 1) * PAGE_SIZE + i + 1}</td>
-                          <td className="mono">{row.tx_id}</td>
-                          <td>{row.quantity}</td>
-                          <td className="mono">{money(row.total_amount)}</td>
-                          <td>{formatPHDate(row.created_at)}</td>
-                          <td className="mono">
-                            {row.transaction_hash && isBscScanHash(row.transaction_hash) ? (
-                              <a href={`https://testnet.bscscan.com/tx/${row.transaction_hash}`} target="_blank" rel="noopener noreferrer">{shortWalletValue(row.transaction_hash)}</a>
-                            ) : (row.practice_reference || "—")}
-                          </td>
-                          <td><span className="pg-pin-transfer-status">{row.status}</span></td>
-                        </tr>
-                      ))}
-                    {!purchaseHistory.length && <tr className="pg-history-empty-row"><td colSpan={7}>No history records yet.</td></tr>}
-                    </tbody>
-                  </table>
-                </div>
-              }
-              <Pagination page={pinPurchasePage} total={purchaseHistory.length} onChange={setPinPurchasePage} />
             </div>
 
             <div>

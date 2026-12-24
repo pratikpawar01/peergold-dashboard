@@ -837,7 +837,14 @@ router.post('/link-swap/system-gh', requireDepartment('link_swap'), async (req,r
       await client.query('ROLLBACK');
       return res.status(409).json({success:false,message:'Selected System ID is inactive or does not have a valid wallet address.'});
     }
-    const requestId=generateId('GH');
+    const masterGhId=generateId('GH');
+    let requestId='';
+    for(let attempt=0;attempt<10;attempt++){
+      const candidate=generateId('GHO');
+      const exists=await client.query('SELECT 1 FROM gh_requests WHERE id=$1 LIMIT 1',[candidate]);
+      if(!exists.rowCount){requestId=candidate;break;}
+    }
+    if(!requestId){await client.query('ROLLBACK');return res.status(503).json({success:false,message:'Could not generate a unique System GH ID. Please retry.'});}
     const result=await client.query(`INSERT INTO gh_requests(
         id,member_id,member_name,requested_amount,unmatched_balance,status,priority,metadata,
         gh_type,eligible_at,system_wallet_profile_id,system_id,wallet_address
@@ -846,7 +853,7 @@ router.post('/link-swap/system-gh', requireDepartment('link_swap'), async (req,r
         requestId,
         `System ID: ${selected.public_uid}`,
         amount,
-        JSON.stringify({source:'SYSTEM_ID',adminCreatedBy:req.auth.email,systemUid:selected.public_uid}),
+        JSON.stringify({source:'SYSTEM_ID',adminCreatedBy:req.auth.email,systemUid:selected.public_uid,masterGhId}),
         selected.id,
         selected.public_uid,
         selected.wallet_address

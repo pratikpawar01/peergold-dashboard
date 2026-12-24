@@ -903,7 +903,9 @@ export default function LinkSwapWorkspace() {
                         </td>
                         <td>
                           {l.receiver_name || "Receiver"}
-                          <small>{l.system_id || short(l.gh_id)}</small>
+                          <small>{l.system_id || "—"}</small>
+                          <small className="gold-text">Sys: {short(l.gh_id)}</small>
+                          {l.master_gh_id && l.master_gh_id !== l.gh_id && <small>Master: {short(l.master_gh_id)}</small>}
                           {l.gh_type && <GHTypeBadge type={l.gh_type} />}
                           {l.wallet_address && <small>{short(l.wallet_address)}</small>}
                         </td>
@@ -984,7 +986,7 @@ export default function LinkSwapWorkspace() {
                   <th>Sr. No.</th>
                   <th>Date</th>
                   <th>Time</th>
-                  <th>GH Request ID</th>
+                  <th>System / Master GH ID</th>
                   <th>Member</th>
                   <th>GH Category</th>
                   <th>Amount</th>
@@ -998,14 +1000,17 @@ export default function LinkSwapWorkspace() {
                     <td>{index + 1}</td>
                     <td>{dateOnly(row.created_at)}</td>
                     <td>{time(row.created_at)}</td>
-                    <td className="gold-text">{short(row.id)}</td>
+                    <td>
+                      <b className="gold-text">{short(row.id)}</b>
+                      {row.master_gh_id && row.master_gh_id !== row.id && <small>Master: {short(row.master_gh_id)}</small>}
+                    </td>
                     <td>
                       <b>{row.member_name || row.system_id || "GH Receiver"}</b>
                       <small>{row.system_id || row.user_code || row.referral_code || short(row.member_id)}</small>
                     </td>
                     <td>
                       <GHTypeBadge type={row.gh_type} />
-                      {row.gh_type === "WORKING_INCOME" && row.metadata?.splitPart && <small className="pg-ls-gh-wait-tag">MEMBER REQUEST {short(row.metadata.memberRequestId)} · PART {row.metadata.splitPart}/2</small>}
+                      {row.gh_type === "WORKING_INCOME" && row.metadata?.splitPart && <small className="pg-ls-gh-wait-tag">MASTER {short(row.master_gh_id || row.metadata.memberRequestId)} · PART {row.metadata.splitPart}/2</small>}
                     </td>
                     <td className="amount">{money(row.requested_amount)}</td>
                     <td className="amount">{money(row.unmatched_balance)}</td>
@@ -1077,10 +1082,14 @@ function AssignmentQueueTable({rows,kind,selected,onToggle}) {
       <tbody>{rows.map((row,index)=><tr key={row.id} className={selected.includes(row.id)?"is-selected":""}>
         <td className="select-col"><input type="checkbox" aria-label={`Select ${isPh?"PH":"GH"} ${row.id}`} checked={selected.includes(row.id)} onChange={()=>onToggle(row.id)}/></td>
         <td>{index+1}</td>
-        <td><b>{row.member_name||row.system_id||(isPh?"PH Member":"GH Receiver")}</b><small>{short(row.id)}</small></td>
+        <td>
+          <b>{row.member_name||row.system_id||(isPh?"PH Member":"GH Receiver")}</b>
+          <small>{isPh?short(row.id):`Sys: ${short(row.id)}`}</small>
+          {!isPh&&row.master_gh_id&&row.master_gh_id!==row.id&&<small>Master: {short(row.master_gh_id)}</small>}
+        </td>
         <td>{row.system_id||row.user_code||row.referral_code||short(row.member_id)}</td>
         <td className="wallet-col">{row.wallet_address||"Wallet not registered"}</td>
-        {!isPh&&<td><GHTypeBadge type={row.gh_type}/>{row.metadata?.splitPart&&<small className="pg-ls-gh-wait-tag">REQUEST {short(row.metadata.memberRequestId)} · PART {row.metadata.splitPart}/2</small>}{row.metadata?.requeuedAfter24h&&<small className="pg-ls-gh-wait-tag">24H WAIT</small>}</td>}
+        {!isPh&&<td><GHTypeBadge type={row.gh_type}/>{row.metadata?.splitPart&&<small className="pg-ls-gh-wait-tag">MASTER {short(row.master_gh_id||row.metadata.memberRequestId)} · PART {row.metadata.splitPart}/2</small>}{row.metadata?.requeuedAfter24h&&<small className="pg-ls-gh-wait-tag">24H WAIT</small>}</td>}
         <td className="amount">{money(isPh?row.amount:row.requested_amount)}</td>
         <td className="amount">{money(row.unmatched_balance)}</td>
         <td>{dateOnly(row.created_at)}<small>{time(row.created_at)}</small></td>
@@ -1158,7 +1167,7 @@ function QueueTable({ title, description, rows, kind }) {
             <tr>
               <th>Sr. No.</th>
               <th>{kind === "gh" ? "Member / GH Type" : "Member / Sender ID"}</th>
-              <th>Request ID</th>
+              <th>{kind === "gh" ? "System / Master GH ID" : "Request ID"}</th>
               <th>Date</th>
               <th>Time</th>
               <th>Wallet Address</th>
@@ -1175,9 +1184,12 @@ function QueueTable({ title, description, rows, kind }) {
                 <td>
                   <b>{x.member_name || "Member"}</b>
                   <small>{x.system_id || x.user_code || x.referral_code || short(x.member_id)}</small>
-                  {kind === "gh" && <><GHTypeBadge type={x.gh_type}/>{x.metadata?.splitPart&&<small className="pg-ls-gh-wait-tag">REQUEST {short(x.metadata.memberRequestId)} · PART {x.metadata.splitPart}/2</small>}</>}
+                  {kind === "gh" && <><GHTypeBadge type={x.gh_type}/>{x.metadata?.splitPart&&<small className="pg-ls-gh-wait-tag">MASTER {short(x.master_gh_id||x.metadata.memberRequestId)} · PART {x.metadata.splitPart}/2</small>}</>}
                 </td>
-                <td className="gold-text">{short(x.id)}</td>
+                <td>
+                  <b className="gold-text">{short(x.id)}</b>
+                  {kind === "gh" && x.master_gh_id && x.master_gh_id !== x.id && <small>Master: {short(x.master_gh_id)}</small>}
+                </td>
                 <td>{dateOnly(x.created_at)}</td>
                 <td>{time(x.created_at)}{kind === "gh" && x.eligible_at && <small>Eligible: {date(x.eligible_at)}</small>}</td>
                 <td className="pg-ls-wallet-cell">{x.wallet_address || "Wallet not registered"}</td>

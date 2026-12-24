@@ -358,13 +358,13 @@ async function sendOtpEmail(to, code, purpose, testAlias = false) {
 router.get("/referral/:code", async (req, res, next) => {
   try {
     const code = String(req.params.code || "").trim().toUpperCase();
-    if (!/^[A-Z0-9]{3,32}$/.test(code)) {
+    if (!/^[A-Z0-9-]{3,32}$/.test(code)) {
       return res.status(400).json({ success: false, message: "Enter a valid referral code." });
     }
     const result = await pool.query(
-      `SELECT full_name, referral_code
+      `SELECT full_name, COALESCE(NULLIF(user_code,''), referral_code) AS display_code
        FROM members
-       WHERE referral_code=$1 AND status='active'
+       WHERE (UPPER(referral_code)=UPPER($1) OR UPPER(user_code)=UPPER($1)) AND status='active'
        LIMIT 1`,
       [code]
     );
@@ -373,7 +373,7 @@ router.get("/referral/:code", async (req, res, next) => {
     }
     return res.json({
       success: true,
-      referral: { code: result.rows[0].referral_code, fullName: result.rows[0].full_name }
+      referral: { code: result.rows[0].display_code, fullName: result.rows[0].full_name }
     });
   } catch (error) {
     next(error);
@@ -461,7 +461,7 @@ router.post("/register", registrationOtpLimiter, async (req, res, next) => {
 
     if (sponsorCode) {
       const sponsor = await pool.query(
-        "SELECT referral_code FROM members WHERE referral_code=$1 AND status='active'",
+        "SELECT referral_code FROM members WHERE (UPPER(referral_code)=UPPER($1) OR UPPER(user_code)=UPPER($1)) AND status='active' LIMIT 1",
         [sponsorCode]
       );
 
@@ -671,8 +671,22 @@ router.post(
           FOR UPDATE OF m`
       );
 
-      const referralCode = `PG${crypto.randomBytes(5).toString("hex").toUpperCase()}`;
-      const userCode = generateId("UID");
+      let userCode = "";
+      for (let attempt = 0; attempt < 20; attempt++) {
+        const candidate = generateId("UID");
+        const exists = await client.query(
+          "SELECT 1 FROM members WHERE UPPER(user_code)=UPPER($1) OR UPPER(referral_code)=UPPER($1) LIMIT 1",
+          [candidate]
+        );
+        if (!exists.rowCount) {
+          userCode = candidate;
+          break;
+        }
+      }
+      if (!userCode) {
+        throw Object.assign(new Error("Could not generate a unique User ID. Please retry."), { status: 503 });
+      }
+      const referralCode = userCode;
       let resolvedSponsorCode = String(payload.sponsorCode || "").trim().toUpperCase();
       let isInitialRoot = false;
 
@@ -695,12 +709,13 @@ router.post(
           resolvedSponsorCode = String(root.referral_code).toUpperCase();
         } else {
           const sponsor = await client.query(
-            "SELECT referral_code FROM members WHERE referral_code=$1 AND status='active' FOR SHARE",
+            "SELECT referral_code FROM members WHERE (UPPER(referral_code)=UPPER($1) OR UPPER(user_code)=UPPER($1)) AND status='active' LIMIT 1 FOR SHARE",
             [resolvedSponsorCode]
           );
           if (!sponsor.rowCount) {
             throw Object.assign(new Error("Referral code not found or inactive."), { status: 400 });
           }
+          resolvedSponsorCode = String(sponsor.rows[0].referral_code).toUpperCase();
         }
       }
 

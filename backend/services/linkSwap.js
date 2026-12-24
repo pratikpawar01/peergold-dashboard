@@ -91,6 +91,7 @@ async function getQueues({ phLimit = 50, ghLimit = 50 } = {}) {
     pool.query(
       `SELECT g.id,g.member_id,g.member_name,g.requested_amount,g.unmatched_balance,GREATEST(g.priority,CASE WHEN g.created_at<=NOW()-INTERVAL '24 hours' THEN 20000 ELSE 0 END) AS priority,g.status,g.created_at,
               g.gh_type,g.eligible_at,g.system_wallet_profile_id,g.metadata,
+              COALESCE(NULLIF(g.metadata->>'masterGhId',''),NULLIF(g.metadata->>'memberRequestId',''),g.id) AS master_gh_id,
               COALESCE(g.system_id,m.user_code,m.referral_code) AS system_id,
               COALESCE(NULLIF(m.verified_wallet_address,''),NULLIF(g.wallet_address,''),NULLIF(m.wallet_address,''),sw.wallet_address,'') AS wallet_address,
               m.user_code,m.referral_code
@@ -104,6 +105,7 @@ async function getQueues({ phLimit = 50, ghLimit = 50 } = {}) {
       `SELECT l.id,l.ph_id,l.gh_id,l.sender_id,l.receiver_id,l.system_wallet_profile_id,l.amount,l.status,l.expires_at,l.created_at,
               l.slip_url,p.payment_sent_at AS ph_completed_at,p.created_at AS ph_requested_at,p.status AS ph_status,
               sp.member_name AS sender_name,COALESCE(gp.member_name, 'System ID: '||sw.system_id) AS receiver_name,
+              COALESCE(NULLIF(gp.metadata->>'masterGhId',''),NULLIF(gp.metadata->>'memberRequestId',''),gp.id) AS master_gh_id,
               gp.gh_type,COALESCE(gp.system_id,gm.user_code,gm.referral_code) AS system_id,COALESCE(NULLIF(gm.verified_wallet_address,''),NULLIF(gp.wallet_address,''),NULLIF(gm.wallet_address,''),sw.wallet_address,'') AS wallet_address
        FROM help_links l
        LEFT JOIN ph_requests p ON p.id=l.ph_id

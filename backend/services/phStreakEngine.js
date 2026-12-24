@@ -32,15 +32,29 @@ async function releaseQualifiedGroupGH(client, { memberId, group, cycleId, succe
     [sourceCycleId, group.id]
   );
   for (const row of sourcePH.rows) {
+    const existingMaster = await client.query(
+      `SELECT metadata->>'masterGhId' AS master_gh_id FROM gh_requests
+       WHERE source_ph_id=$1 AND COALESCE(metadata->>'masterGhId','') <> '' LIMIT 1`,
+      [row.ph_id]
+    );
+    const masterGhId = existingMaster.rows[0]?.master_gh_id || generateId('GH');
     for (let installment = 1; installment <= 3; installment++) {
-      const ghId = generateId('GH');
-      const inserted = await client.query(
-        `INSERT INTO gh_requests(id,member_id,member_name,requested_amount,unmatched_balance,status,metadata,gh_type,eligible_at,source_ph_id,source_installment)
-         SELECT $1,p.member_id,p.member_name,10,10,'OPEN',$2::jsonb,'PH_USER',NOW(),p.id,$3
-         FROM ph_requests p WHERE p.id=$4
-         ON CONFLICT(source_ph_id,source_installment) WHERE source_ph_id IS NOT NULL DO NOTHING RETURNING id`,
-        [ghId, JSON.stringify({ source:'PH_STREAK',groupId:group.id,sourceCycleId,sourceSuccessNumber:successNumber-6,releasedAtSuccess:successNumber,installment,installments:3,receivingWindowHours:24 }), installment, row.ph_id]
-      );
+      let inserted = { rowCount: 0, rows: [] };
+      for (let attempt = 0; attempt < 10; attempt++) {
+        const ghId = generateId('GHO');
+        try {
+          inserted = await client.query(
+            `INSERT INTO gh_requests(id,member_id,member_name,requested_amount,unmatched_balance,status,metadata,gh_type,eligible_at,source_ph_id,source_installment)
+             SELECT $1,p.member_id,p.member_name,10,10,'OPEN',$2::jsonb,'PH_USER',NOW(),p.id,$3
+             FROM ph_requests p WHERE p.id=$4
+             ON CONFLICT(source_ph_id,source_installment) WHERE source_ph_id IS NOT NULL DO NOTHING RETURNING id`,
+            [ghId, JSON.stringify({ source:'PH_STREAK',groupId:group.id,sourceCycleId,sourceSuccessNumber:successNumber-6,releasedAtSuccess:successNumber,installment,installments:3,receivingWindowHours:24,masterGhId }), installment, row.ph_id]
+          );
+          break;
+        } catch (err) {
+          if (err.code !== '23505' || attempt === 9) throw err;
+        }
+      }
       if (inserted.rowCount) {
         await client.query(
           `INSERT INTO ph_streak_gh_releases(group_id,source_cycle_id,source_ph_id,installment,gh_id)
@@ -50,7 +64,7 @@ async function releaseQualifiedGroupGH(client, { memberId, group, cycleId, succe
         await client.query(
           `INSERT INTO ph_streak_event_history(member_id,cycle_id,group_id,event_key,event_type,streak_number,ph_quantity,ph_value,status,details)
            VALUES($1::uuid,$2::uuid,$3::uuid,$4,'GH_ELIGIBLE',$5,1,10,'ELIGIBLE',$6::jsonb) ON CONFLICT(event_key) DO NOTHING`,
-          [memberId,sourceCycleId,group.id,`gh-release:${inserted.rows[0].id}`,successNumber,JSON.stringify({ghRequestId:inserted.rows[0].id,sourcePhId:row.ph_id,installment,installments:3})]
+          [memberId,sourceCycleId,group.id,`gh-release:${inserted.rows[0].id}`,successNumber,JSON.stringify({ghRequestId:inserted.rows[0].id,masterGhId,sourcePhId:row.ph_id,installment,installments:3})]
         );
       }
     }
@@ -256,15 +270,29 @@ async function recordVerifiedPH(client, { ph, memberId, transactionHash, verifie
         const sourceCycleId = source.rows[0].id;
         const sourcePH = await client.query(`SELECT ph_id FROM ph_streak_cycle_group_requests WHERE cycle_id=$1::uuid AND group_id=$2::uuid ORDER BY ph_id`, [sourceCycleId,group.id]);
         for (const row of sourcePH.rows) {
+          const existingMaster = await client.query(
+            `SELECT metadata->>'masterGhId' AS master_gh_id FROM gh_requests
+             WHERE source_ph_id=$1 AND COALESCE(metadata->>'masterGhId','') <> '' LIMIT 1`,
+            [row.ph_id]
+          );
+          const masterGhId = existingMaster.rows[0]?.master_gh_id || generateId('GH');
           for (let installment=1; installment<=3; installment++) {
-            const ghId = generateId('GH');
-            const inserted = await client.query(
-              `INSERT INTO gh_requests(id,member_id,member_name,requested_amount,unmatched_balance,status,metadata,gh_type,eligible_at,source_ph_id,source_installment)
-               SELECT $1,p.member_id,p.member_name,10,10,'OPEN',$2::jsonb,'PH_USER',NOW(),p.id,$3
-               FROM ph_requests p WHERE p.id=$4
-               ON CONFLICT(source_ph_id,source_installment) WHERE source_ph_id IS NOT NULL DO NOTHING RETURNING id`,
-              [ghId, JSON.stringify({source:'PH_STREAK',groupId:group.id,sourceCycleId,sourceSuccessNumber:next-6,releasedAtSuccess:next,installment,installments:3,receivingWindowHours:24}), installment, row.ph_id]
-            );
+            let inserted = { rowCount: 0, rows: [] };
+            for (let attempt=0; attempt<10; attempt++) {
+              const ghId = generateId('GHO');
+              try {
+                inserted = await client.query(
+                  `INSERT INTO gh_requests(id,member_id,member_name,requested_amount,unmatched_balance,status,metadata,gh_type,eligible_at,source_ph_id,source_installment)
+                   SELECT $1,p.member_id,p.member_name,10,10,'OPEN',$2::jsonb,'PH_USER',NOW(),p.id,$3
+                   FROM ph_requests p WHERE p.id=$4
+                   ON CONFLICT(source_ph_id,source_installment) WHERE source_ph_id IS NOT NULL DO NOTHING RETURNING id`,
+                  [ghId, JSON.stringify({source:'PH_STREAK',groupId:group.id,sourceCycleId,sourceSuccessNumber:next-6,releasedAtSuccess:next,installment,installments:3,receivingWindowHours:24,masterGhId}), installment, row.ph_id]
+                );
+                break;
+              } catch (err) {
+                if (err.code !== '23505' || attempt === 9) throw err;
+              }
+            }
             if (inserted.rowCount) {
               await client.query(
                 `INSERT INTO ph_streak_gh_releases(group_id,source_cycle_id,source_ph_id,installment,gh_id)
@@ -273,7 +301,7 @@ async function recordVerifiedPH(client, { ph, memberId, transactionHash, verifie
               );
               await client.query(`INSERT INTO ph_streak_event_history(member_id,cycle_id,group_id,event_key,event_type,streak_number,ph_quantity,ph_value,status,details)
                 VALUES($1::uuid,$2::uuid,$3::uuid,$4,'GH_ELIGIBLE',$5,1,10,'ELIGIBLE',$6::jsonb) ON CONFLICT(event_key) DO NOTHING`,
-                [memberId,sourceCycleId,group.id,`gh-release:${inserted.rows[0].id}`,next,JSON.stringify({ghRequestId:inserted.rows[0].id,sourcePhId:row.ph_id,installment,installments:3})]);
+                [memberId,sourceCycleId,group.id,`gh-release:${inserted.rows[0].id}`,next,JSON.stringify({ghRequestId:inserted.rows[0].id,masterGhId,sourcePhId:row.ph_id,installment,installments:3})]);
             }
           }
         }

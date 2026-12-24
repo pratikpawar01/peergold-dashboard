@@ -107,7 +107,7 @@ const SCHEMA_SQL = `
         ON wallet_link_challenges(member_id, created_at DESC);
 
       ALTER TABLE members ADD COLUMN IF NOT EXISTS user_code VARCHAR(32);
-      UPDATE members SET user_code = 'PCH-' || LPAD(FLOOR(RANDOM()*1000000)::int::text,6,'0') WHERE user_code IS NULL OR user_code = '' OR user_code = referral_code;
+      UPDATE members SET user_code = 'PCH-' || LPAD(FLOOR(RANDOM()*1000000)::int::text,6,'0') WHERE user_code IS NULL OR user_code = '';
       CREATE UNIQUE INDEX IF NOT EXISTS members_user_code_uidx ON members(user_code);
 
       CREATE TABLE IF NOT EXISTS ph_requests (
