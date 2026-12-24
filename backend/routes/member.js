@@ -587,7 +587,7 @@ router.get('/team-overview', async (req,res,next)=>{
     `,[memberId]);
     const qualifiedDirectsResult = await db.query('SELECT COUNT(*)::int AS total FROM member_direct_qualifications WHERE sponsor_member_id=$1',[memberId]);
     const working = await db.query(`SELECT
-      COALESCE((SELECT SUM(amount) FROM member_income_ledger WHERE member_id=$1 AND source_type='WORKING_INCOME' AND status='unclaimed'),0)::numeric AS earned,
+      COALESCE((SELECT SUM(amount) FROM member_income_ledger WHERE member_id=$1 AND source_type IN ('LEVEL_INCOME','WORKING_INCOME') AND status='unclaimed'),0)::numeric AS earned,
       COALESCE((SELECT SUM(requested_amount) FROM gh_requests WHERE member_id=$1 AND gh_type='WORKING_INCOME' AND status<>'CANCELLED'),0)::numeric AS requested`,[memberId]);
     const workingHistory = await db.query(`SELECT id,requested_amount,status,created_at,metadata,
       NULLIF(metadata->>'receiverConfirmedAt','') AS received_at,
@@ -798,25 +798,59 @@ router.get('/income-history', async(req,res,next)=>{
     const page=Math.max(1,Math.min(100000,Number.parseInt(req.query.page,10)||1));
     const pageSize=10;
     const offset=(page-1)*pageSize;
-    const countResult=await pool.query(`SELECT COUNT(*)::int AS total FROM member_income_ledger WHERE member_id=$1 AND source_type='LEVEL_INCOME' AND status<>'reversed'`,[req.auth.sub]);
-    const total=Number(countResult.rows[0]?.total||0);
     const result=await pool.query(`
-      SELECT l.id,l.source_type,l.source_reference,l.amount,l.status,l.earned_at,l.claimed_at,l.metadata,
-             COALESCE(NULLIF(src.user_code,''),src.referral_code,l.metadata->>'sourceMemberId') AS source_member_user_id,
-             COALESCE(src.full_name,l.metadata->>'sourceMemberName','Member') AS source_member_name,
-             COALESCE(ph_meta.ph_quantity,1)::int AS ph_quantity,
-             COALESCE(ph_meta.ph_value::text,l.metadata->>'phAmount',l.metadata->>'baseAmount','0')::numeric AS ph_value
-      FROM member_income_ledger l
-      LEFT JOIN members src ON src.id=NULLIF(l.metadata->>'sourceMemberId','')::uuid
-      LEFT JOIN LATERAL (
-        SELECT COALESCE(NULLIF(p.metadata->>'quantity','')::int,1) AS ph_quantity,
-               p.amount AS ph_value
-        FROM ph_requests p WHERE p.id=l.source_reference LIMIT 1
-      ) ph_meta ON TRUE
-      WHERE l.member_id=$1 AND l.source_type='LEVEL_INCOME' AND l.status<>'reversed'
-      ORDER BY l.earned_at DESC,l.id DESC LIMIT $2 OFFSET $3
+      WITH ledger_rows AS (
+        SELECT l.id,l.source_type,l.source_reference,l.amount,l.status,l.earned_at,l.claimed_at,l.metadata,
+               COALESCE(NULLIF(src.user_code,''),src.referral_code,l.metadata->>'sourceMemberId') AS source_member_user_id,
+               COALESCE(src.full_name,l.metadata->>'sourceMemberName','Member') AS source_member_name,
+               COALESCE(NULLIF(p.metadata->>'quantity','')::int,1)::int AS ph_quantity,
+               COALESCE(p.amount::text,l.metadata->>'phAmount',l.metadata->>'baseAmount','0')::numeric AS ph_value,
+               NULLIF(BTRIM(COALESCE(p.metadata->>'batchPaymentTxHash',p.payment_tx_hash,'')),'') AS tx_hash,
+               CASE
+                 WHEN NULLIF(BTRIM(COALESCE(p.metadata->>'batchPaymentTxHash',p.payment_tx_hash,'')),'') IS NOT NULL
+                   THEN 'TX:' || LOWER(BTRIM(COALESCE(p.metadata->>'batchPaymentTxHash',p.payment_tx_hash)))
+                        || ':SRC:' || COALESCE(l.metadata->>'sourceMemberId','')
+                        || ':LVL:' || COALESCE(l.metadata->>'level',l.metadata->>'generation','')
+                 ELSE 'ROW:' || l.id::text
+               END AS group_key
+        FROM member_income_ledger l
+        LEFT JOIN members src ON src.id=NULLIF(l.metadata->>'sourceMemberId','')::uuid
+        LEFT JOIN ph_requests p ON p.id=l.source_reference
+        WHERE l.member_id=$1 AND l.source_type='LEVEL_INCOME' AND l.status<>'reversed'
+      ),
+      grouped AS (
+        SELECT
+          group_key AS id,
+          'LEVEL_INCOME'::text AS source_type,
+          MIN(source_reference) AS source_reference,
+          SUM(amount)::numeric AS amount,
+          MAX(status) AS status,
+          MAX(earned_at) AS earned_at,
+          MAX(claimed_at) AS claimed_at,
+          (ARRAY_AGG(metadata ORDER BY earned_at DESC,id DESC))[1] AS metadata,
+          MAX(source_member_user_id) AS source_member_user_id,
+          MAX(source_member_name) AS source_member_name,
+          SUM(ph_quantity)::int AS ph_quantity,
+          SUM(ph_value)::numeric AS ph_value,
+          MAX(tx_hash) AS tx_hash,
+          COUNT(*)::int AS grouped_ph_count
+        FROM ledger_rows
+        GROUP BY group_key
+      )
+      SELECT *,COUNT(*) OVER()::int AS _total_count
+      FROM grouped
+      ORDER BY earned_at DESC,id DESC
+      LIMIT $2 OFFSET $3
     `,[req.auth.sub,pageSize,offset]);
-    const rows=result.rows.map(row=>({...row,amount:Number(row.amount),ph_quantity:Number(row.ph_quantity||1),ph_value:Number(row.ph_value||0),incomeType:'LEVEL_INCOME'}));
+    const total=Number(result.rows[0]?._total_count||0);
+    const rows=result.rows.map(({_total_count,...row})=>({
+      ...row,
+      amount:Number(row.amount),
+      ph_quantity:Number(row.ph_quantity||1),
+      ph_value:Number(row.ph_value||0),
+      grouped_ph_count:Number(row.grouped_ph_count||1),
+      incomeType:'LEVEL_INCOME'
+    }));
     const summaryResult=await pool.query(`SELECT COALESCE(SUM(amount),0)::numeric AS total FROM member_income_ledger WHERE member_id=$1 AND source_type='LEVEL_INCOME' AND status<>'reversed'`,[req.auth.sub]);
     res.json({success:true,history:rows,summary:{LEVEL_INCOME:Number(summaryResult.rows[0]?.total||0)},page,pageSize,total,pages:Math.max(1,Math.ceil(total/pageSize))});
   }catch(error){next(error);}
@@ -2232,7 +2266,7 @@ router.post('/gh-requests', async (req,res,next) => {
     if(!Number.isInteger(quantity)||quantity<1||quantity>100) throw fail('Choose between 1 and 100 GH requests.');
     const member=await client.query('SELECT full_name,status FROM members WHERE id=$1 FOR UPDATE',[req.auth.sub]);
     if(!member.rowCount||member.rows[0].status!=='active') throw fail('Active member account required.',403);
-    const earned=await client.query(`SELECT COALESCE(SUM(amount),0)::numeric AS total FROM member_income_ledger WHERE member_id=$1 AND source_type='WORKING_INCOME' AND status='unclaimed'`,[req.auth.sub]);
+    const earned=await client.query(`SELECT COALESCE(SUM(amount),0)::numeric AS total FROM member_income_ledger WHERE member_id=$1 AND source_type IN ('LEVEL_INCOME','WORKING_INCOME') AND status='unclaimed'`,[req.auth.sub]);
     const reserved=await client.query(`SELECT COALESCE(SUM(requested_amount),0)::numeric AS total FROM gh_requests WHERE member_id=$1 AND gh_type='WORKING_INCOME' AND status<>'CANCELLED'`,[req.auth.sub]);
     const available=Number(earned.rows[0].total)-Number(reserved.rows[0].total);
     const eligible=Math.floor((available+0.000001)/20);
@@ -2252,6 +2286,7 @@ router.post('/gh-requests', async (req,res,next) => {
       created.push({id:memberRequestId,requested_amount:20,parts:childRows});
     }
     await client.query('COMMIT');
+    if (typeof _teamOverviewCache !== 'undefined') _teamOverviewCache.delete(String(req.auth.sub));
     res.status(201).json({success:true,requests:created,requestCount:created.length,adminGhRecordCount:created.length*2,message:`${created.length} Working Income GH request(s) created. Each member request is represented by two separate 10 USDT GH records in Admin Link Swap.`});
   } catch(error){try{await client.query('ROLLBACK');}catch(_){} next(error);} finally{client.release();}
 });

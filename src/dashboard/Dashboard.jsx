@@ -2192,7 +2192,7 @@ export default function Dashboard({ user, onLogout }) {
     event.preventDefault();
     try {
       const result = await apiRequest("/member/gh-requests", { method: "POST", body: JSON.stringify({ quantity: Number(ghQuantity) }) });
-      await Promise.all([loadMemberActivity(), loadTeamOverview()]);
+      await Promise.all([loadMemberActivity(1, false, true), loadTeamOverview(true)]);
       setGhMessage(result.message || "Working Income GH request created.");
       showToast(`Created ${ghQuantity} Working Income GH request(s)`);
       setGhQuantity(1);
