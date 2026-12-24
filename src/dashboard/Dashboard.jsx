@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from "react";
+import { createLatestLoader, syncWithRetry } from "./phSync.js";
 import { createPortal } from "react-dom";
 import { useAppKit } from "@reown/appkit/react";
-import { useAccount, useChainId, usePublicClient, useSignMessage, useSwitchChain, useWalletClient } from "wagmi";
+import { useAccount, useChainId, useDisconnect, usePublicClient, useSignMessage, useSwitchChain, useWalletClient } from "wagmi";
 import { parseAbi, parseUnits } from "viem";
 import "./Dashboard.css";
 import "./Dashboard.mobile.css";
@@ -35,6 +36,41 @@ const FlameIcon = ({ size = 26 }) => {
     </svg>
   );
 };
+
+/* Official Tether USDT & BNB icons used in the PIN Shop checkout modal */
+const UsdtCoinIcon = ({ size = 16, style }) => (
+  <svg width={size} height={size} viewBox="0 0 64 64" fill="none" aria-hidden="true" style={{ flexShrink: 0, ...style }}>
+    <circle cx="32" cy="32" r="32" fill="#26A17B" />
+    <path
+      fill="#FFFFFF"
+      d="M35.6 34.4v-.02c-.21.02-1.3.08-3.59.08-1.86 0-3.17-.05-3.64-.08v.02c-7.18-.32-12.54-1.57-12.54-3.07 0-1.5 5.36-2.75 12.54-3.07v4.9c.48.03 1.82.11 3.67.11 2.23 0 3.35-.09 3.56-.11v-4.9c7.17.32 12.51 1.57 12.51 3.07 0 1.5-5.34 2.75-12.51 3.07zm0-6.64v-4.38h10.02V16.7H18.42v6.68h9.95v4.37c-8.11.37-14.2 1.98-14.2 3.9 0 1.93 6.09 3.53 14.2 3.9v13.97h7.23V35.55c8.09-.37 14.17-1.97 14.17-3.9 0-1.92-6.08-3.52-14.17-3.89z"
+    />
+  </svg>
+);
+
+const BnbChainIcon = ({ size = 15 }) => (
+  <svg width={size} height={size} viewBox="0 0 32 32" fill="none" aria-hidden="true" style={{ flexShrink: 0 }}>
+    <path
+      d="M16 4l4.5 4.5-6 6-4.5-4.5L16 4zm8.5 8.5L29 17l-4.5 4.5-4.5-4.5 4.5-4.5zM7.5 12.5L12 17l-4.5 4.5L3 17l4.5-4.5zm8.5 8.5l4.5 4.5L16 30l-4.5-4.5L16 21zm0-7l3 3-3 3-3-3 3-3z"
+      fill="#F3BA2F"
+    />
+  </svg>
+);
+
+const PIN_SUCCESS_SPARKLES = Array.from({ length: 12 }, (_, i) => {
+  const angle = (Math.PI * 2 * i) / 12;
+  const dist = 46 + (i % 3) * 7;
+  const colors = ["#FDE68A", "#F59E0B", "#10B981", "#34D399", "#A78BFA"];
+  return {
+    key: i,
+    color: colors[i % colors.length],
+    dx: `${Math.round(Math.cos(angle) * dist)}px`,
+    dy: `${Math.round(Math.sin(angle) * dist)}px`
+  };
+});
+
+const formatUsdtAmount = (value) =>
+  Number(value || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 /* ============================================================================
    ICON SET (original 23 + fixed 5 missing: flame, arrow-up-right, lock, x, external-link)
@@ -475,6 +511,7 @@ function TelegramConnectCard() {
 export default function Dashboard({ user, onLogout }) {
   const { open: openWalletModal } = useAppKit();
   const { address: connectedWalletAddress, isConnected: isWalletConnected } = useAccount();
+  const { disconnectAsync } = useDisconnect();
   const chainId = useChainId();
   const publicClient = usePublicClient();
   const { data: walletClient } = useWalletClient();
@@ -505,6 +542,8 @@ export default function Dashboard({ user, onLogout }) {
   const [pinPurchaseSuccess, setPinPurchaseSuccess] = useState(null);
   const [pinPaymentOrder, setPinPaymentOrder] = useState(null);
   const [pinPaymentBusy, setPinPaymentBusy] = useState(false);
+  const [pinVerifyStep, setPinVerifyStep] = useState(0);
+  const [pinCopiedKey, setPinCopiedKey] = useState("");
   // Synchronous checkout lock: React state alone cannot stop two clicks in the same render.
   const pinPurchaseLock = useRef(false);
   const [phRequestSuccess, setPhRequestSuccess] = useState(null);
@@ -609,9 +648,11 @@ export default function Dashboard({ user, onLogout }) {
   const teamOverviewLoadedAtRef = useRef(0);
   const autoVerifyBatchRef = useRef(false);
   const autoVerifySingleRef = useRef(false);
-  const streakRequestRef = useRef(null);
   const streakLoadedAtRef = useRef(0);
-  const activityRequestRef = useRef(null);
+  const activityLoaderRef = useRef(createLatestLoader());
+  const streakLoaderRef = useRef(createLatestLoader());
+  // "" = confirmed, "checking" = waiting for the server, "unknown" = could not confirm.
+  const [phSyncState, setPhSyncState] = useState("");
   const activityLoadedAtRef = useRef(0);
   const settingsLoadedAtRef = useRef(0);
   const incomeLoadedAtRef = useRef(0);
@@ -962,10 +1003,7 @@ export default function Dashboard({ user, onLogout }) {
     if (!force && streakLoadedAtRef.current && Date.now() - streakLoadedAtRef.current < 45_000) {
       return null;
     }
-    if (streakRequestRef.current) return streakRequestRef.current;
-    const request = (async () => {
-      try {
-        const data = await apiRequest("/member/ph-streak");
+    return streakLoaderRef.current(force, () => apiRequest("/member/ph-streak"), (data) => {
         setPhStreakData({
           streak: data.streak || null,
           streakStarted: Boolean(data.streakStarted),
@@ -992,13 +1030,7 @@ export default function Dashboard({ user, onLogout }) {
           setPhBatchQuantity(Number(savedCommitment));
         }
         streakLoadedAtRef.current = Date.now();
-        return data;
-      } finally {
-        streakRequestRef.current = null;
-      }
-    })();
-    streakRequestRef.current = request;
-    return request;
+    });
   };
 
   const restorePHStreak = async () => {
@@ -1079,14 +1111,11 @@ export default function Dashboard({ user, onLogout }) {
     if (!force && !appendHistory && historyPage === 1 && activityLoadedAtRef.current && Date.now() - activityLoadedAtRef.current < 45_000) {
       return null;
     }
-    if (!appendHistory && historyPage === 1 && activityRequestRef.current) {
-      return activityRequestRef.current;
-    }
-    const task = (async () => {
-      const [data, batchRecovery] = await Promise.all([
+    const fetchActivity = () => Promise.all([
         apiRequest(`/member/activity?historyPage=${historyPage}&historyPageSize=50&historySort=${pinWalletHistorySort}`),
         apiRequest("/member/ph-requests/batch/pending").catch(() => ({ pendingBatch: null }))
       ]);
+    const applyActivity = ([data, batchRecovery]) => {
       if (batchRecovery?.pendingBatch?.txHash) {
         const recovered = {
           mode: "batch",
@@ -1157,12 +1186,9 @@ export default function Dashboard({ user, onLogout }) {
       setPhRequestsRemaining(Number(data.phRequestsRemaining ?? Math.max(0, Number(data.dailyPhLimit || 10) - Number(data.phRequestsToday ?? data.pinCountToday ?? 0))));
       setAvailablePinCount(Number(data.availablePinCount ?? (data.pins || []).filter((row) => row.status === "AVAILABLE").length));
       if (!appendHistory && historyPage === 1) activityLoadedAtRef.current = Date.now();
-    })();
-    if (!appendHistory && historyPage === 1) {
-      activityRequestRef.current = task;
-      task.finally(() => { activityRequestRef.current = null; });
-    }
-    return task;
+    };
+    if (appendHistory || historyPage !== 1) return fetchActivity().then(applyActivity);
+    return activityLoaderRef.current(force, fetchActivity, applyActivity);
   };
 
   useEffect(() => {
@@ -1312,6 +1338,13 @@ export default function Dashboard({ user, onLogout }) {
 
   const pinTotal = pinQuantity * pinPrice;
 
+  const copyPinField = async (key, value, label) => {
+    if (!value || value === "—") return;
+    await copyGeneric(value, label, "saffron");
+    setPinCopiedKey(key);
+    window.setTimeout(() => setPinCopiedKey((cur) => (cur === key ? "" : cur)), 1800);
+  };
+
   const submitPinOrderPayment = async (order) => {
     if (!(await ensureWalletReadyForAction())) return;
     if (chainId !== PEERGOLD_CHAIN_ID) {
@@ -1348,6 +1381,7 @@ export default function Dashboard({ user, onLogout }) {
           String(refreshed.tokenAddress || "").toLowerCase() !== PEERGOLD_TOKEN_ADDRESS.toLowerCase()) {
         throw new Error("A fresh BNB Testnet PIN order could not be validated. No payment was sent. Please retry or contact support.");
       }
+      setPinVerifyStep(0);
       setPinPaymentOrder({ ...refreshed, txHash: "" });
       setPinQuantity(Number(refreshed.quantity || order.quantity || pinQuantity));
       setPinConfirmOpen(true);
@@ -1369,6 +1403,7 @@ export default function Dashboard({ user, onLogout }) {
         setMockUsdtBalance((Number(balance) / 1_000_000).toFixed(6));
         if (balance < amount) throw new Error(`Your wallet does not have enough testnet USDT. Required: ${Number(order.totalAmount).toFixed(2)} USDT.`);
       }
+      setPinVerifyStep(1);
       let checkoutToken = "";
       try {
         checkoutToken = sessionStorage.getItem("pg-pin-checkout-token") || "";
@@ -1379,6 +1414,7 @@ export default function Dashboard({ user, onLogout }) {
       try {
         txHash = await walletClient.writeContract({ account: connectedWalletAddress, address: order.tokenAddress, abi: TOKEN_ABI, functionName: "transfer", args: [order.recipientAddress, amount] });
       } catch (walletError) {
+        setPinVerifyStep(0);
         if (isExplicitWalletRejection(walletError)) {
           try {
             const released = await apiRequest("/member/pins/release", { method: "POST", body: JSON.stringify({ orderId: order.orderId, checkoutToken }) });
@@ -1398,21 +1434,25 @@ export default function Dashboard({ user, onLogout }) {
       try { sessionStorage.setItem(`pg-pin-purchase:${order.orderId}`, txHash); } catch { /* storage may be unavailable */ }
     }
 
+    setPinVerifyStep(2);
     setPinMessage("Saving submitted transaction and checking its confirmation…");
     await apiRequest("/member/pins/submit", { method: "POST", body: JSON.stringify({ orderId: order.orderId, txHash, checkoutToken: order.checkoutToken || (() => { try { return sessionStorage.getItem("pg-pin-checkout-token") || ""; } catch { return ""; } })() }) });
     const receipt = await peergoldReadClient.waitForTransactionReceipt({ hash: txHash, timeout: 120_000 });
     if (receipt.status !== "success") {
       await apiRequest("/member/pins/fail", { method: "POST", body: JSON.stringify({ orderId: order.orderId, txHash }) });
       try { sessionStorage.removeItem(`pg-pin-purchase:${order.orderId}`); } catch { /* storage may be unavailable */ }
+      setPinVerifyStep(0);
       setPinPaymentOrder(null);
       setPinConfirmOpen(false);
       throw new Error("The USDT transfer reverted on BNB Testnet. The failed order is closed; you can start a new purchase.");
     }
+    setPinVerifyStep(3);
     setPinMessage("Transfer confirmed. PEERGOLD is verifying the payment and issuing your PINs…");
     const result = await apiRequest("/member/pins/confirm", { method: "POST", timeoutMs: 90000, body: JSON.stringify({ orderId: order.orderId, txHash }) });
     setAvailablePinCount(Number(result.availablePinCount ?? availablePinCount + Number(result.quantity || order.quantity)));
     setMockUsdtBalance((current) => Math.max(0, Number(current || 0) - Number(result.totalAmount || order.totalAmount)).toFixed(6));
     try { sessionStorage.removeItem(`pg-pin-purchase:${order.orderId}`); } catch { /* storage may be unavailable */ }
+    setPinVerifyStep(0);
     setPinConfirmOpen(false);
     setPinPaymentOrder(null);
     setPinMessage("");
@@ -1465,8 +1505,10 @@ export default function Dashboard({ user, onLogout }) {
       // Proceed directly to submit/claim: the backend atomically locks and
       // validates order status, network, token, recipient, and amount.
       const canonicalOrder = { ...orderOverride, txHash: orderOverride.txHash || savedHash || "" };
+      setPinVerifyStep(canonicalOrder.txHash ? 3 : 1);
       await submitPinOrderPayment(canonicalOrder);
     } catch (error) {
+      setPinVerifyStep(0);
       setPinMessage(isExplicitWalletRejection(error)
         ? "Wallet payment was cancelled. If the backend confirmed cancellation, you can start a new PIN purchase."
         : (error.message || "Payment could not be completed. If a transaction was submitted, retry verification instead of paying again."));
@@ -1480,6 +1522,7 @@ export default function Dashboard({ user, onLogout }) {
   async function cancelPinPurchase() {
     if (pinPaymentBusy) return;
     const order = pinPaymentOrder;
+    setPinVerifyStep(0);
     if (!order?.orderId) {
       setPinConfirmOpen(false);
       setPinPaymentOrder(null);
@@ -1575,8 +1618,15 @@ export default function Dashboard({ user, onLogout }) {
           : (result.message || `${requestedCount} PH request(s) submitted successfully and released to Link Swap assignment.`)
       });
 
-      // Refresh full lists silently in the background so the button unlocks instantly.
-      Promise.all([loadMemberActivity(1, false, true), loadPHStreak(true)]).catch(() => {});
+      // Show the approved requests at once, then confirm with the server.
+      const added = (result.requests || []).map((row) => ({
+        id: row.id, pinId: row.metadata?.pinId || "—", status: row.status, amount: Number(row.amount || 0),
+        address: "", requestedAt: row.created_at, approvedAt: row.created_at, sentAt: null, txHash: "",
+        demo: false
+      }));
+      setPhRequests((current) => [...added, ...current.filter((item) => !added.some((row) => row.id === item.id))]);
+      setPhFilter("Pending");
+      await syncPhData();
     } catch (error) {
       const msg = error.message || "Unable to submit PH requests.";
       if (/pin/i.test(msg) && /available|insufficient|only \d+/i.test(msg)) {
@@ -1584,10 +1634,20 @@ export default function Dashboard({ user, onLogout }) {
       } else {
         setPhMessage(msg);
       }
+      // The server may have saved it even though the reply failed: re-read before unlocking.
+      const synced = await syncPhData();
+      if (synced && /already been submitted/i.test(msg)) setPhMessage("Your PH request is already submitted. It is listed below.");
     } finally {
       phBatchLock.current = false;
       setPhBatchBusy(false);
     }
+  };
+
+  const syncPhData = async () => {
+    setPhSyncState("checking");
+    const ok = await syncWithRetry(() => Promise.all([loadMemberActivity(1, false, true), loadPHStreak(true)]));
+    setPhSyncState(ok ? "" : "unknown");
+    return ok;
   };
 
   const openSendAllPH = async () => {
@@ -2992,10 +3052,10 @@ export default function Dashboard({ user, onLogout }) {
                         <button
                           type="button"
                           className="pg-ph-request-button"
-                          onClick={requestPHBatch}
-                          disabled={phBatchBusy || !phStreakData.streak || Number(phStreakData.remainingPhToRequest || 0) < 1 || phRequestsRemaining < Number(phStreakData.remainingPhToRequest || 0)}
+                          onClick={phSyncState === "unknown" ? syncPhData : requestPHBatch}
+                          disabled={phBatchBusy || phSyncState === "checking" || (phSyncState !== "unknown" && (!phStreakData.streak || Number(phStreakData.remainingPhToRequest || 0) < 1 || phRequestsRemaining < Number(phStreakData.remainingPhToRequest || 0)))}
                         >
-                          <Icon name="arrow" size={16} /> {phBatchBusy ? "Submitting…" : (Number(phStreakData.remainingPhToRequest || 0) > 0 ? `Request ${Number(phStreakData.remainingPhToRequest)} Remaining PH` : "All PH Requested")}
+                          <Icon name="arrow" size={16} /> {phBatchBusy ? "Submitting…" : phSyncState === "checking" ? "Checking…" : phSyncState === "unknown" ? "Check request status" : (Number(phStreakData.remainingPhToRequest || 0) > 0 ? `Request ${Number(phStreakData.remainingPhToRequest)} Remaining PH` : "All PH Requested")}
                         </button>
                       </div>
                     </div>
@@ -4039,55 +4099,383 @@ export default function Dashboard({ user, onLogout }) {
               )}
             </div>
 
-            {pinConfirmOpen && createPortal((
-              <div className="pg-modal-backdrop pg-pin-purchase-backdrop" onClick={() => { if (!pinPaymentBusy) cancelPinPurchase().catch(() => {}); }}>
-                <HaloShell halo="imperial-dual" className="pg-rn-modal-host pg-pin-purchase-dialog" innerClassName="pg-rn-modal-inner" role="dialog" aria-modal="true" aria-labelledby="pg-pin-confirm-title" onClick={(e) => e.stopPropagation()}>
-                  <div>
-                    <p className="pg-eyebrow">ORDER SUMMARY</p>
-                    <h2 id="pg-pin-confirm-title" className="pg-rn-h2">Confirm PIN Purchase</h2>
-                  </div>
-                  <div className="pg-modal-line"><span>Quantity</span><strong>{pinPaymentOrder?.quantity ?? pinQuantity} PIN{(pinPaymentOrder?.quantity ?? pinQuantity) > 1 ? "s" : ""}</strong></div>
-                  <div className="pg-modal-line"><span>Price per PIN</span><strong>{Number(pinPaymentOrder?.unitPrice ?? pinPrice).toFixed(2)} USDT</strong></div>
-                  <div className="pg-modal-line pg-modal-total"><span>Total</span><strong>{money(pinPaymentOrder?.totalAmount ?? pinTotal)}</strong></div>
-                  <div className="pg-pin-balance-card">
-                    <div>
-                      <p className="pg-eyebrow">AVAILABLE USDT BALANCE</p>
-                      <strong>{Number(mockUsdtBalance || 0).toFixed(2)} USDT</strong>
-                    </div>
-                    <span className={Number(mockUsdtBalance || 0) >= Number(pinPaymentOrder?.totalAmount ?? pinTotal) ? "pg-pin-balance-ready" : "pg-pin-balance-low"}>
-                      {Number(mockUsdtBalance || 0) >= Number(pinPaymentOrder?.totalAmount ?? pinTotal) ? "Sufficient balance" : "Insufficient balance"}
-                    </span>
-                  </div>
-                  <p className="pg-subheading pg-pin-checkout-note">Confirm your order to open your connected wallet. Review the transaction amount and approve the USDT transfer in your wallet. PINs are credited after on-chain verification.</p>
-                  {pinMessage && <p className="pg-wallet-message" role="status">{pinMessage}</p>}
-                  <div className="pg-modal-actions">
-                    <button type="button" className="pg-secondary-button" onClick={cancelPinPurchase} disabled={pinPaymentBusy || Boolean(pinPaymentOrder?.txHash)}>Cancel</button>
-                    <button type="button" className="pg-gold-button" onClick={() => payForPinOrder()} disabled={pinPaymentBusy || ((pinPaymentOrder?.status === "PAYMENT_AUTHORIZING" || pinPaymentOrder?.status === "PAYMENT_SUBMITTED") && !pinPaymentOrder?.txHash) || (Number(mockUsdtBalance || 0) < Number(pinPaymentOrder?.totalAmount ?? pinTotal) && !pinPaymentOrder?.txHash)}>
-                      {pinPaymentBusy ? "Processing…" : pinPaymentOrder?.txHash ? "Retry Payment Verification" : "Confirm Purchase"}
-                    </button>
-                  </div>
-                </HaloShell>
-              </div>
-            ), document.querySelector(".pg-shell") || document.body)}
+            {pinConfirmOpen && createPortal((() => {
+              const modalQty = Number(pinPaymentOrder?.quantity ?? pinQuantity);
+              const modalUnitPrice = Number(pinPaymentOrder?.unitPrice ?? pinPrice);
+              const modalTotal = Number(pinPaymentOrder?.totalAmount ?? pinTotal);
+              const modalBal = Number(mockUsdtBalance || 0);
+              const modalSufficient = modalBal >= modalTotal;
+              const modalShortfall = Math.max(0, modalTotal - modalBal);
+              const modalMeterWidth = !modalSufficient
+                ? "100%"
+                : `${Math.min(100, Math.max(4, modalBal > 0 ? (modalTotal / modalBal) * 100 : 4)).toFixed(1)}%`;
+              const modalWallet = connectedWalletAddress || walletAddress || "";
+              const modalTxHash = String(pinPaymentOrder?.txHash || "").trim();
+              const modalStatus = String(pinPaymentOrder?.status || "").toUpperCase();
+              const isVerifyingView = pinVerifyStep > 0;
+              const confirmDisabled = pinPaymentBusy
+                || ((modalStatus === "PAYMENT_AUTHORIZING" || modalStatus === "PAYMENT_SUBMITTED") && !modalTxHash)
+                || (!modalSufficient && !modalTxHash);
+              const confirmLabel = pinPaymentBusy
+                ? "Processing…"
+                : modalTxHash
+                  ? "Retry Verification"
+                  : !modalSufficient
+                    ? "Insufficient USDT"
+                    : "Confirm Purchase";
 
-            {pinPurchaseSuccess && (
-              <div className="pg-modal-backdrop" onClick={() => setPinPurchaseSuccess(null)}>
-                <HaloShell halo="imperial-dual" className="pg-rn-modal-host" innerClassName="pg-rn-modal-inner pg-rn-modal-center" role="dialog" aria-modal="true" aria-labelledby="pg-pin-success-title" onClick={(e) => e.stopPropagation()}>
-                  <div className="pg-success-mark"><Icon name="check" size={34} /></div>
-                  <p className="pg-eyebrow" style={{ margin: 0 }}>PIN SHOP · PAYMENT CONFIRMED</p>
-                  <h2 id="pg-pin-success-title" className="pg-rn-h2">PIN Successfully Purchased!</h2>
-                  <p className="pg-subheading">Your USDT payment has been verified and your PINs are now available.</p>
-                  <div className="pg-success-details">
-                    <span>Quantity <b>{pinPurchaseSuccess.quantity} PIN(s)</b></span>
-                    <span>Order value <b>{money(pinPurchaseSuccess.totalAmount)}</b></span>
-                    <span>Order reference <b>{pinPurchaseSuccess.reference}</b></span>
-                    <span>Transaction <b className="mono">{shortAddress(pinPurchaseSuccess.transactionHash)}</b></span>
+              const stepClass = (stepNum) => {
+                if (pinVerifyStep > stepNum) return "pg-ps-track-step is-done";
+                if (pinVerifyStep === stepNum) return "pg-ps-track-step is-active";
+                return "pg-ps-track-step";
+              };
+              const stepCheck = (stepNum) => pinVerifyStep > stepNum ? (
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round">
+                  <polyline points="20 6 9 17 4 12" />
+                </svg>
+              ) : null;
+
+              return (
+                <div
+                  className="pg-modal-backdrop pg-pin-purchase-backdrop pg-ps-backdrop"
+                  onClick={() => { if (!pinPaymentBusy && !isVerifyingView && !modalTxHash) cancelPinPurchase().catch(() => {}); }}
+                >
+                  <div
+                    className="pg-ps-modal"
+                    role="dialog"
+                    aria-modal="true"
+                    aria-labelledby="pg-pin-confirm-title"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    {!isVerifyingView ? (
+                      <section className="pg-ps-view">
+                        <div className="pg-ps-modal-header">
+                          <div className="pg-ps-eyebrow">Order Summary</div>
+                          <h2 className="pg-ps-modal-title" id="pg-pin-confirm-title">Confirm PIN Purchase</h2>
+                        </div>
+
+                        <div className="pg-ps-grouped-card">
+                          <div className="pg-ps-gc-row">
+                            <span className="pg-ps-gc-label">Quantity</span>
+                            <span className="pg-ps-gc-val pg-ps-tabular">{modalQty} PIN{modalQty > 1 ? "s" : ""}</span>
+                          </div>
+                          <div className="pg-ps-gc-row">
+                            <span className="pg-ps-gc-label">Price per PIN</span>
+                            <span className="pg-ps-gc-val pg-ps-tabular">
+                              <UsdtCoinIcon size={15} />
+                              <span>{formatUsdtAmount(modalUnitPrice)} USDT</span>
+                            </span>
+                          </div>
+                          <div className="pg-ps-gc-row">
+                            <span className="pg-ps-gc-label">Network</span>
+                            <span className="pg-ps-gc-val">
+                              <BnbChainIcon size={15} />
+                              <span>BNB Testnet</span>
+                            </span>
+                          </div>
+                          <div className="pg-ps-gc-row pg-ps-gc-total">
+                            <span className="pg-ps-gc-total-label">Total</span>
+                            <span className="pg-ps-gc-total-val pg-ps-tabular">
+                              <UsdtCoinIcon size={19} />
+                              <span>{formatUsdtAmount(modalTotal)} USDT</span>
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className={`pg-ps-wallet-card ${modalSufficient ? "" : "is-insufficient"}`}>
+                          <div className="pg-ps-wallet-top">
+                            <div className="pg-ps-wallet-eyebrow">Available USDT Balance</div>
+                            <span className={`pg-ps-status-line ${modalSufficient ? "" : "is-error"}`}>
+                              <span className="pg-ps-status-dot" />
+                              <span>{modalSufficient ? "Sufficient balance" : "Insufficient balance"}</span>
+                            </span>
+                          </div>
+
+                          <div className="pg-ps-wallet-bal pg-ps-tabular">
+                            <span>{formatUsdtAmount(modalBal)}</span>
+                            <span className="pg-ps-unit">USDT</span>
+                            {!modalSufficient && (
+                              <span className="pg-ps-shortfall-note">Shortfall: {formatUsdtAmount(modalShortfall)} USDT</span>
+                            )}
+                          </div>
+
+                          <div className="pg-ps-meter-track" aria-hidden="true">
+                            <div
+                              className="pg-ps-meter-fill"
+                              style={{
+                                width: modalMeterWidth,
+                                background: modalSufficient
+                                  ? "linear-gradient(90deg, #10B981, #34D399)"
+                                  : "linear-gradient(90deg, #EF4444, #F87171)"
+                              }}
+                            />
+                          </div>
+
+                          <div className="pg-ps-wallet-divider" />
+
+                          <div className="pg-ps-wallet-addr-row">
+                            <span className="pg-ps-wallet-addr-label">Connected Wallet</span>
+                            <div className="pg-ps-wallet-addr-right">
+                              <span className="pg-ps-addr-pill" title={modalWallet || "Not connected"}>
+                                <span className="pg-ps-addr-dot" />
+                                <span className="pg-ps-addr-text">{shortAddress(modalWallet)}</span>
+                              </span>
+                              <button
+                                type="button"
+                                className={`pg-ps-inline-icon-btn ${pinCopiedKey === "wallet" ? "is-copied" : ""}`}
+                                title="Copy wallet address"
+                                aria-label="Copy wallet address"
+                                disabled={!modalWallet}
+                                onClick={() => copyPinField("wallet", modalWallet, "Wallet address copied!")}
+                              >
+                                {pinCopiedKey === "wallet" ? (
+                                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round">
+                                    <polyline points="20 6 9 17 4 12" />
+                                  </svg>
+                                ) : (
+                                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                                    <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+                                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                                  </svg>
+                                )}
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+
+                        <p className="pg-ps-info-text">
+                          Confirm your order to open your connected wallet. Review the transaction amount and approve the USDT transfer in your wallet. PINs are credited after on-chain verification.
+                        </p>
+
+                        <div className={`pg-ps-callout ${modalTxHash ? "is-warning" : ""}`} role={pinMessage ? "status" : undefined}>
+                          {pinMessage || "Review your order details, then confirm to open your connected wallet."}
+                        </div>
+
+                        <div className="pg-ps-btn-row">
+                          <button
+                            type="button"
+                            className="pg-ps-btn-cancel"
+                            onClick={cancelPinPurchase}
+                            disabled={pinPaymentBusy || Boolean(modalTxHash)}
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            className="pg-ps-btn-gold"
+                            onClick={() => payForPinOrder()}
+                            disabled={confirmDisabled}
+                          >
+                            {confirmLabel}
+                          </button>
+                        </div>
+                      </section>
+                    ) : (
+                      <section className="pg-ps-view pg-ps-verify-center">
+                        <div className="pg-ps-halo-stage" aria-hidden="true">
+                          <div className="pg-ps-halo-glow" />
+                          <div className="pg-ps-halo-ring" />
+                          <div className="pg-ps-halo-ring pg-ps-halo-ring-inner" />
+                          <UsdtCoinIcon
+                            size={48}
+                            style={{ position: "relative", zIndex: 2, filter: "drop-shadow(0 6px 18px rgba(38,161,123,0.45))" }}
+                          />
+                        </div>
+
+                        <div className="pg-ps-eyebrow">On-Chain Verification</div>
+                        <h2 className="pg-ps-modal-title pg-ps-verify-title" id="pg-pin-confirm-title">
+                          {pinVerifyStep === 1 ? "Waiting for Wallet..." : pinVerifyStep === 2 ? "Scanning Transaction..." : "Verifying Payment..."}
+                        </h2>
+
+                        <div className="pg-ps-verify-pill pg-ps-mono">
+                          {modalQty} PIN{modalQty > 1 ? "s" : ""} · {formatUsdtAmount(modalTotal)} USDT · BNB Testnet
+                        </div>
+
+                        <div className="pg-ps-tracker" role="status" aria-live="polite">
+                          <div className={stepClass(1)}>
+                            <span className="pg-ps-step-ind">{stepCheck(1)}</span>
+                            <span className="pg-ps-step-text">Opening connected wallet ({shortAddress(modalWallet)})</span>
+                          </div>
+                          <div className={stepClass(2)}>
+                            <span className="pg-ps-step-ind">{stepCheck(2)}</span>
+                            <span className="pg-ps-step-text">Confirming USDT transfer signature</span>
+                          </div>
+                          <div className={stepClass(3)}>
+                            <span className="pg-ps-step-ind">{stepCheck(3)}</span>
+                            <span className="pg-ps-step-text">Verifying block on BNB Testnet</span>
+                          </div>
+                        </div>
+
+                        {modalTxHash && (
+                          <a
+                            className="pg-ps-tx-track-link pg-ps-mono"
+                            href={`https://testnet.bscscan.com/tx/${modalTxHash}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >
+                            TX: {shortAddress(modalTxHash)} ↗
+                          </a>
+                        )}
+
+                        {pinMessage && <p className="pg-ps-verify-note">{pinMessage}</p>}
+
+                        {!pinPaymentBusy && !modalTxHash && (
+                          <button type="button" className="pg-ps-subtle-link" onClick={cancelPinPurchase}>
+                            Cancel &amp; Return
+                          </button>
+                        )}
+                      </section>
+                    )}
                   </div>
-                  <span className="pg-success-practice-tag">ON-CHAIN PAYMENT VERIFIED · BNB TESTNET</span>
-                  <button type="button" className="pg-gold-button" onClick={() => setPinPurchaseSuccess(null)}>Continue</button>
-                </HaloShell>
-              </div>
-            )}
+                </div>
+              );
+            })(), document.querySelector(".pg-shell") || document.body)}
+
+            {pinPurchaseSuccess && createPortal((() => {
+              const rcptTx = String(pinPurchaseSuccess.transactionHash || "");
+              const rcptRef = String(pinPurchaseSuccess.reference || "");
+              const copyFullReceipt = () => {
+                const text = [
+                  "PeerGold PIN Shop — Payment Confirmed",
+                  `Quantity: ${pinPurchaseSuccess.quantity} PIN(s)`,
+                  `Order value: ${formatUsdtAmount(pinPurchaseSuccess.totalAmount)} USDT`,
+                  `Order reference: ${rcptRef}`,
+                  `Transaction: ${rcptTx}`,
+                  "Network: BNB Testnet"
+                ].join("\n");
+                copyPinField("receipt", text, "Receipt copied to clipboard!");
+              };
+              return (
+                <div className="pg-modal-backdrop pg-pin-purchase-backdrop pg-ps-backdrop" onClick={() => setPinPurchaseSuccess(null)}>
+                  <div
+                    className="pg-ps-modal"
+                    role="dialog"
+                    aria-modal="true"
+                    aria-labelledby="pg-pin-success-title"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <section className="pg-ps-view">
+                      <div className="pg-ps-success-hero">
+                        <div className="pg-ps-check-stage">
+                          <div className="pg-ps-check-aura" />
+                          <div className="pg-ps-check-circle">
+                            <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round">
+                              <polyline className="pg-ps-check-path" points="20 6 9 17 4 12" />
+                            </svg>
+                          </div>
+                          {PIN_SUCCESS_SPARKLES.map((s) => (
+                            <span
+                              key={s.key}
+                              className="pg-ps-sparkle is-burst"
+                              aria-hidden="true"
+                              style={{ background: s.color, "--dx": s.dx, "--dy": s.dy }}
+                            />
+                          ))}
+                        </div>
+                        <div className="pg-ps-eyebrow">PIN Shop · Payment Confirmed</div>
+                        <h2 id="pg-pin-success-title" className="pg-ps-modal-title">PIN Successfully Purchased!</h2>
+                        <p className="pg-ps-success-sub">Your USDT payment has been verified and your PINs are now available.</p>
+                      </div>
+
+                      <div className="pg-ps-grouped-card">
+                        <div className="pg-ps-gc-row">
+                          <span className="pg-ps-gc-label">Quantity</span>
+                          <span className="pg-ps-gc-val pg-ps-rcpt-gold pg-ps-tabular">{pinPurchaseSuccess.quantity} PIN(s)</span>
+                        </div>
+                        <div className="pg-ps-gc-row">
+                          <span className="pg-ps-gc-label">Order value</span>
+                          <span className="pg-ps-gc-val pg-ps-rcpt-gold pg-ps-tabular">
+                            <UsdtCoinIcon size={15} />
+                            <span>{formatUsdtAmount(pinPurchaseSuccess.totalAmount)} USDT</span>
+                          </span>
+                        </div>
+                        <div className="pg-ps-gc-row">
+                          <span className="pg-ps-gc-label">Order reference</span>
+                          <span className="pg-ps-gc-val">
+                            <span className="pg-ps-mono pg-ps-rcpt-ref-text" title={rcptRef}>{rcptRef}</span>
+                            <button
+                              type="button"
+                              className={`pg-ps-inline-icon-btn ${pinCopiedKey === "ref" ? "is-copied" : ""}`}
+                              title="Copy Order Reference"
+                              aria-label="Copy Order Reference"
+                              onClick={() => copyPinField("ref", rcptRef, "Order reference copied!")}
+                            >
+                              {pinCopiedKey === "ref" ? (
+                                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round">
+                                  <polyline points="20 6 9 17 4 12" />
+                                </svg>
+                              ) : (
+                                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                                  <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+                                  <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                                </svg>
+                              )}
+                            </button>
+                          </span>
+                        </div>
+                        <div className="pg-ps-gc-row">
+                          <span className="pg-ps-gc-label">Transaction</span>
+                          <span className="pg-ps-gc-val">
+                            <span className="pg-ps-mono pg-ps-rcpt-gold pg-ps-ellipsis-text" style={{ fontSize: "12px" }} title={rcptTx}>
+                              {shortAddress(rcptTx)}
+                            </span>
+                            <button
+                              type="button"
+                              className={`pg-ps-inline-icon-btn ${pinCopiedKey === "tx" ? "is-copied" : ""}`}
+                              title="Copy Transaction Hash"
+                              aria-label="Copy Transaction Hash"
+                              disabled={!rcptTx}
+                              onClick={() => copyPinField("tx", rcptTx, "Transaction hash copied!")}
+                            >
+                              {pinCopiedKey === "tx" ? (
+                                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round">
+                                  <polyline points="20 6 9 17 4 12" />
+                                </svg>
+                              ) : (
+                                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                                  <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+                                  <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                                </svg>
+                              )}
+                            </button>
+                            {isBscScanHash(rcptTx) && (
+                              <a
+                                className="pg-ps-inline-icon-btn"
+                                href={`https://testnet.bscscan.com/tx/${rcptTx}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                title="View on BSC Testnet Explorer"
+                                aria-label="View on BSC Testnet Explorer"
+                              >
+                                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                                  <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+                                  <polyline points="15 3 21 3 21 9" />
+                                  <line x1="10" y1="14" x2="21" y2="3" />
+                                </svg>
+                              </a>
+                            )}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="pg-ps-verified-pill">
+                        <span className="pg-ps-pulse-dot-green" />
+                        <span>ON-CHAIN PAYMENT VERIFIED · BNB TESTNET</span>
+                      </div>
+
+                      <div className="pg-ps-success-actions">
+                        <button type="button" className="pg-ps-btn-cancel" onClick={copyFullReceipt}>
+                          {pinCopiedKey === "receipt" ? "Copied!" : "Copy Receipt"}
+                        </button>
+                        <button type="button" className="pg-ps-btn-gold" onClick={() => setPinPurchaseSuccess(null)}>
+                          Continue
+                        </button>
+                      </div>
+                    </section>
+                  </div>
+                </div>
+              );
+            })(), document.querySelector(".pg-shell") || document.body)}
           </HaloShell>
           </>
         )}
@@ -4391,7 +4779,16 @@ export default function Dashboard({ user, onLogout }) {
             <button
               type="button"
               className="pg-drawer-link pg-logout-link"
-              onClick={() => { setDrawerOpen(false); if (onLogout) onLogout(); else window.location.reload(); }}
+              onClick={async () => {
+                setDrawerOpen(false);
+                try { await disconnectAsync(); } catch { /* wallet disconnect is best-effort */ }
+                try {
+                  sessionStorage.removeItem("peergold-connected-wallet");
+                  localStorage.removeItem("wagmi.recentConnectorId");
+                } catch { /* storage may be unavailable */ }
+                if (onLogout) onLogout();
+                else window.location.reload();
+              }}
             >
               <Icon name="logout" size={17} />
               <span>Logout</span>

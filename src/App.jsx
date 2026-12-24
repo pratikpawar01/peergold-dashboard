@@ -426,6 +426,10 @@ export default function App() {
 
   function handleLogout() {
     clearMemberSession();
+    try {
+      sessionStorage.removeItem("peergold-connected-wallet");
+      localStorage.removeItem("wagmi.recentConnectorId");
+    } catch { /* storage may be unavailable */ }
     setSession(null);
     setForm({
       fullName: "",

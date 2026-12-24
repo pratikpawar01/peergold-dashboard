@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useAppKit } from "@reown/appkit/react";
-import { useAccount, useChainId, useSignMessage, useSwitchChain } from "wagmi";
+import { useAccount, useChainId, useDisconnect, useSignMessage, useSwitchChain } from "wagmi";
 import { apiRequest } from "../lib/api";
 import "./WalletConnectControl.css";
 
@@ -12,6 +12,7 @@ const short = (value) => value ? `${value.slice(0, 6)}…${value.slice(-4)}` : "
 export default function WalletConnectControl({ onLinked }) {
   const { open } = useAppKit();
   const { address, isConnected } = useAccount();
+  const { disconnectAsync } = useDisconnect();
   const chainId = useChainId();
   const { signMessageAsync, isPending: signing } = useSignMessage();
   const { switchChainAsync, isPending: switching } = useSwitchChain();
@@ -20,6 +21,7 @@ export default function WalletConnectControl({ onLinked }) {
   const [busy, setBusy] = useState(false);
   const [verifyStage, setVerifyStage] = useState("idle");
   const [message, setMessage] = useState("");
+  const [walletConflict, setWalletConflict] = useState(false);
   const [success, setSuccess] = useState(false);
   const [verificationOpen, setVerificationOpen] = useState(false);
   const connectRequested = useRef(false);
@@ -72,7 +74,20 @@ export default function WalletConnectControl({ onLinked }) {
 
   useEffect(() => {
     let active = true;
-    if (wrongWallet && address) {
+    setWalletConflict(false);
+    if (isConnected && !linked && address) {
+      apiRequest(`/wallet/check?address=${encodeURIComponent(address)}`)
+        .then(() => {
+          if (!active) return;
+          setWalletConflict(false);
+          setMessage(chainId !== BSC_CHAIN_ID ? "Switch to BNB Testnet to verify your wallet." : "");
+        })
+        .catch((error) => {
+          if (!active) return;
+          setWalletConflict(true);
+          setMessage(error?.message || "This wallet is already linked to another PEERGOLD ID. Switch or disconnect your wallet.");
+        });
+    } else if (wrongWallet && address) {
       apiRequest(`/wallet/check?address=${encodeURIComponent(address)}`)
         .then(() => { if (active) setMessage("This wallet address is not linked with your PEERGOLD ID."); })
         .catch((error) => { if (active) setMessage(error.message || "This wallet address is not linked with your PEERGOLD ID."); });
@@ -81,6 +96,21 @@ export default function WalletConnectControl({ onLinked }) {
     } else setMessage("");
     return () => { active = false; };
   }, [wrongWallet, address, isConnected, linked, chainId]);
+
+  const disconnectCurrentWallet = async (reopenPicker = false) => {
+    try { await disconnectAsync(); } catch { /* wallet disconnect is best-effort */ }
+    try {
+      sessionStorage.removeItem(CONNECTED_WALLET_KEY);
+      localStorage.removeItem("wagmi.recentConnectorId");
+    } catch { /* storage may be unavailable */ }
+    setWalletConflict(false);
+    setVerificationOpen(false);
+    setMessage("");
+    if (reopenPicker) {
+      connectRequested.current = true;
+      window.setTimeout(() => open({ view: "Connect", namespace: "eip155" }), 120);
+    }
+  };
 
   const verify = async () => {
     if (!address || !isConnected) return setMessage("Connect a wallet first.");
@@ -120,14 +150,19 @@ export default function WalletConnectControl({ onLinked }) {
   };
 
   const openWallet = () => {
-    setMessage("");
     if (isConnected && address && !linked) {
-      // If already connected to an unverified wallet, an explicit click is consent
-      // to start the one-time ownership verification flow.
+      // If the browser kept another account's already-linked wallet connected,
+      // disconnect it and let the user pick a fresh wallet instead of opening
+      // the Verify Ownership prompt for the wrong address.
+      if (walletConflict) {
+        disconnectCurrentWallet(true);
+        return;
+      }
       connectRequested.current = false;
       setVerificationOpen(true);
       return;
     }
+    setMessage("");
     if (!isConnected) connectRequested.current = true;
     open({ view: wrongWallet ? "Connect" : sameWallet ? "Account" : "Connect", namespace: "eip155" });
   };
@@ -156,8 +191,16 @@ export default function WalletConnectControl({ onLinked }) {
           <p>Sign a one-time message to whitelist this wallet.</p>
           <strong>{short(address)}</strong>
           {message && <p className="pg-wallet-verify-error" role="alert">{message}</p>}
-          <button type="button" onClick={verify} disabled={pending}>
-            {pending ? (switching ? "Switching network…" : verifyStage === "nonce" ? "Preparing secure request…" : verifyStage === "signature" || signing ? "Waiting for wallet approval…" : verifyStage === "backend" ? "Confirming ownership…" : "Working…") : "Verify Ownership"}
+          <button type="button" onClick={verify} disabled={pending || walletConflict}>
+            {pending ? (switching ? "Switching network…" : verifyStage === "nonce" ? "Preparing secure request…" : verifyStage === "signature" || signing ? "Waiting for wallet approval…" : verifyStage === "backend" ? "Confirming ownership…" : "Working…") : walletConflict ? "Wallet Linked to Another ID" : "Verify Ownership"}
+          </button>
+          <button
+            type="button"
+            className="pg-wallet-verify-switch"
+            onClick={() => disconnectCurrentWallet(true)}
+            disabled={pending}
+          >
+            Disconnect / Switch Wallet
           </button>
           <p className="pg-wallet-verify-footnote">No transaction. No gas fee. Your wallet is verified only once.</p>
         </section>
