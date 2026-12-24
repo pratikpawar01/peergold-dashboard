@@ -1,6 +1,12 @@
 const { pool } = require('../db');
 const linkAssignment = require('./linkAssignment');
-const { assertStreakMaintenanceOpen, getPhPaymentDeadline } = require('./phStreakDeadlines');
+const {
+  assertStreakMaintenanceOpen,
+  getPhPaymentDeadline,
+  isZeroStreakPh,
+  getCurrentIstMidnightMs,
+  getNextIstMidnightMs
+} = require('./phStreakDeadlines');
 const { flushQueueSafely } = require('./telegram/notificationService');
 
 const ACTIVE_LINK_STATUSES = ['PENDING', 'SLIP_UPLOADED'];
@@ -341,20 +347,58 @@ async function swapSender({ linkId, newPhId, adminEmail, blockOldSender = false,
 async function sweepExpiredLinks({ limit = 100, adminEmail = 'system' } = {}) {
   const safeLimit = Math.min(Math.max(Number(limit) || 100, 1), 500);
   const result = await withTransaction(async (client) => {
+    // 0. Zero-streak UNMATCHED PH rollover at 12:00 AM IST:
+    // If a zero-streak PH had NO GH link assigned before midnight, keep it in
+    // the queue with its reserved PIN and give it a fresh window until the next
+    // 12:00 AM IST (still no grace period).
+    const nowMs = Date.now();
+    const freshCycleStartIso = new Date(getCurrentIstMidnightMs(nowMs)).toISOString();
+    const freshDeadlineIso = new Date(getNextIstMidnightMs(nowMs)).toISOString();
+    const rolledOver = await client.query(
+      `UPDATE ph_requests p
+       SET ph_payment_deadline_at = $2::timestamptz,
+           metadata = COALESCE(p.metadata, '{}'::jsonb) || jsonb_build_object(
+             'streakCycleStart', $1::text,
+             'zeroStreakRolledOverAt', NOW(),
+             'zeroStreakRolloverCount', COALESCE((p.metadata->>'zeroStreakRolloverCount')::int, 0) + 1
+           )
+       WHERE p.metadata->>'zeroStreakNoGrace' = 'true'
+         AND p.payment_sent_at IS NULL
+         AND p.payment_tx_hash IS NULL
+         AND p.expired_at IS NULL
+         AND p.status IN ('Pending Approval','Approved','Confirmed','PARTIALLY_MATCHED')
+         AND NOT EXISTS (
+           SELECT 1 FROM help_links l
+           WHERE l.ph_id = p.id AND l.status IN ('PENDING','SLIP_UPLOADED','CONFIRMED')
+         )
+         AND (
+           (p.ph_payment_deadline_at IS NOT NULL AND p.ph_payment_deadline_at <= NOW())
+           OR (p.metadata->>'streakCycleStart' IS NOT NULL
+               AND (p.metadata->>'streakCycleStart')::timestamptz + INTERVAL '24 hours' <= NOW())
+         )
+       RETURNING p.id`,
+      [freshCycleStartIso, freshDeadlineIso]
+    );
+    const zeroStreakRolledOver = rolledOver.rowCount || 0;
+
     // expires_at is the independent 24-hour GH assignment validity window.
-    // ph_payment_deadline_at is the separate daily-streak + 24-hour PH grace deadline.
+    // ph_payment_deadline_at is the separate daily-streak + 24-hour PH grace deadline
+    // (or strict 12:00 AM IST for zero-streak accounts).
     const expired = await client.query(
       `SELECT l.*, p.ph_payment_deadline_at, p.payment_sent_at, p.payment_tx_hash,
               ((p.ph_payment_deadline_at IS NOT NULL AND p.ph_payment_deadline_at <= NOW()) OR
                (p.metadata->>'streakCycleStart' IS NOT NULL AND
-                (p.metadata->>'streakCycleStart')::timestamptz + INTERVAL '48 hours' <= NOW())) AS ph_window_expired
+                (p.metadata->>'streakCycleStart')::timestamptz +
+                  CASE WHEN p.metadata->>'zeroStreakNoGrace' = 'true' THEN INTERVAL '24 hours' ELSE INTERVAL '48 hours' END <= NOW())) AS ph_window_expired,
+              (p.metadata->>'zeroStreakNoGrace' = 'true') AS is_zero_streak_no_grace
        FROM help_links l
        JOIN ph_requests p ON p.id=l.ph_id
        WHERE l.status IN ('PENDING','SLIP_UPLOADED')
          AND (l.expires_at <= NOW()
               OR (p.ph_payment_deadline_at IS NOT NULL AND p.ph_payment_deadline_at <= NOW())
               OR (p.metadata->>'streakCycleStart' IS NOT NULL AND
-                  (p.metadata->>'streakCycleStart')::timestamptz + INTERVAL '48 hours' <= NOW()))
+                  (p.metadata->>'streakCycleStart')::timestamptz +
+                    CASE WHEN p.metadata->>'zeroStreakNoGrace' = 'true' THEN INTERVAL '24 hours' ELSE INTERVAL '48 hours' END <= NOW()))
          AND p.payment_sent_at IS NULL
          AND (p.payment_batch_intent_id IS NULL OR NOT EXISTS (
            SELECT 1 FROM ph_payment_batch_intents bi WHERE bi.id=p.payment_batch_intent_id
@@ -401,13 +445,15 @@ async function sweepExpiredLinks({ limit = 100, adminEmail = 'system' } = {}) {
         );
         await refreshPhStatus(client, link.ph_id);
       } else {
+        const zeroStreakExpiry = Boolean(link.is_zero_streak_no_grace || isZeroStreakPh(ph));
         await client.query(
           `UPDATE ph_requests
            SET status='EXPIRED', expired_at=COALESCE(expired_at,NOW()), unmatched_balance=0,
                metadata=metadata || jsonb_build_object(
-                 'expiryReason','PH_PAYMENT_WINDOW_EXPIRED','expiredAt',NOW()
+                 'expiryReason',$2::text,'expiredAt',NOW()
                )
-           WHERE id=$1 AND payment_sent_at IS NULL`, [link.ph_id]
+           WHERE id=$1 AND payment_sent_at IS NULL`,
+          [link.ph_id, zeroStreakExpiry ? 'ZERO_STREAK_MIDNIGHT_EXPIRED' : 'PH_PAYMENT_WINDOW_EXPIRED']
         );
         const pinId = ph.metadata?.pinId;
         if (pinId) {
@@ -458,10 +504,12 @@ async function sweepExpiredLinks({ limit = 100, adminEmail = 'system' } = {}) {
         `UPDATE help_links SET status='EXPIRED',updated_at=NOW()
          WHERE id=$1 AND status IN ('PENDING','SLIP_UPLOADED')`, [link.id]
       );
-      // A missed GH assignment window alone does not penalize the PH sender:
-      // only expiry of the independent PH grace deadline retains the existing
-      // sender-block policy.
-      if (parentDeadlinePassed) {
+      // A missed GH assignment window alone does not penalize the PH sender.
+      // Zero-streak accounts also stay active after midnight PH expiry (PIN is
+      // burned & GH re-queued). Only Streak 1+ grace expiry blocks the sender.
+      const zeroStreakExpiry = Boolean(link.is_zero_streak_no_grace || isZeroStreakPh(ph));
+      const shouldBlockSender = parentDeadlinePassed && !zeroStreakExpiry;
+      if (shouldBlockSender) {
         await client.query(
           "UPDATE members SET status='blocked',updated_at=NOW() WHERE id=$1 AND status='active'",
           [link.sender_id]
@@ -469,8 +517,8 @@ async function sweepExpiredLinks({ limit = 100, adminEmail = 'system' } = {}) {
       }
       await audit(client, adminEmail, 'LINK_EXPIRED_REQUEUED', link.id, {
         phId: link.ph_id, ghId: link.gh_id, amount: link.amount,
-        senderBlocked: parentDeadlinePassed, parentDeadlineExpired: parentDeadlinePassed,
-        expiryType: parentDeadlinePassed ? 'PH_GRACE_DEADLINE' : 'GH_ASSIGNMENT_24H'
+        senderBlocked: shouldBlockSender, parentDeadlineExpired: parentDeadlinePassed,
+        expiryType: parentDeadlinePassed ? (zeroStreakExpiry ? 'ZERO_STREAK_MIDNIGHT' : 'PH_GRACE_DEADLINE') : 'GH_ASSIGNMENT_24H'
       });
       processed++;
       if (parentDeadlinePassed) phExpired++;
@@ -526,8 +574,13 @@ async function sweepExpiredLinks({ limit = 100, adminEmail = 'system' } = {}) {
        WHERE payment_sent_at IS NULL AND payment_tx_hash IS NULL AND expired_at IS NULL
          AND ((ph_payment_deadline_at IS NOT NULL AND ph_payment_deadline_at <= NOW()) OR
               (metadata->>'streakCycleStart' IS NOT NULL AND
-               (metadata->>'streakCycleStart')::timestamptz + INTERVAL '48 hours' <= NOW()))
+               (metadata->>'streakCycleStart')::timestamptz +
+                 CASE WHEN metadata->>'zeroStreakNoGrace' = 'true' THEN INTERVAL '24 hours' ELSE INTERVAL '48 hours' END <= NOW()))
          AND NOT EXISTS (SELECT 1 FROM help_links l WHERE l.ph_id=ph_requests.id AND l.status IN ('PENDING','SLIP_UPLOADED'))
+         AND (
+           COALESCE(metadata->>'zeroStreakNoGrace','false') <> 'true'
+           OR EXISTS (SELECT 1 FROM help_links l WHERE l.ph_id=ph_requests.id)
+         )
          AND (payment_batch_intent_id IS NULL OR NOT EXISTS (
            SELECT 1 FROM ph_payment_batch_intents bi WHERE bi.id=ph_requests.payment_batch_intent_id
              AND (bi.status='SUBMITTED' OR (bi.status='PREPARED' AND bi.expires_at>NOW()))
@@ -537,13 +590,15 @@ async function sweepExpiredLinks({ limit = 100, adminEmail = 'system' } = {}) {
       [Math.max(1, safeLimit - processed)]
     );
     for (const ph of orphanExpiredPh.rows) {
+      const zeroStreakExpiry = isZeroStreakPh(ph);
       await client.query(
         `UPDATE ph_requests
          SET status='EXPIRED',expired_at=NOW(),unmatched_balance=0,
              metadata=metadata || jsonb_build_object(
-               'expiryReason','PH_PAYMENT_WINDOW_EXPIRED','expiredAt',NOW()
+               'expiryReason',$2::text,'expiredAt',NOW()
              )
-         WHERE id=$1 AND payment_sent_at IS NULL AND expired_at IS NULL`, [ph.id]
+         WHERE id=$1 AND payment_sent_at IS NULL AND expired_at IS NULL`,
+        [ph.id, zeroStreakExpiry ? 'ZERO_STREAK_MIDNIGHT_EXPIRED' : 'PH_PAYMENT_WINDOW_EXPIRED']
       );
       const pinId = ph.metadata?.pinId;
       if (pinId) {
@@ -566,7 +621,7 @@ async function sweepExpiredLinks({ limit = 100, adminEmail = 'system' } = {}) {
       "UPDATE gh_requests SET status='OPEN' WHERE status='SCHEDULED' AND eligible_at <= NOW()"
     );
 
-    return { success: true, processed, phExpired, ghRequeued };
+    return { success: true, processed, phExpired, ghRequeued, zeroStreakRolledOver };
   });
   // Immediately try to refill re-queued GH demand with a different eligible PH.
   // The existing scheduled worker remains a retry path if wallet/RPC checks fail.

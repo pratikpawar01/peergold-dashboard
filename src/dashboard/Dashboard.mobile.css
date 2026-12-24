@@ -1139,5 +1139,38 @@ html body button.pg-streak-info-btn:not(#_) {
   .pg-shell .pg-ghr-modal-foot .pg-ghr-view-btn {
     width: 100%;
   }
+  .pg-shell .pg-ph-commit-row {
+    flex-direction: column;
+    align-items: stretch !important;
+    gap: 8px !important;
+  }
+  .pg-shell .pg-ph-commit-text {
+    font-size: 0.72rem !important;
+  }
+  .pg-shell .pg-ph-commit-actions {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .pg-shell .pg-ph-request-button-lg {
+    flex: 1;
+    padding: 10px 14px !important;
+    font-size: 0.8rem !important;
+    min-height: 38px !important;
+  }
+  .pg-shell .pg-ph-timestamps-inline {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px !important;
+    margin: 2px 0 0 !important;
+    padding-top: 6px !important;
+  }
+  .pg-shell .pg-ph-payment-tight {
+    margin-top: 2px !important;
+    gap: 6px !important;
+  }
+  .pg-shell .pg-ph-recipient-tight {
+    font-size: 0.7rem !important;
+    line-height: 1.25 !important;
+  }
 }
  

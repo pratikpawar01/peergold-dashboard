@@ -4603,3 +4603,65 @@ body {
   font-size: 0.7rem;
   color: var(--text-muted);
 }
+
+/* PH Activity compact layout & mobile fit improvements */
+.pg-shell .pg-ph-commit-text {
+  display: block;
+  font-size: 0.82rem;
+  line-height: 1.3;
+}
+.pg-shell .pg-ph-commit-badge {
+  font-size: 0.82rem !important;
+  padding: 6px 12px !important;
+}
+.pg-shell .pg-ph-request-button-lg {
+  padding: 9px 16px !important;
+  font-size: 0.79rem !important;
+  min-height: 36px !important;
+}
+.pg-shell .pg-ph-card-tight {
+  gap: 6px !important;
+  padding: 10px 11px !important;
+}
+.pg-shell .pg-ph-card-head {
+  gap: 8px;
+  align-items: center;
+}
+.pg-shell .pg-ph-serial {
+  font-size: 0.66rem !important;
+  padding: 3px 6px !important;
+  min-width: 24px;
+}
+.pg-shell .pg-ph-pin-id {
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: #FFBA2B;
+  line-height: 1.2;
+}
+.pg-shell .pg-ph-req-id {
+  font-size: 0.68rem;
+  color: var(--text-muted);
+  line-height: 1.2;
+}
+.pg-shell .pg-ph-timestamps-inline {
+  display: flex !important;
+  flex-wrap: wrap;
+  gap: 6px 18px !important;
+  margin-top: 2px !important;
+  padding-top: 6px !important;
+  border-top: 1px solid rgba(184, 167, 255, 0.14);
+}
+.pg-shell .pg-ph-timestamps-inline span {
+  font-size: 0.68rem !important;
+  line-height: 1.25 !important;
+}
+.pg-shell .pg-ph-payment-tight {
+  gap: 8px !important;
+  margin-top: 4px !important;
+  padding-top: 7px !important;
+}
+.pg-shell .pg-ph-recipient-tight {
+  gap: 4px !important;
+  font-size: 0.74rem !important;
+  line-height: 1.3 !important;
+}

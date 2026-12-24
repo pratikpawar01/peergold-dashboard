@@ -8,6 +8,7 @@ const { sweepExpiredLinks } = require('../services/linkSwap');
 const blockchain = require('../services/peergoldBlockchain');
 const { getActivePinWallet } = require('../services/pinWalletRotation');
 const { expireUnrequestedPostCompletionUpgrades } = require('../services/phStreakUpgradeExpiry');
+const { isZeroStreakFreezeWindow, getNextIstMidnightMs } = require('../services/phStreakDeadlines');
 const router = express.Router();
 
 router.use(requireAuth);
@@ -381,7 +382,11 @@ router.get('/ph-streak', async (req,res,next) => {
         WHERE cg.cycle_id=$1::uuid AND cg.is_incremental=TRUE`, [todayCycle.id]);
       remainingPhToRequest = Number(incrementalRemaining.rows[0]?.remaining || 0);
     }
-    res.json({success:true,hasSubmittedFirstPh:Boolean(firstPhRequest.rows[0]?.has_submitted_first_ph),streak:(groups.rows.length||memberState.rowCount)?{
+    const isZeroStreakMember = Number(memberState.rows[0]?.overall_successful_streak_count || 0) === 0;
+    const zeroStreakFreezeActive = isZeroStreakMember && isZeroStreakFreezeWindow(Date.now());
+    res.json({success:true,hasSubmittedFirstPh:Boolean(firstPhRequest.rows[0]?.has_submitted_first_ph),
+    zeroStreakNoGrace:isZeroStreakMember,zeroStreakFreezeActive,
+    streak:(groups.rows.length||memberState.rowCount)?{
       daily_ph_commitment:memberState.rows[0]?.streak_active===false?0:total,successful_streak_count:Number(memberState.rows[0]?.overall_successful_streak_count||0),
       restoration_attempts:restorationAttempts,streak_active:memberState.rows[0]?.streak_active!==false,
       total_ph_count:Number(totals.rows[0]?.total_ph||0),total_ph_usdt:Number(totals.rows[0]?.total_ph_value||0),
@@ -958,12 +963,14 @@ router.get('/activity', async (req, res, next) => {
         WHERE l.sender_id=$1::uuid AND l.status IN ('PENDING','SLIP_UPLOADED') AND p.payment_sent_at IS NULL
           AND (l.expires_at <= NOW()
             OR (p.ph_payment_deadline_at IS NOT NULL AND p.ph_payment_deadline_at <= NOW())
-            OR (p.metadata->>'streakCycleStart' IS NOT NULL AND (p.metadata->>'streakCycleStart')::timestamptz + INTERVAL '48 hours' <= NOW()))
+            OR (p.metadata->>'streakCycleStart' IS NOT NULL AND (p.metadata->>'streakCycleStart')::timestamptz +
+              CASE WHEN p.metadata->>'zeroStreakNoGrace' = 'true' THEN INTERVAL '24 hours' ELSE INTERVAL '48 hours' END <= NOW()))
       ) OR EXISTS(
         SELECT 1 FROM ph_requests p
         WHERE p.member_id=$1::uuid AND p.payment_sent_at IS NULL AND p.payment_tx_hash IS NULL AND p.expired_at IS NULL
           AND ((p.ph_payment_deadline_at IS NOT NULL AND p.ph_payment_deadline_at <= NOW())
-            OR (p.metadata->>'streakCycleStart' IS NOT NULL AND (p.metadata->>'streakCycleStart')::timestamptz + INTERVAL '48 hours' <= NOW()))
+            OR (p.metadata->>'streakCycleStart' IS NOT NULL AND (p.metadata->>'streakCycleStart')::timestamptz +
+              CASE WHEN p.metadata->>'zeroStreakNoGrace' = 'true' THEN INTERVAL '24 hours' ELSE INTERVAL '48 hours' END <= NOW()))
       ) AS due`, [memberId]);
     if (needsExpirySweep.rows[0]?.due) {
       await sweepExpiredLinks({ limit: 500, adminEmail: 'member-activity-expiry' });
@@ -981,7 +988,9 @@ router.get('/activity', async (req, res, next) => {
       pins = await db.query('SELECT id,quantity,amount,status,created_at,metadata FROM pin_purchases WHERE member_id=$1::uuid ORDER BY created_at DESC LIMIT 100', [memberId]);
       ph = await db.query(`SELECT id,member_id,member_name,amount,status,created_at,approved_at,rejected_at,payment_sent_at,metadata,unmatched_balance,recipient_details_visible_at,ph_payment_deadline_at,expired_at,payment_tx_hash,
           CASE WHEN metadata->>'streakCycleStart' IS NOT NULL THEN (metadata->>'streakCycleStart')::timestamptz + INTERVAL '24 hours' ELSE NULL END AS streak_regular_deadline_at,
-          CASE WHEN metadata->>'streakCycleStart' IS NOT NULL THEN (metadata->>'streakCycleStart')::timestamptz + INTERVAL '48 hours' ELSE ph_payment_deadline_at END AS streak_grace_deadline_at
+          CASE WHEN metadata->>'zeroStreakNoGrace' = 'true' AND metadata->>'streakCycleStart' IS NOT NULL THEN (metadata->>'streakCycleStart')::timestamptz + INTERVAL '24 hours'
+               WHEN metadata->>'streakCycleStart' IS NOT NULL THEN (metadata->>'streakCycleStart')::timestamptz + INTERVAL '48 hours'
+               ELSE ph_payment_deadline_at END AS streak_grace_deadline_at
         FROM ph_requests WHERE member_id=$1::uuid ORDER BY created_at DESC LIMIT 100`, [memberId]);
       gh = await db.query(`SELECT g.id,g.requested_amount,g.unmatched_balance,g.status,g.created_at,g.eligible_at,g.gh_type,g.source_ph_id,g.source_installment,g.metadata,
           sp.payment_sent_at AS source_ph_completed_at,
@@ -1077,13 +1086,14 @@ router.get('/activity', async (req, res, next) => {
         WHERE pp.member_id=$1::uuid AND pp.status IN ('REQUESTED','CONSUMED','BURNED')
         ORDER BY COALESCE(pl.created_at,pr.payment_sent_at,pr.expired_at,pr.approved_at,pr.created_at,pp.created_at) ${historySort} LIMIT $2::int OFFSET $3::int`,[memberId,historyPageSize,historyOffset]);
       phHistory = await db.query(`SELECT p.id AS ph_id,p.amount,p.payment_sent_at,p.payment_tx_hash,p.created_at,p.metadata,
-          COALESCE(jsonb_agg(DISTINCT jsonb_build_object(
+          COALESCE(jsonb_agg(jsonb_build_object(
+            'linkId',l.id,
+            'amount',l.amount,
             'ghUserId',COALESCE(NULLIF(gm.user_code,''),NULLIF(gm.referral_code,''),NULLIF(sw.public_uid,''),g.system_id,'—'),
-            'ghFullName',CASE WHEN sw.id IS NOT NULL THEN CASE WHEN COALESCE(sw.full_name,'') ~* '^System ID:' THEN 'PEERGOLD Receiver' ELSE COALESCE(NULLIF(sw.full_name,''),'PEERGOLD Receiver') END ELSE COALESCE(NULLIF(gm.full_name,''),NULLIF(g.member_name,''),'Member') END,
             'walletAddress',COALESCE(NULLIF(gm.wallet_address,''),gm.verified_wallet_address,NULLIF(g.wallet_address,''),sw.wallet_address,'')
-          )) FILTER (WHERE l.id IS NOT NULL),'[]'::jsonb) AS gh_recipients
+          ) ORDER BY l.created_at ASC, l.id ASC) FILTER (WHERE l.id IS NOT NULL),'[]'::jsonb) AS gh_recipients
         FROM ph_requests p
-        LEFT JOIN help_links l ON l.ph_id=p.id
+        LEFT JOIN help_links l ON l.ph_id=p.id AND l.status IN ('PENDING','SLIP_UPLOADED','CONFIRMED')
         LEFT JOIN gh_requests g ON g.id=l.gh_id
         LEFT JOIN members gm ON gm.id=l.receiver_id
         LEFT JOIN system_wallet_profiles sw ON sw.id=l.system_wallet_profile_id
@@ -1758,6 +1768,10 @@ router.post('/ph-requests/request-batch', async (req,res,next)=>{
     if(!member.rowCount||member.rows[0].status!=='active') throw fail('Active member account required.',403);
     const streakState=await client.query(`SELECT streak_active,overall_successful_streak_count,last_successful_cycle_date FROM ph_streak_member_state WHERE member_id=$1::uuid FOR UPDATE`,[req.auth.sub]);
     if(streakState.rowCount && streakState.rows[0].streak_active===false) throw fail('Your previous streak has ended. Start a new streak before requesting PH again.',409);
+    const isZeroStreakUser = Number(streakState.rows[0]?.overall_successful_streak_count || 0) === 0;
+    if(isZeroStreakUser && isZeroStreakFreezeWindow(Date.now())) {
+      throw Object.assign(new Error('Zero-streak PH requests are paused from 11:00 PM to 12:00 AM IST. Requests reopen at 12:00 AM IST.'), { status: 403, code: 'ZERO_STREAK_FREEZE_WINDOW' });
+    }
     const pendingRestore=await client.query(`SELECT id FROM ph_streak_daily_cycles WHERE member_id=$1::uuid AND status='RESTORATION' AND restored_at IS NULL LIMIT 1 FOR UPDATE`,[req.auth.sub]);
     if(pendingRestore.rowCount) throw fail('Your streak is awaiting restoration. Complete the restoration process before requesting PH again.',409);
     const pendingUpgrade=await client.query(`SELECT id FROM ph_streak_daily_cycles
@@ -1842,6 +1856,7 @@ router.post('/ph-requests/request-batch', async (req,res,next)=>{
     }
 
     const requests=[];
+    const zeroStreakDeadlineIso = isZeroStreakUser ? new Date(getNextIstMidnightMs(Date.now())).toISOString() : null;
     for(let requestIndex=0;requestIndex<available.rows.length;requestIndex++){
       const item=available.rows[requestIndex];
       const groupId=allocations[requestIndex];
@@ -1853,12 +1868,14 @@ router.post('/ph-requests/request-batch', async (req,res,next)=>{
         VALUES($1,$2::uuid,'PH_ALLOCATED',$3)`,[item.pin_id,req.auth.sub,item.ph_id]);
       const request=await client.query(`UPDATE ph_requests
         SET status='Approved',approved_at=NOW(),unmatched_balance=amount,created_at=NOW(),
+            ph_payment_deadline_at=CASE WHEN $6::boolean THEN $7::timestamptz ELSE ph_payment_deadline_at END,
             metadata=metadata || jsonb_build_object('memberSubmitted',true,'practiceMode',false,
               'blockchainMode',true,'submittedAt',NOW(),'autoConfirmed',true,'queueReleasedAt',NOW(),
-              'streakCycleId',$3::text,'streakCycleStart',$4::text,'streakGroupId',$5::text)
+              'streakCycleId',$3::text,'streakCycleStart',$4::text,'streakGroupId',$5::text,
+              'zeroStreakNoGrace',$6::boolean)
         WHERE id=$1 AND member_id=$2::uuid AND status='Not Requested'
         RETURNING id,status,amount,created_at,metadata`,
-        [item.ph_id,req.auth.sub,cycleId,istCycle.rows[0].cycle_start,groupId]);
+        [item.ph_id,req.auth.sub,cycleId,istCycle.rows[0].cycle_start,groupId,isZeroStreakUser,zeroStreakDeadlineIso]);
       if(!request.rowCount) throw fail('A selected PH record is no longer available. Refresh and try again.',409);
       await client.query(`INSERT INTO ph_streak_cycle_requests(cycle_id,ph_id)
         VALUES($1::uuid,$2) ON CONFLICT(cycle_id,ph_id) DO NOTHING`,[cycleId,item.ph_id]);

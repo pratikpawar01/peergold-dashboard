@@ -573,6 +573,7 @@ export default function Dashboard({ user, onLogout }) {
   const [ghQuantity, setGhQuantity] = useState(1);
   const [ghMessage, setGhMessage] = useState("");
   const [phSendRequest, setPhSendRequest] = useState(null);
+  const [phRecipientsModal, setPhRecipientsModal] = useState(null);
   const [phVerifyStep, setPhVerifyStep] = useState(0);
   const [pendingPhBatchConfirmation, setPendingPhBatchConfirmation] = useState(() => {
     try { return JSON.parse(sessionStorage.getItem(PH_BATCH_PENDING_STORAGE_KEY) || "null"); } catch { return null; }
@@ -1183,6 +1184,7 @@ export default function Dashboard({ user, onLogout }) {
         detailsVisibleAt: row.recipient_details_visible_at,
         expiredAt: row.expired_at,
         txHash: row.payment_tx_hash || "",
+        zeroStreakNoGrace: Boolean(row.metadata?.zeroStreakNoGrace),
         demo: Boolean(row.metadata?.practiceMode || row.metadata?.simulatedPayment)
       })));
       setGhRequests((data.ghRequests || []).map((row) => ({
@@ -3126,32 +3128,63 @@ export default function Dashboard({ user, onLogout }) {
                   </div>
 
                   <div className="inset-panel pg-ph-commitment-panel">
-                    <div className="between" style={{ width: "100%", gap: 12 }}>
-                      <div style={{ flex: 1, minWidth: 220 }}>
-                        <p className="pg-eyebrow">DAILY PH COMMITMENT</p>
-                        <strong style={{ fontSize: "1.02rem" }}>
-                          {phStreakData.streak ? `Committed: ${Number(phStreakData.streak.daily_ph_commitment)} PH · Requested today: ${Number(phStreakData.todayRequestedCount || 0)} · Remaining: ${(isGraceActive || phStreakData.gracePeriodActive) ? 0 : Number(phStreakData.remainingPhToRequest || 0)}` : "PH streak commitment required"}
-                        </strong>
-                        {(isGraceActive || phStreakData.gracePeriodActive) && (
-                          <p className="pg-subheading" style={{ margin: "4px 0 0", color: "#FFBCC3" }}>
-                            Complete your pending Grace Period PH first to count your streak and unlock new PH requests.
-                          </p>
-                        )}
-                      </div>
-                      <div className="row">
-                        <span className="badge b-warn mono" style={{ fontSize: "1rem", padding: "8px 16px" }}>
-                          {phStreakData.streak ? Number(phStreakData.streak.daily_ph_commitment) : "—"}
-                        </span>
-                        <button
-                          type="button"
-                          className="pg-ph-request-button"
-                          onClick={phSyncState === "unknown" ? syncPhData : requestPHBatch}
-                          disabled={phBatchBusy || phSyncState === "checking" || (phSyncState !== "unknown" && (isGraceActive || phStreakData.gracePeriodActive || !phStreakData.streak || Number(phStreakData.remainingPhToRequest || 0) < 1 || phRequestsRemaining < Number(phStreakData.remainingPhToRequest || 0)))}
-                        >
-                          <Icon name="arrow" size={16} /> {phBatchBusy ? "Submitting…" : phSyncState === "checking" ? "Checking…" : phSyncState === "unknown" ? "Check request status" : (isGraceActive || phStreakData.gracePeriodActive) ? "Complete Grace PH First" : (Number(phStreakData.remainingPhToRequest || 0) > 0 ? `Request ${Number(phStreakData.remainingPhToRequest)} Remaining PH` : "All PH Requested")}
-                        </button>
-                      </div>
-                    </div>
+                    {(() => {
+                      const isZeroStreakUser = Number(phStreakData?.streak?.successful_streak_count || 0) === 0;
+                      const istHourNow = new Date(istNow.getTime() + 330 * 60 * 1000).getUTCHours();
+                      const isZeroStreakFreezeNow = isZeroStreakUser && (istHourNow === 23 || Boolean(phStreakData?.zeroStreakFreezeActive));
+                      const remainingReqCount = Number(phStreakData.remainingPhToRequest || 0);
+                      const reqDisabled = phBatchBusy || phSyncState === "checking" || (phSyncState !== "unknown" && (
+                        isZeroStreakFreezeNow || isGraceActive || phStreakData.gracePeriodActive || !phStreakData.streak || remainingReqCount < 1 || phRequestsRemaining < remainingReqCount
+                      ));
+                      const reqLabel = phBatchBusy
+                        ? "Submitting…"
+                        : phSyncState === "checking"
+                          ? "Checking…"
+                          : phSyncState === "unknown"
+                            ? "Check request status"
+                            : isZeroStreakFreezeNow
+                              ? "Opens at 12:00 AM"
+                              : (isGraceActive || phStreakData.gracePeriodActive)
+                                ? "Complete Grace PH First"
+                                : remainingReqCount > 0
+                                  ? `Request ${remainingReqCount} Remaining PH`
+                                  : "All PH Requested";
+                      return (
+                        <>
+                          <div className="between pg-ph-commit-row" style={{ width: "100%", gap: 10 }}>
+                            <div style={{ flex: 1, minWidth: 180 }}>
+                              <p className="pg-eyebrow" style={{ marginBottom: 3 }}>DAILY PH COMMITMENT</p>
+                              <strong className="pg-ph-commit-text">
+                                {phStreakData.streak ? `Committed: ${Number(phStreakData.streak.daily_ph_commitment)} PH · Requested today: ${Number(phStreakData.todayRequestedCount || 0)} · Remaining: ${(isGraceActive || phStreakData.gracePeriodActive) ? 0 : remainingReqCount}` : "PH streak commitment required"}
+                              </strong>
+                              {isZeroStreakFreezeNow && (
+                                <p className="pg-subheading" style={{ margin: "3px 0 0", color: "#FCD34D", fontSize: "0.7rem" }}>
+                                  Zero-streak requests are paused from 11:00 PM to 12:00 AM IST. Reopens at 12:00 AM.
+                                </p>
+                              )}
+                              {!isZeroStreakFreezeNow && (isGraceActive || phStreakData.gracePeriodActive) && (
+                                <p className="pg-subheading" style={{ margin: "3px 0 0", color: "#FFBCC3", fontSize: "0.7rem" }}>
+                                  Complete your pending Grace Period PH first to count your streak and unlock new PH requests.
+                                </p>
+                              )}
+                            </div>
+                            <div className="row pg-ph-commit-actions">
+                              <span className="badge b-warn mono pg-ph-commit-badge">
+                                {phStreakData.streak ? Number(phStreakData.streak.daily_ph_commitment) : "—"}
+                              </span>
+                              <button
+                                type="button"
+                                className="pg-ph-request-button pg-ph-request-button-lg"
+                                onClick={phSyncState === "unknown" ? syncPhData : requestPHBatch}
+                                disabled={reqDisabled}
+                              >
+                                <Icon name="arrow" size={16} /> {reqLabel}
+                              </button>
+                            </div>
+                          </div>
+                        </>
+                      );
+                    })()}
                     {phPinWarning && (
                       <div className="pg-ph-pin-warning" role="alert">
                         <Icon name="shield" size={16} />
@@ -3198,35 +3231,44 @@ export default function Dashboard({ user, onLogout }) {
                   <div className="pg-rn-stack" style={{ gap: 12 }} aria-live="polite">
                     {pagedPHRequests.length ? pagedPHRequests.map((request, index) => {
                       const statusKey = getPhStatusKey(request.status);
+                      const isComplete = ["Completed", "COMPLETED", "Payment Sent"].includes(request.status);
+                      const isActiveAssigned = ["Awaiting PH Payment", "Matched", "Approved", "PARTIALLY_MATCHED"].includes(request.status);
+                      const activeLinks = isActiveAssigned
+                        ? phLinks.filter((link) => link.ph_id === request.id && link.status !== "EXPIRED" && link.status !== "SWAPPED")
+                        : [];
+                      const hasAssignedLink = activeLinks.length > 0;
+                      const displayStatusLabel = request.status === "Not Requested"
+                        ? "Not requested"
+                        : request.status === "Pending Approval"
+                          ? "Pending approval"
+                          : isComplete
+                            ? "Completed"
+                            : request.status === "EXPIRED"
+                              ? "Expired · PIN burned"
+                              : (isActiveAssigned && hasAssignedLink)
+                                ? "Awaiting PH Payment"
+                                : request.status;
                       return (
-                        <article className={`inset-panel pg-ph-request-card-rn status-${statusKey}`} key={request.id}>
-                          <div className="between">
-                            <div className="row" style={{ gap: 12 }}>
-                              <span className="badge b-ind mono">{String((phActivityPage - 1) * PAGE_SIZE + index + 1).padStart(2, "0")}</span>
-                              <div>
-                                <div className="mono" style={{ fontWeight: 800, color: "#FFBA2B" }}>{request.pinId}</div>
-                                <div className="mono" style={{ fontSize: "0.72rem", color: "var(--text-muted)" }}>
-                                  Request ID: {request.id}{request.demo ? " · DEMO" : ""}
-                                </div>
+                        <article className={`inset-panel pg-ph-request-card-rn pg-ph-card-tight status-${statusKey}`} key={request.id}>
+                          <div className="between pg-ph-card-head">
+                            <div className="row" style={{ gap: 9, minWidth: 0 }}>
+                              <span className="badge b-ind mono pg-ph-serial">{String((phActivityPage - 1) * PAGE_SIZE + index + 1).padStart(2, "0")}</span>
+                              <div style={{ minWidth: 0 }}>
+                                <div className="mono pg-ph-pin-id">{request.pinId}</div>
+                                <div className="mono pg-ph-req-id">{request.id}{request.demo ? " · DEMO" : ""}</div>
                               </div>
                             </div>
                             <span className={`pg-ph-status status-${statusKey}`}>
                               <i />
-                              {request.status === "Not Requested"
-                                ? "Not requested"
-                                : request.status === "Pending Approval"
-                                ? "Pending approval"
-                                : ["Completed", "COMPLETED", "Payment Sent"].includes(request.status)
-                                ? "Completed"
-                                : request.status === "EXPIRED"
-                                ? "Expired · PIN burned"
-                                : request.status}
+                              {displayStatusLabel}
                             </span>
                           </div>
 
-                          <div className="pg-ph-timestamps">
+                          <div className="pg-ph-timestamps pg-ph-timestamps-inline">
                             <span><b>Requested</b>{formatPHDate(request.requestedAt)}</span>
-                            <span><b>Approved</b>{formatPHDate(request.approvedAt)}</span>
+                            {isComplete && (
+                              <span><b>Completed</b>{formatPHDate(request.sentAt)}</span>
+                            )}
                           </div>
 
                           {request.status === "Not Requested" && (
@@ -3237,58 +3279,55 @@ export default function Dashboard({ user, onLogout }) {
                               <span className="pg-ph-spinner" />
                               <div>
                                 <strong>Queued for Link Swap assignment</strong>
-                                <p>Your PH is automatically confirmed. Recipient details will appear after an admin assigns a GH link.</p>
+                                <p>Your PH is automatically confirmed. Recipient details will appear after a GH link is assigned.</p>
                               </div>
                             </div>
                           )}
-                          {(request.status === "Awaiting PH Payment" || request.status === "Matched" || request.status === "Approved" || request.status === "PARTIALLY_MATCHED") && (() => {
-                            const links = phLinks.filter((link) => link.ph_id === request.id && link.status !== "EXPIRED" && link.status !== "SWAPPED");
-                            const first = links[0];
+                          {isActiveAssigned && (() => {
+                            const first = activeLinks[0];
+                            const isZeroNoGrace = Boolean(request.zeroStreakNoGrace);
                             const legacyDeadline = request.paymentDeadline ? new Date(request.paymentDeadline).getTime() : null;
                             const regularDeadline = request.paymentRegularDeadline ? new Date(request.paymentRegularDeadline).getTime() : null;
-                            const graceDeadline = request.paymentGraceDeadline ? new Date(request.paymentGraceDeadline).getTime() : legacyDeadline;
-                            const graceActive = Boolean(regularDeadline && istNow.getTime() >= regularDeadline && graceDeadline && istNow.getTime() < graceDeadline);
+                            const graceDeadline = isZeroNoGrace
+                              ? (regularDeadline || legacyDeadline)
+                              : (request.paymentGraceDeadline ? new Date(request.paymentGraceDeadline).getTime() : legacyDeadline);
+                            const graceActive = Boolean(!isZeroNoGrace && regularDeadline && istNow.getTime() >= regularDeadline && graceDeadline && istNow.getTime() < graceDeadline);
                             const activeDeadline = regularDeadline && !graceActive ? regularDeadline : (graceDeadline || legacyDeadline);
-                            const phaseLabel = graceActive ? "PH GRACE PERIOD" : (regularDeadline ? "STREAK CLOCK" : "PAYMENT WINDOW");
-                            const phaseDescription = graceActive
-                              ? "The daily streak cutoff passed. Complete PH within this additional 24-hour grace period."
-                              : (regularDeadline
-                                ? "Uses the existing daily streak countdown until 12:00 AM IST; it does not restart when GH is assigned."
-                                : "This older PH request uses its saved payment deadline.");
+                            const phaseLabel = isZeroNoGrace
+                              ? "MIDNIGHT CUTOFF"
+                              : graceActive
+                                ? "PH GRACE PERIOD"
+                                : (regularDeadline ? "STREAK CLOCK" : "PAYMENT WINDOW");
+                            const phaseDescription = isZeroNoGrace
+                              ? "Complete before 12:00 AM IST (no grace period for first streak)."
+                              : graceActive
+                                ? "The daily streak cutoff passed. Complete PH within this additional 24-hour grace period."
+                                : (regularDeadline
+                                  ? "Uses the existing daily streak countdown until 12:00 AM IST."
+                                  : "Uses saved payment deadline.");
                             const remaining = activeDeadline ? Math.max(0, activeDeadline - istNow.getTime()) : null;
                             const totalSeconds = remaining === null ? null : Math.floor(remaining / 1000);
                             const countdown = totalSeconds === null ? "—" : `${String(Math.floor(totalSeconds / 3600)).padStart(2, "0")}:${String(Math.floor((totalSeconds % 3600) / 60)).padStart(2, "0")}:${String(totalSeconds % 60).padStart(2, "0")}`;
                             return (
-                              <div className="pg-ph-payment-details-rn">
-                                <div style={{ flex: 1, minWidth: 220 }}>
-                                  <p className="pg-eyebrow">ASSIGNED GH RECIPIENTS ({money(request.amount || 20)})</p>
+                              <div className="pg-ph-payment-details-rn pg-ph-payment-tight">
+                                <div style={{ flex: 1, minWidth: 200 }}>
+                                  <p className="pg-eyebrow" style={{ marginBottom: 4 }}>ASSIGNED GH RECIPIENTS ({money(request.amount || 20)})</p>
                                   {first && request.paymentDeadline ? (
-                                    <div className="pg-ph-recipient-details">
-                                      {links.map((link, linkIdx) => {
-                                        const assignmentDeadline = link.expires_at ? new Date(link.expires_at).getTime() : null;
-                                        const assignmentSeconds = assignmentDeadline ? Math.max(0, Math.floor((assignmentDeadline - istNow.getTime()) / 1000)) : null;
-                                        const assignmentCountdown = assignmentSeconds === null ? "—" : `${String(Math.floor(assignmentSeconds / 3600)).padStart(2, "0")}:${String(Math.floor((assignmentSeconds % 3600) / 60)).padStart(2, "0")}:${String(assignmentSeconds % 60).padStart(2, "0")}`;
-                                        return (
-                                          <span key={link.id || `${link.receiver_wallet}-${linkIdx}`}>
-                                            Transfer {linkIdx + 1}: {money(link.amount)} · {link.receiver_user_id || "GH wallet"} · {link.receiver_name || "Recipient"}
-                                            <br />
-                                            Wallet: {link.receiver_wallet || "Wallet address unavailable"}
-                                            <br />
-                                            <small style={{ color: link.payment_tx_hash || link.payment_sent_at ? "#34D399" : (assignmentSeconds !== null && assignmentSeconds <= 0 ? "#FF5A66" : "var(--text-muted)") }}>
-                                              {link.payment_tx_hash || link.payment_sent_at
-                                                ? "PH payment submitted/confirmed; this recipient link is held for blockchain reconciliation."
-                                                : `GH assignment validity (24h): ${assignmentSeconds !== null && assignmentSeconds > 0 ? assignmentCountdown : "EXPIRED"}`}
-                                            </small>
-                                          </span>
-                                        );
-                                      })}
+                                    <div className="pg-ph-recipient-details pg-ph-recipient-tight">
+                                      {activeLinks.map((link, linkIdx) => (
+                                        <span key={link.id || `${link.receiver_wallet}-${linkIdx}`}>
+                                          Transfer {linkIdx + 1}: <b>{money(link.amount)}</b> · <span className="mono">{link.receiver_user_id || "—"}</span>
+                                          <br />
+                                          <small className="mono" style={{ color: "var(--text-muted)" }}>Wallet: {link.receiver_wallet || "Unavailable"}</small>
+                                        </span>
+                                      ))}
                                     </div>
                                   ) : (
                                     <div className="pg-ph-simulation-note">
-                                      <Icon name="clock" size={17} />
+                                      <Icon name="clock" size={16} />
                                       <div>
                                         <strong>Waiting for link assignment</strong>
-                                        <small>Recipient details and the payment deadline appear after the full 20 USDT is assigned.</small>
+                                        <small>Recipient details appear after the full 20 USDT is assigned.</small>
                                       </div>
                                     </div>
                                   )}
@@ -3311,7 +3350,7 @@ export default function Dashboard({ user, onLogout }) {
                                           setPhSendRequest({
                                             id: request.id,
                                             amount: 20,
-                                            links: links.map((link) => ({ amount: Number(link.amount), address: link.receiver_wallet }))
+                                            links: activeLinks.map((link) => ({ amount: Number(link.amount), address: link.receiver_wallet }))
                                           });
                                         }
                                       }}
@@ -3325,19 +3364,10 @@ export default function Dashboard({ user, onLogout }) {
                           })()}
                           {request.status === "EXPIRED" && (
                             <div className="pg-ph-simulation-note">
-                              <Icon name="clock" size={17} />
+                              <Icon name="clock" size={16} />
                               <div>
                                 <strong>PH request expired — PIN burned</strong>
-                                <small>The 24-hour payment deadline passed. This PIN cannot be reused or transferred.</small>
-                              </div>
-                            </div>
-                          )}
-                          {["Completed", "COMPLETED", "Payment Sent"].includes(request.status) && (
-                            <div className="pg-ph-complete-note">
-                              <Icon name="check" size={18} />
-                              <div>
-                                <strong>PH payment recorded</strong>
-                                <small>Verified on-chain amount: {money(request.amount || 20)} · Recorded: {formatPHDate(request.sentAt)}</small>
+                                <small>{request.zeroStreakNoGrace ? "The 12:00 AM IST midnight cutoff passed without payment. This PIN is burned." : "The payment deadline passed. This PIN cannot be reused or transferred."}</small>
                               </div>
                             </div>
                           )}
@@ -3407,24 +3437,17 @@ export default function Dashboard({ user, onLogout }) {
                                 </td>
                                 <td><span className="pg-ph-status status-complete"><i />Completed</span></td>
                                 <td>
-                                  <div className="pg-ph-recipient-groups">
-                                    {recipients.length ? recipients.map((r, i) => (
-                                      <section className="pg-ph-recipient-card" key={`${r.ghUserId}-${i}`}>
-                                        <strong>GH Recipient {i + 1}</strong>
-                                        <span><b>Name:</b> {r.ghFullName || "—"}</span>
-                                        <span><b>User ID:</b> {r.ghUserId || "—"}</span>
-                                        <span>
-                                          <b>Wallet:</b>{" "}
-                                          {r.walletAddress ? (
-                                            <button type="button" className="pg-ph-copy-link" onClick={() => copyGhWallet(r.walletAddress)} title="Click to copy full wallet address">
-                                              {shortWalletValue(r.walletAddress)} <Icon name="copy" size={12} />
-                                              {copiedWalletAddress === r.walletAddress ? <small>Copied</small> : null}
-                                            </button>
-                                          ) : "—"}
-                                        </span>
-                                      </section>
-                                    )) : <span>Recipient details pending</span>}
-                                  </div>
+                                  <button
+                                    type="button"
+                                    className="pg-ghr-view-btn"
+                                    onClick={() => setPhRecipientsModal({ phId: row.ph_id, amount: row.amount, recipients })}
+                                  >
+                                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                                      <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" />
+                                      <circle cx="12" cy="12" r="3" />
+                                    </svg>
+                                    <span>View</span>
+                                  </button>
                                 </td>
                               </tr>
                             );
@@ -3441,6 +3464,65 @@ export default function Dashboard({ user, onLogout }) {
                   <Pagination page={phHistoryPage} total={phHistoryRows.length} onChange={setPhHistoryPage} />
                 </div>
               )}
+
+              {phRecipientsModal && createPortal((
+                <div className="pg-ghr-modal-backdrop" onClick={() => setPhRecipientsModal(null)}>
+                  <div className="pg-ghr-modal" role="dialog" aria-modal="true" aria-labelledby="pg-ph-recip-title" onClick={(e) => e.stopPropagation()}>
+                    <div className="pg-ghr-modal-head">
+                      <div>
+                        <div className="pg-ghr-modal-title-row">
+                          <Icon name="handshake" size={16} />
+                          <h3 id="pg-ph-recip-title">GH Recipient Details</h3>
+                        </div>
+                        <div className="pg-ghr-modal-meta mono">
+                          <span>PH: <b>{phRecipientsModal.phId}</b></span>
+                          <span>Total: <b className="pg-ghr-amount">{money(phRecipientsModal.amount || 20)}</b></span>
+                        </div>
+                      </div>
+                      <button type="button" className="pg-ghr-modal-close" aria-label="Close recipient details" onClick={() => setPhRecipientsModal(null)}>
+                        <Icon name="close" size={15} />
+                      </button>
+                    </div>
+
+                    <div className="pg-ghr-table-scroll">
+                      <table className="pg-ghr-table">
+                        <thead>
+                          <tr>
+                            <th>#</th>
+                            <th>GH User ID</th>
+                            <th>Amount</th>
+                            <th>Wallet Address</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {(phRecipientsModal.recipients || []).length ? (phRecipientsModal.recipients || []).map((r, i) => (
+                            <tr key={`${r.linkId || r.ghUserId}-${i}`}>
+                              <td className="mono">{i + 1}</td>
+                              <td className="mono">{r.ghUserId || "—"}</td>
+                              <td className="mono pg-ghr-amount">{money(r.amount || 10)}</td>
+                              <td className="mono">
+                                {r.walletAddress ? (
+                                  <button type="button" className="pg-ph-copy-link" onClick={() => copyGhWallet(r.walletAddress)} title="Click to copy wallet address">
+                                    {shortWalletValue(r.walletAddress)} <Icon name="copy" size={12} />
+                                    {copiedWalletAddress === r.walletAddress ? <small>Copied</small> : null}
+                                  </button>
+                                ) : "—"}
+                              </td>
+                            </tr>
+                          )) : (
+                            <tr><td colSpan={4} className="pg-ghr-table-empty">Recipient details pending.</td></tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    <div className="pg-ghr-modal-foot">
+                      <span className="pg-ghr-modal-note">Each 10 USDT GH link is listed separately.</span>
+                      <button type="button" className="pg-ghr-view-btn" onClick={() => setPhRecipientsModal(null)}>Close</button>
+                    </div>
+                  </div>
+                </div>
+              ), document.querySelector(".pg-shell") || document.body)}
 
               {phMessage && <p className="pg-wallet-message" role="status">{phMessage}</p>}
               <p className="pg-notice">
