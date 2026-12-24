@@ -47,6 +47,85 @@ async function assertPhPinAllocated(db, { phId, memberId, pinId, lock = false })
   return result.rows[0];
 }
 
+// Automatically marks GH records COMPLETED once BNB Testnet verification proves
+// the exact USDT transfer reached the GH receiver's registered wallet address.
+async function autoCompleteConfirmedGhRequests(client, { phId, txHash, verifiedRecipients = [], blockNumber = null }) {
+  const normalizedTx = String(txHash || '').trim();
+  if (!/^0x[a-fA-F0-9]{64}$/.test(normalizedTx)) return [];
+  const recipientSet = new Set(
+    verifiedRecipients
+      .map((addr) => String(addr || '').trim().toLowerCase())
+      .filter((addr) => /^0x[a-f0-9]{40}$/.test(addr))
+  );
+  if (!recipientSet.size) return [];
+
+  const candidates = await client.query(`
+    SELECT DISTINCT g.id, g.member_id, g.gh_type, g.requested_amount, g.unmatched_balance, g.status,
+           COALESCE(NULLIF(m.verified_wallet_address,''), NULLIF(g.wallet_address,''), NULLIF(m.wallet_address,''), sw.wallet_address, '') AS receiver_wallet
+    FROM help_links l
+    JOIN gh_requests g ON g.id = l.gh_id
+    LEFT JOIN members m ON m.id = g.member_id
+    LEFT JOIN system_wallet_profiles sw ON sw.id = g.system_wallet_profile_id
+    WHERE l.ph_id = $1::varchar(80)
+      AND l.status = 'CONFIRMED'
+      AND g.status NOT IN ('COMPLETED', 'CANCELLED')
+    FOR UPDATE OF g
+  `, [phId]);
+
+  const completed = [];
+  for (const gh of candidates.rows) {
+    if (Number(gh.unmatched_balance || 0) > 0.000001) continue;
+    const receiverWallet = String(gh.receiver_wallet || '').trim().toLowerCase();
+    if (!/^0x[a-f0-9]{40}$/.test(receiverWallet)) continue;
+    if (!recipientSet.has(receiverWallet)) continue;
+
+    const linkCheck = await client.query(`
+      SELECT
+        COUNT(*)::int AS total_links,
+        COUNT(*) FILTER (WHERE l.status = 'CONFIRMED')::int AS confirmed_links,
+        COALESCE(SUM(l.amount) FILTER (WHERE l.status = 'CONFIRMED'), 0)::numeric AS confirmed_amount
+      FROM help_links l
+      WHERE l.gh_id = $1::varchar(80)
+        AND l.status IN ('PENDING', 'SLIP_UPLOADED', 'CONFIRMED')
+    `, [gh.id]);
+    const stats = linkCheck.rows[0] || {};
+    const totalLinks = Number(stats.total_links || 0);
+    const confirmedLinks = Number(stats.confirmed_links || 0);
+    const confirmedAmount = Number(stats.confirmed_amount || 0);
+    if (totalLinks < 1 || confirmedLinks !== totalLinks) continue;
+    if (confirmedAmount + 0.000001 < Number(gh.requested_amount || 0)) continue;
+
+    const updated = await client.query(`
+      UPDATE gh_requests
+      SET status = 'COMPLETED',
+          metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object(
+            'practiceMode', false,
+            'autoConfirmedOnChain', true,
+            'receiverConfirmedAt', NOW(),
+            'transactionHash', $2::text,
+            'verifiedBlockNumber', $3::bigint,
+            'verifiedRecipientWallet', $4::text
+          )
+      WHERE id = $1::varchar(80) AND status NOT IN ('COMPLETED', 'CANCELLED')
+      RETURNING id
+    `, [gh.id, normalizedTx, blockNumber === null ? null : Number(blockNumber), receiverWallet]);
+
+    if (updated.rowCount) {
+      await client.query(`
+        INSERT INTO link_swap_logs(actor_email, action, link_id, details)
+        SELECT 'system-onchain-auto', 'AUTO_GH_COMPLETED_ONCHAIN', l.id,
+               jsonb_build_object('phId', $1::varchar(80), 'ghId', $2::varchar(80), 'txHash', $3::text,
+                                  'blockNumber', $4::bigint, 'recipientWallet', $5::text, 'amount', l.amount)
+        FROM help_links l
+        WHERE l.ph_id = $1::varchar(80) AND l.gh_id = $2::varchar(80) AND l.status = 'CONFIRMED'
+        LIMIT 1
+      `, [phId, gh.id, normalizedTx, blockNumber === null ? null : Number(blockNumber), receiverWallet]);
+      completed.push(gh.id);
+    }
+  }
+  return completed;
+}
+
 async function getPhPaymentRecipients(db, phId) {
   const links = await db.query(`SELECT l.id,l.amount,l.status,
       COALESCE(NULLIF(m.wallet_address,''),m.verified_wallet_address,NULLIF(g.wallet_address,''),sw.wallet_address,'') AS recipient_wallet
@@ -1062,8 +1141,7 @@ router.get('/activity', async (req, res, next) => {
           dueAt: row.eligible_at,
           completedAt: null,
           paymentSubmitted: false,
-          rawPayments: [],
-          confirmableGhIds: []
+          rawPayments: []
         };
         masterGhGroups.set(groupKey, group);
       }
@@ -1080,18 +1158,12 @@ router.get('/activity', async (req, res, next) => {
       if (isRowCompleted) group.completedCount += 1;
       if (isRowMatched) group.matchedCount += 1;
       if (row.payment_submitted) group.paymentSubmitted = true;
-      if (row.activity_status === 'MATCHED' && Number(row.unmatched_balance || 0) <= 0 && new Date(row.eligible_at).getTime() <= Date.now()) {
-        group.confirmableGhIds.push({ ghId: row.id, amount: Number(row.requested_amount || 0) });
-      }
       const rowCompletedAt = row.metadata?.receiverConfirmedAt || row.completed_at || row.metadata?.simulatedCompletedAt || null;
       if (rowCompletedAt && (!group.completedAt || new Date(rowCompletedAt) > new Date(group.completedAt))) {
         group.completedAt = rowCompletedAt;
       }
       for (const p of rowPayments) {
-        group.rawPayments.push({
-          ...p,
-          confirmGhId: (!isRowCompleted && row.activity_status === 'MATCHED' && Number(row.unmatched_balance || 0) <= 0 && new Date(row.eligible_at).getTime() <= Date.now()) ? row.id : null
-        });
+        group.rawPayments.push(p);
       }
     }
 
@@ -1111,8 +1183,7 @@ router.get('/activity', async (req, res, next) => {
             amount: Number(p.amount || 0),
             receivedAt: p.receivedAt || null,
             txHash: tx,
-            status: p.ghStatus === 'COMPLETED' ? 'COMPLETED' : (tx ? 'SUBMITTED' : 'MATCHED'),
-            confirmGhIds: p.confirmGhId ? [p.confirmGhId] : []
+            status: p.ghStatus === 'COMPLETED' ? 'COMPLETED' : (tx ? 'SUBMITTED' : 'MATCHED')
           });
         } else {
           existing.amount += Number(p.amount || 0);
@@ -1120,9 +1191,6 @@ router.get('/activity', async (req, res, next) => {
             existing.receivedAt = p.receivedAt;
           }
           if (p.ghStatus !== 'COMPLETED') existing.status = tx ? 'SUBMITTED' : 'MATCHED';
-          if (p.confirmGhId && !existing.confirmGhIds.includes(p.confirmGhId)) {
-            existing.confirmGhIds.push(p.confirmGhId);
-          }
         }
       }
       const payments = [...paymentMap.values()];
@@ -1161,8 +1229,7 @@ router.get('/activity', async (req, res, next) => {
         receivedAt: receivedAt || null,
         paymentSubmitted: group.paymentSubmitted,
         status,
-        payments,
-        confirmableGhIds: group.confirmableGhIds
+        payments
       };
     });
 
@@ -2103,6 +2170,13 @@ router.post('/ph-requests/batch/confirm-payment', async(req,res,next)=>{
         [ph.id,verified.transactionHash,verified.blockNumber,JSON.stringify(phRequestIds),batchId]);
       if(!sent.rowCount) throw fail(`PH ${ph.id} changed during batch verification. Refresh and reconcile the same transaction.`,409);
       await client.query(`UPDATE help_links SET status='CONFIRMED',updated_at=NOW() WHERE ph_id=$1::varchar(80) AND status IN ('PENDING','SLIP_UPLOADED')`,[ph.id]);
+      const verifiedInstruction=instructions.find((item)=>item.phRequestId===ph.id);
+      await autoCompleteConfirmedGhRequests(client,{
+        phId:ph.id,
+        txHash:verified.transactionHash,
+        verifiedRecipients:verifiedInstruction?[verifiedInstruction.recipientA,verifiedInstruction.recipientB]:[],
+        blockNumber:verified.blockNumber
+      });
       await client.query(`INSERT INTO link_swap_logs(actor_email,action,link_id,details)
         SELECT $1::varchar(254),'ONCHAIN_PH_BATCH_PAYMENT_VERIFIED',l.id,
           jsonb_build_object('phId',$2::varchar(80),'txHash',$3::text,'chainId',97,'amount',20,'batchCount',$4::int)
@@ -2293,6 +2367,12 @@ router.post('/ph-requests/:id/confirm-payment', async (req,res,next)=>{
       WHERE id=$1::varchar(80) AND payment_sent_at IS NULL RETURNING payment_sent_at,amount`,[ph.id,verified.transactionHash,verified.blockNumber]);
     if(!sent.rowCount) throw fail('PH payment status changed during verification. Refresh and check history.',409);
     await client.query(`UPDATE help_links SET status='CONFIRMED',updated_at=NOW() WHERE ph_id=$1::varchar(80) AND status IN ('PENDING','SLIP_UPLOADED')`,[ph.id]);
+    await autoCompleteConfirmedGhRequests(client,{
+      phId:ph.id,
+      txHash:verified.transactionHash,
+      verifiedRecipients:[recipientA,recipientB],
+      blockNumber:verified.blockNumber
+    });
     await client.query(`INSERT INTO link_swap_logs(actor_email,action,link_id,details)
       SELECT $1::varchar(254),'ONCHAIN_PH_PAYMENT_VERIFIED',l.id,jsonb_build_object('phId',$2::varchar(80),'txHash',$3::text,'chainId',97,'amount',20)
       FROM help_links l WHERE l.ph_id=$2::varchar(80) AND l.status='CONFIRMED'`,[req.auth.email||'member',ph.id,verified.transactionHash]);
@@ -2322,19 +2402,15 @@ router.post('/ph-requests/:id/confirm-payment', async (req,res,next)=>{
   finally { client.release(); }
 });
 
-// Member confirms receipt of an eligible, fully matched incoming GH in practice mode.
-// A sent PH slip is not treated as received GH until the receiver confirms it.
-router.post('/gh-requests/:id/received', async(req,res,next)=>{
-  try{
-    const result=await pool.query(`UPDATE gh_requests g SET status='COMPLETED',metadata=g.metadata || jsonb_build_object('practiceMode',true,'receiverConfirmedAt',NOW(),'receiverConfirmedBy',g.member_id::text)
-      WHERE g.id=$1 AND g.member_id=$2 AND g.gh_type='PH_USER' AND g.status='MATCHED' AND g.unmatched_balance<=0 AND g.eligible_at<=NOW()
-        AND EXISTS (SELECT 1 FROM help_links l WHERE l.gh_id=g.id AND l.status IN ('SLIP_UPLOADED','CONFIRMED'))
-        AND NOT EXISTS (SELECT 1 FROM help_links l WHERE l.gh_id=g.id AND l.status NOT IN ('SLIP_UPLOADED','CONFIRMED','SWAPPED'))
-      RETURNING id,source_ph_id,source_installment,requested_amount,metadata`,[req.params.id,req.auth.sub]);
-    if(!result.rowCount) return res.status(409).json({success:false,message:'GH is not yet eligible, fully matched, or ready for receipt confirmation.'});
-    await require('../services/telegram/notificationService').flushQueueSafely({ limit: 10 });
-    res.json({success:true,practiceMode:true,message:'GH receipt confirmed and saved to GH History. This is a practice confirmation, not blockchain verification.'});
-  }catch(error){next(error);}
+// Manual practice-mode GH receipt confirmation has been retired.
+// GH completion is now performed automatically after BNB Testnet verification
+// matches the receiver's registered wallet address and transaction hash.
+router.post('/gh-requests/:id/received', async (_req, res) => {
+  return res.status(410).json({
+    success: false,
+    code: 'AUTO_ONCHAIN_VERIFICATION',
+    message: 'Manual GH confirmation is disabled. GH records are automatically marked Completed once the blockchain verifies the receiver wallet address and transaction hash.'
+  });
 });
 
 

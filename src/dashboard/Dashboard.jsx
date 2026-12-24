@@ -569,7 +569,6 @@ export default function Dashboard({ user, onLogout }) {
   const [totalProfitUsdt, setTotalProfitUsdt] = useState(0);
   const [ghView, setGhView] = useState("Active");
   const [ghDetailsRow, setGhDetailsRow] = useState(null);
-  const [ghDetailsBusy, setGhDetailsBusy] = useState(false);
   const [ghTxCopied, setGhTxCopied] = useState("");
   const [ghQuantity, setGhQuantity] = useState(1);
   const [ghMessage, setGhMessage] = useState("");
@@ -2184,27 +2183,6 @@ export default function Dashboard({ user, onLogout }) {
     } finally {
       pinTransferLock.current = false;
       setPinTransferBusy(false);
-    }
-  };
-
-  const confirmGHReceived = async (ghIds) => {
-    const ids = (Array.isArray(ghIds) ? ghIds : [ghIds]).filter(Boolean);
-    if (!ids.length) return;
-    setGhDetailsBusy(true);
-    try {
-      let lastMessage = "GH receipt confirmed.";
-      for (const ghId of ids) {
-        const result = await apiRequest(`/member/gh-requests/${encodeURIComponent(ghId)}/received`, { method: "POST", body: JSON.stringify({}) });
-        if (result?.message) lastMessage = result.message;
-      }
-      setGhMessage(lastMessage);
-      showToast("GH receipt confirmed!");
-      setGhDetailsRow(null);
-      await loadMemberActivity(true);
-    } catch (error) {
-      setGhMessage(error.message);
-    } finally {
-      setGhDetailsBusy(false);
     }
   };
 
@@ -3947,7 +3925,7 @@ export default function Dashboard({ user, onLogout }) {
               };
               const isCompleted = String(ghDetailsRow.status || "").toUpperCase() === "COMPLETED";
               return (
-                <div className="pg-ghr-modal-backdrop" onClick={() => { if (!ghDetailsBusy) setGhDetailsRow(null); }}>
+                <div className="pg-ghr-modal-backdrop" onClick={() => setGhDetailsRow(null)}>
                   <div className="pg-ghr-modal" role="dialog" aria-modal="true" aria-labelledby="pg-ghr-modal-title" onClick={(e) => e.stopPropagation()}>
                     <div className="pg-ghr-modal-head">
                       <div>
@@ -3961,7 +3939,7 @@ export default function Dashboard({ user, onLogout }) {
                           <span>Total: <b className="pg-ghr-amount">{Number(ghDetailsRow.amount || 0).toFixed(2)} USDT</b></span>
                         </div>
                       </div>
-                      <button type="button" className="pg-ghr-modal-close" aria-label="Close details" onClick={() => setGhDetailsRow(null)} disabled={ghDetailsBusy}>
+                      <button type="button" className="pg-ghr-modal-close" aria-label="Close details" onClick={() => setGhDetailsRow(null)}>
                         <Icon name="close" size={16} />
                       </button>
                     </div>
@@ -3981,7 +3959,6 @@ export default function Dashboard({ user, onLogout }) {
                           {payments.length ? payments.map((p, idx) => {
                             const hasHash = isBscScanHash(p.txHash);
                             const pStatus = String(p.status || "MATCHED").toUpperCase();
-                            const canConfirm = Array.isArray(p.confirmGhIds) && p.confirmGhIds.length > 0 && !isCompleted;
                             return (
                               <tr key={`${p.phUserId}-${p.txHash || idx}`}>
                                 <td className="mono">{p.phUserId || "—"}</td>
@@ -4000,21 +3977,9 @@ export default function Dashboard({ user, onLogout }) {
                                   ) : (p.txHash ? shortWalletValue(p.txHash) : "—")}
                                 </td>
                                 <td>
-                                  <div className="pg-ghr-modal-status-cell">
-                                    <span className={`pg-ghr-status ${pStatus === "COMPLETED" ? "is-completed" : pStatus === "SUBMITTED" ? "is-matched" : "is-pending"}`}>
-                                      {pStatus === "COMPLETED" ? "Completed" : pStatus === "SUBMITTED" ? "Sent" : "Matched"}
-                                    </span>
-                                    {canConfirm && (
-                                      <button
-                                        type="button"
-                                        className="pg-ghr-confirm-mini"
-                                        disabled={ghDetailsBusy}
-                                        onClick={() => confirmGHReceived(p.confirmGhIds)}
-                                      >
-                                        {ghDetailsBusy ? "…" : "Confirm"}
-                                      </button>
-                                    )}
-                                  </div>
+                                  <span className={`pg-ghr-status ${pStatus === "COMPLETED" ? "is-completed" : pStatus === "SUBMITTED" ? "is-matched" : "is-pending"}`}>
+                                    {pStatus === "COMPLETED" ? "Completed" : pStatus === "SUBMITTED" ? "Sent" : "Matched"}
+                                  </span>
                                 </td>
                               </tr>
                             );
@@ -4032,12 +3997,10 @@ export default function Dashboard({ user, onLogout }) {
                     <div className="pg-ghr-modal-foot">
                       <span className="pg-ghr-modal-note">
                         {isCompleted
-                          ? "All payments for this streak PH have been completed."
-                          : ghDetailsRow.unmatchedAmount > 0
-                            ? `Waiting to match ${Number(ghDetailsRow.unmatchedAmount).toFixed(2)} USDT remaining.`
-                            : "All installments are matched. Review and confirm receipt above."}
+                          ? "All payments were automatically verified on-chain by wallet address and transaction hash."
+                          : "GH completes automatically once BNB Testnet verifies the receiver wallet address and transaction hash."}
                       </span>
-                      <button type="button" className="pg-ghr-view-btn" onClick={() => setGhDetailsRow(null)} disabled={ghDetailsBusy}>
+                      <button type="button" className="pg-ghr-view-btn" onClick={() => setGhDetailsRow(null)}>
                         Close
                       </button>
                     </div>

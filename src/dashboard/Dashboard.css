@@ -4641,23 +4641,6 @@ body {
   cursor: pointer;
 }
 
-.pg-shell .pg-ghr-modal-status-cell {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.pg-shell .pg-ghr-confirm-mini {
-  border: 0;
-  border-radius: 999px;
-  padding: 5px 11px;
-  font-size: 0.72rem;
-  font-weight: 700;
-  color: #16102A;
-  background: linear-gradient(135deg, #FCD34D, #F59E0B);
-  cursor: pointer;
-}
-
 .pg-shell .pg-ghr-modal-foot {
   display: flex;
   align-items: center;
