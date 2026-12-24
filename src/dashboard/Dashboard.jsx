@@ -1017,6 +1017,7 @@ export default function Dashboard({ user, onLogout }) {
           todayCycle: data.todayCycle || null,
           todayRequestedCount: Number(data.todayRequestedCount || 0),
           remainingPhToRequest: Number(data.remainingPhToRequest ?? data.streak?.daily_ph_commitment ?? 0),
+          gracePeriodActive: Boolean(data.gracePeriodActive),
           timer: data.timer || null,
           restoration: data.restoration || null,
           streakReinstatementPending: Boolean(data.streakReinstatementPending),
@@ -1565,6 +1566,10 @@ export default function Dashboard({ user, onLogout }) {
 
     if (!Number.isInteger(committedQuantity) || committedQuantity < 1) {
       setPhMessage("Commit your daily PH count before submitting PH requests.");
+      return;
+    }
+    if (isGraceActive || phStreakData.gracePeriodActive) {
+      setPhMessage("Your previous PH is still unpaid in the grace period. Complete that PH payment to count your streak before requesting a new PH.");
       return;
     }
     if (!Number.isInteger(quantity) || quantity < 1) {
@@ -3110,8 +3115,13 @@ export default function Dashboard({ user, onLogout }) {
                       <div style={{ flex: 1, minWidth: 220 }}>
                         <p className="pg-eyebrow">DAILY PH COMMITMENT</p>
                         <strong style={{ fontSize: "1.02rem" }}>
-                          {phStreakData.streak ? `Committed: ${Number(phStreakData.streak.daily_ph_commitment)} PH · Requested today: ${Number(phStreakData.todayRequestedCount || 0)} · Remaining: ${Number(phStreakData.remainingPhToRequest || 0)}` : "PH streak commitment required"}
+                          {phStreakData.streak ? `Committed: ${Number(phStreakData.streak.daily_ph_commitment)} PH · Requested today: ${Number(phStreakData.todayRequestedCount || 0)} · Remaining: ${(isGraceActive || phStreakData.gracePeriodActive) ? 0 : Number(phStreakData.remainingPhToRequest || 0)}` : "PH streak commitment required"}
                         </strong>
+                        {(isGraceActive || phStreakData.gracePeriodActive) && (
+                          <p className="pg-subheading" style={{ margin: "4px 0 0", color: "#FFBCC3" }}>
+                            Complete your pending Grace Period PH first to count your streak and unlock new PH requests.
+                          </p>
+                        )}
                       </div>
                       <div className="row">
                         <span className="badge b-warn mono" style={{ fontSize: "1rem", padding: "8px 16px" }}>
@@ -3121,9 +3131,9 @@ export default function Dashboard({ user, onLogout }) {
                           type="button"
                           className="pg-ph-request-button"
                           onClick={phSyncState === "unknown" ? syncPhData : requestPHBatch}
-                          disabled={phBatchBusy || phSyncState === "checking" || (phSyncState !== "unknown" && (!phStreakData.streak || Number(phStreakData.remainingPhToRequest || 0) < 1 || phRequestsRemaining < Number(phStreakData.remainingPhToRequest || 0)))}
+                          disabled={phBatchBusy || phSyncState === "checking" || (phSyncState !== "unknown" && (isGraceActive || phStreakData.gracePeriodActive || !phStreakData.streak || Number(phStreakData.remainingPhToRequest || 0) < 1 || phRequestsRemaining < Number(phStreakData.remainingPhToRequest || 0)))}
                         >
-                          <Icon name="arrow" size={16} /> {phBatchBusy ? "Submitting…" : phSyncState === "checking" ? "Checking…" : phSyncState === "unknown" ? "Check request status" : (Number(phStreakData.remainingPhToRequest || 0) > 0 ? `Request ${Number(phStreakData.remainingPhToRequest)} Remaining PH` : "All PH Requested")}
+                          <Icon name="arrow" size={16} /> {phBatchBusy ? "Submitting…" : phSyncState === "checking" ? "Checking…" : phSyncState === "unknown" ? "Check request status" : (isGraceActive || phStreakData.gracePeriodActive) ? "Complete Grace PH First" : (Number(phStreakData.remainingPhToRequest || 0) > 0 ? `Request ${Number(phStreakData.remainingPhToRequest)} Remaining PH` : "All PH Requested")}
                         </button>
                       </div>
                     </div>

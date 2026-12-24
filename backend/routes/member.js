@@ -269,11 +269,20 @@ router.get('/ph-streak', async (req,res,next) => {
     const restorationAttempts=Number(memberState.rows[0]?.restoration_attempts||0);
     const restorationFee=restorationAttempts===0?5:10;
     const restoreWindowOpen=Boolean(activeCycle?.restore_available_at && activeCycle?.restore_expires_at && new Date(activeCycle.restore_available_at).getTime()<=Date.now() && new Date(activeCycle.restore_expires_at).getTime()>Date.now() && !activeCycle.restored_at && memberState.rows[0]?.streak_active!==false);
+    const timerRow = timer.rows[0] || {};
+    const serverNowMs = timerRow.server_now ? new Date(timerRow.server_now).getTime() : Date.now();
+    const gracePeriodActive = Boolean(
+      timerRow.grace_started_at &&
+      timerRow.grace_deadline_at &&
+      serverNowMs >= new Date(timerRow.grace_started_at).getTime() &&
+      serverNowMs < new Date(timerRow.grace_deadline_at).getTime()
+    );
     const todayCycle=todayCycleResult.rows[0]||null;
     const todayRequestedCount=Number(todayCycle?.requested_count||0);
     let remainingPhToRequest = todayCycle && !['PENDING','COMPLETED'].includes(todayCycle.status)
       ? 0 : Math.max(0,total-todayRequestedCount);
     if (!todayCycle && ((activeCycle?.status === 'RESTORATION' && !activeCycle?.restored_at) || activeCycle?.post_completion_upgrade_pending)) remainingPhToRequest = 0;
+    if (gracePeriodActive) remainingPhToRequest = 0;
     if (todayCycle?.status === 'COMPLETED') {
       // A post-completion upgrade is optional until the user actually submits
       // its extra PH request. Only unallocated PH in incremental groups is shown.
@@ -298,7 +307,7 @@ router.get('/ph-streak', async (req,res,next) => {
     history:history.rows.reverse(),cycle:current.rows[0]||null,todayCycle,
     streakReinstatementPending:Boolean(todayCycle?.post_completion_upgrade_pending || current.rows[0]?.post_completion_upgrade_pending),
     streakReinstatementDeadline:todayCycle?.post_completion_upgrade_grace_deadline_at || current.rows[0]?.post_completion_upgrade_grace_deadline_at || null,
-    todayRequestedCount,remainingPhToRequest,cycleHistory:cycleHistory.rows.reverse(),
+    todayRequestedCount,remainingPhToRequest,gracePeriodActive,cycleHistory:cycleHistory.rows.reverse(),
     timer:{...timer.rows[0],buffer_deadline_at:timer.rows[0]?.grace_deadline_at||null},
     restoration:{walletAddress:restorationWalletResult?.address||null,attempts:restorationAttempts,fee:restorationFee,availableAt:activeCycle?.restore_available_at||null,expiresAt:activeCycle?.restore_expires_at||null,available:restoreWindowOpen,breakStage:Number(activeCycle?.break_stage||0),totalStreak:Number(activeCycle?.break_stage||0),totalPH:Number(activeCycle?.break_total_ph||0),totalPHUsdt:Number(activeCycle?.break_total_ph_value||0)}});
   } catch(error) { next(error); }
@@ -1497,6 +1506,13 @@ router.post('/ph-requests/request-batch', async (req,res,next)=>{
       WHERE member_id=$1::uuid AND post_completion_upgrade_pending=TRUE AND restored_at IS NULL
         AND post_completion_upgrade_grace_deadline_at>NOW() LIMIT 1 FOR UPDATE`,[req.auth.sub]);
     if(pendingUpgrade.rowCount) throw fail('Your additional PH is still pending. Complete its payment before requesting the next daily PH cycle.',409);
+    const activeGracePh=await client.query(`SELECT id FROM ph_requests
+      WHERE member_id=$1::uuid AND payment_sent_at IS NULL AND expired_at IS NULL
+        AND metadata->>'memberSubmitted'='true' AND metadata->>'streakCycleStart' IS NOT NULL
+        AND (metadata->>'streakCycleStart')::timestamptz + INTERVAL '24 hours' <= NOW()
+        AND (metadata->>'streakCycleStart')::timestamptz + INTERVAL '48 hours' > NOW()
+      LIMIT 1 FOR UPDATE`,[req.auth.sub]);
+    if(activeGracePh.rowCount) throw fail('Your previous PH is still unpaid in the grace period. Complete that PH payment to count your streak before requesting a new PH.',409);
 
     const istCycle=await client.query(`SELECT (NOW() AT TIME ZONE 'Asia/Kolkata')::date::text AS cycle_date,
       (date_trunc('day',NOW() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata') AS cycle_start`);
