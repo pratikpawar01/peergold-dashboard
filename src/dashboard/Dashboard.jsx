@@ -599,6 +599,8 @@ export default function Dashboard({ user, onLogout }) {
   const [streakRestoreBusy, setStreakRestoreBusy] = useState(false);
   const [streakRestoreMessage, setStreakRestoreMessage] = useState("");
   const [streakRestoreSuccess, setStreakRestoreSuccess] = useState(false);
+  const [streakRestoreVerifyStep, setStreakRestoreVerifyStep] = useState(0);
+  const [streakRestoreReceiptTx, setStreakRestoreReceiptTx] = useState("");
   const [pendingStreakRestoreTxHash, setPendingStreakRestoreTxHash] = useState(() => { try { return sessionStorage.getItem(streakRestoreStorageKey) || ""; } catch { return ""; } });
   const [pendingStreakRestoreIntentId, setPendingStreakRestoreIntentId] = useState(() => { try { return sessionStorage.getItem(`${streakRestoreStorageKey}:intent`) || ""; } catch { return ""; } });
   const [pinTransferUserId, setPinTransferUserId] = useState("");
@@ -1054,7 +1056,7 @@ export default function Dashboard({ user, onLogout }) {
     if (!(await ensureWalletReadyForAction())) return;
     if (chainId !== PEERGOLD_CHAIN_ID) { try { await switchChainAsync({ chainId: PEERGOLD_CHAIN_ID }); } catch (error) { setStreakRestoreMessage(error.shortMessage || error.message || "Switch to BNB Testnet to continue."); } return; }
     if (!walletClient || !publicClient || !connectedWalletAddress) { setStreakRestoreMessage("Wallet provider is still loading. Please try again."); return; }
-    setStreakRestoreBusy(true); setStreakRestoreMessage("");
+    setStreakRestoreBusy(true); setStreakRestoreMessage(""); setStreakRestoreVerifyStep(1);
     let paymentTxSubmitted = false;
     try {
       let intentId = pendingStreakRestoreIntentId;
@@ -1065,7 +1067,7 @@ export default function Dashboard({ user, onLogout }) {
         const feeUnits = parseUnits(String(intent.amount), decimals);
         const balance = await peergoldReadClient.readContract({ address: intent.tokenAddress, abi: TOKEN_ABI, functionName: "balanceOf", args: [connectedWalletAddress] });
         if (balance < feeUnits) throw new Error(`Your wallet needs ${Number(intent.amount).toFixed(2)} testnet USDT for streak restoration.`);
-        setStreakRestoreMessage(`Confirm the ${Number(intent.amount).toFixed(2)} USDT transfer to the active PIN receiving wallet in your wallet…`);
+        setStreakRestoreMessage(`Confirm the ${Number(intent.amount).toFixed(2)} USDT transfer in your wallet…`);
         intentId = intent.intentId;
         txHash = await walletClient.writeContract({ account: connectedWalletAddress, address: intent.tokenAddress, abi: TOKEN_ABI, functionName: "transfer", args: [intent.recipientAddress, feeUnits] });
         paymentTxSubmitted = true;
@@ -1075,14 +1077,23 @@ export default function Dashboard({ user, onLogout }) {
         paymentTxSubmitted = true;
         setStreakRestoreMessage("Retrying verification of your previously submitted payment. Do not send another payment.");
       }
+      setStreakRestoreVerifyStep(2);
       setStreakRestoreMessage("Payment submitted. Waiting for BNB Testnet confirmation…");
       const receipt = await peergoldReadClient.waitForTransactionReceipt({ hash: txHash, timeout: 120_000 });
       if (receipt.status !== "success") throw new Error("Restoration payment transaction failed on-chain.");
+      setStreakRestoreVerifyStep(3);
+      setStreakRestoreMessage("Verifying payment on BNB Testnet…");
       const result = await apiRequest("/member/ph-streak/restore", { method: "POST", body: JSON.stringify({ txHash, intentId }) });
+      setStreakRestoreReceiptTx(txHash);
       setPendingStreakRestoreTxHash(""); setPendingStreakRestoreIntentId("");
       try { sessionStorage.removeItem(streakRestoreStorageKey); sessionStorage.removeItem(`${streakRestoreStorageKey}:intent`); } catch { /* Storage is optional. */ }
-      await loadPHStreak(); setStreakRestoreSuccess(true); setStreakRestoreMessage(result.message || "Streak restored successfully."); showToast("Streak restored successfully!", "saffron");
+      await loadPHStreak();
+      setStreakRestoreVerifyStep(0);
+      setStreakRestoreSuccess(true);
+      setStreakRestoreMessage(result.message || "Streak restored successfully.");
+      showToast("Streak restored successfully!", "saffron");
     } catch (error) {
+      setStreakRestoreVerifyStep(0);
       setStreakRestoreMessage(paymentTxSubmitted ? `Your transaction may already be sent. Do not pay again. Save the transaction hash and retry verification or contact support. ${error.message || ""}` : (error.message || "Unable to prepare restoration payment."));
     } finally { setStreakRestoreBusy(false); }
   };
@@ -2669,40 +2680,95 @@ export default function Dashboard({ user, onLogout }) {
               <div className="inset-panel pg-rn-stack" style={{ gap: 12 }} aria-label="Latest seven streak events">
                 <div className="between">
                   <div>
-                    <strong>Recent streak progress</strong>{" "}
-                    <span style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>· Latest 7 completed PH cycles</span>
+                    <strong>{phStreakData.cycle?.status === "RESTORATION" && !phStreakData.cycle?.restored_at ? "Streak paused" : "Recent streak progress"}</strong>{" "}
+                    <span style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>
+                      {phStreakData.cycle?.status === "RESTORATION" && !phStreakData.cycle?.restored_at ? "· Restore your streak to resume timers" : "· Latest 7 completed PH cycles"}
+                    </span>
                   </div>
                   <button type="button" className="btn-outline btn-sm" onClick={() => setShowFullStreakProgress(true)}>
                     View full progress <Icon name="arrow-up-right" size={14} />
                   </button>
                 </div>
-                <div className="pg-streak-seven-track">
-                  {Array.from({ length: 7 }, (_, i) => {
-                    const event = phStreakData.cycleHistory[phStreakData.cycleHistory.length - 1 - i];
-                    const eventDateSource = event?.completed_at || (event?.cycle_date ? `${String(event.cycle_date).slice(0, 10)}T00:00:00+05:30` : null);
-                    const eventDateObj = eventDateSource ? new Date(eventDateSource) : null;
-                    const eventDateValid = Boolean(eventDateObj && !Number.isNaN(eventDateObj.getTime()));
-                    const shortEventDate = eventDateValid
-                      ? eventDateObj.toLocaleDateString("en-IN", { day: "2-digit", month: "short", timeZone: "Asia/Kolkata" })
-                      : "—";
-                    const fullEventDate = eventDateValid
-                      ? eventDateObj.toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" })
-                      : "";
-                    return (
-                      <div
-                        className={`pg-streak-day ${event ? "is-recorded" : ""}`}
-                        key={event?.id || `streak-empty-${i}`}
-                        title={event ? `${fullEventDate ? `${fullEventDate} · ` : ""}${event.status}` : "No recorded event"}
-                      >
-                        <span className="pg-streak-day-icon"><Icon name={event ? "check" : "minus"} size={14} /></span>
-                        <b>{event ? `#${Number(event.successful_cycle_number || 0)}` : "—"}</b>
-                        <small>{event ? shortEventDate : "Pending"}</small>
+                {phStreakData.cycle?.status === "RESTORATION" && !phStreakData.cycle?.restored_at ? (() => {
+                  const rFee = Number(phStreakData.restoration?.fee || 5);
+                  const rTotalStreak = Number(phStreakData.restoration?.totalStreak || phStreakData.restoration?.breakStage || phStreakData.streak?.successful_streak_count || 0);
+                  const rTotalPh = Number(phStreakData.streak?.total_ph_count ?? phStreakData.restoration?.totalPH ?? 0);
+                  const rOpen = Boolean(
+                    phStreakData.restoration?.availableAt &&
+                    phStreakData.restoration?.expiresAt &&
+                    istNow.getTime() >= new Date(phStreakData.restoration.availableAt).getTime() &&
+                    istNow.getTime() < new Date(phStreakData.restoration.expiresAt).getTime()
+                  );
+                  return (
+                    <div className="pg-sr-box">
+                      <div className="pg-sr-head">
+                        <span className="pg-sr-badge">
+                          <FlameIcon size={15} />
+                          <span>Restore Your Streak</span>
+                        </span>
+                        <small>Timers are paused until your streak is restored.</small>
                       </div>
-                    );
-                  })}
-                </div>
+                      <div className="pg-sr-stats">
+                        <div className="pg-sr-stat">
+                          <small>Total Streak</small>
+                          <strong className="mono">{rTotalStreak}</strong>
+                        </div>
+                        <div className="pg-sr-stat">
+                          <small>Total PH Done</small>
+                          <strong className="mono">{rTotalPh}</strong>
+                        </div>
+                        <div className="pg-sr-stat is-timer">
+                          <small>Time Remaining</small>
+                          <strong className="mono">{phStreakData.restoration?.expiresAt ? streakCountdown(phStreakData.restoration.expiresAt) : "—"}</strong>
+                        </div>
+                      </div>
+                      {rOpen && (
+                        <button
+                          type="button"
+                          className="pg-gold-button pg-sr-cta"
+                          onClick={() => {
+                            setStreakRestoreSuccess(false);
+                            setStreakRestoreVerifyStep(0);
+                            setStreakRestoreReceiptTx("");
+                            setStreakRestoreMessage("");
+                            setShowStreakRestoreModal(true);
+                          }}
+                        >
+                          Restore Streak · {rFee.toFixed(2)} USDT
+                        </button>
+                      )}
+                    </div>
+                  );
+                })() : (
+                  <div className="pg-streak-seven-track">
+                    {Array.from({ length: 7 }, (_, i) => {
+                      const event = phStreakData.cycleHistory[phStreakData.cycleHistory.length - 1 - i];
+                      const eventDateSource = event?.completed_at || (event?.cycle_date ? `${String(event.cycle_date).slice(0, 10)}T00:00:00+05:30` : null);
+                      const eventDateObj = eventDateSource ? new Date(eventDateSource) : null;
+                      const eventDateValid = Boolean(eventDateObj && !Number.isNaN(eventDateObj.getTime()));
+                      const shortEventDate = eventDateValid
+                        ? eventDateObj.toLocaleDateString("en-IN", { day: "2-digit", month: "short", timeZone: "Asia/Kolkata" })
+                        : "—";
+                      const fullEventDate = eventDateValid
+                        ? eventDateObj.toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" })
+                        : "";
+                      return (
+                        <div
+                          className={`pg-streak-day ${event ? "is-recorded" : ""}`}
+                          key={event?.id || `streak-empty-${i}`}
+                          title={event ? `${fullEventDate ? `${fullEventDate} · ` : ""}${event.status}` : "No recorded event"}
+                        >
+                          <span className="pg-streak-day-icon"><Icon name={event ? "check" : "minus"} size={14} /></span>
+                          <b>{event ? `#${Number(event.successful_cycle_number || 0)}` : "—"}</b>
+                          <small>{event ? shortEventDate : "Pending"}</small>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
+              {!(phStreakData.cycle?.status === "RESTORATION" && !phStreakData.cycle?.restored_at) && (
               <div className="pg-ph-timer-commit-grid">
                 <div className={`inset-panel pg-rn-timer-card ${isGraceActive ? "pg-rn-timer-card-grace is-grace-active" : isTodayStreakDone ? "pg-rn-timer-card-done is-streak-done" : "pg-rn-timer-card-daily"}`}>
                   <div className="pg-rn-timer-copy">
@@ -2818,6 +2884,7 @@ export default function Dashboard({ user, onLogout }) {
                   </div>
                 )}
               </div>
+              )}
 
               {streakInfoOpen && typeof document !== "undefined" && createPortal(
                 <div
@@ -2896,14 +2963,6 @@ export default function Dashboard({ user, onLogout }) {
                   {phStreakData.streakReinstatementPending && phStreakData.cycle?.status !== 'RESTORATION' && phStreakData.cycle?.status !== 'MISSED' && (
                     <div className="pg-ph-streak-message" role="status">
                       <strong>STREAK PENDING</strong> · Complete the additional PH payment before the grace deadline to reinstate your streak.
-                    </div>
-                  )}
-                  {phStreakData.cycle?.status === "RESTORATION" && !phStreakData.cycle?.restored_at && (
-                    <div className="pg-ph-streak-restoration">
-                      <strong>STREAK RESTORATION</strong>
-                      <span>Final PH deadline: {phStreakData.restoration?.availableAt ? new Date(phStreakData.restoration.availableAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) : "Pending"}</span>
-                      <small>After the final 24-hour deadline ends, you have a separate 24-hour restoration window. First restoration costs 5 USDT; second restoration costs 10 USDT. A third break resets the streak and lapses unreceived streak GH. The fee is transferred to the PEERGOLD system wallet.</small><span>Restore window closes: {phStreakData.restoration?.expiresAt ? new Date(phStreakData.restoration.expiresAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) : "—"}</span><span>Time remaining: {phStreakData.restoration?.expiresAt ? streakCountdown(phStreakData.restoration.expiresAt) : "—"}</span>
-                      {phStreakData.restoration?.availableAt && phStreakData.restoration?.expiresAt && istNow.getTime() >= new Date(phStreakData.restoration.availableAt).getTime() && istNow.getTime() < new Date(phStreakData.restoration.expiresAt).getTime() && <button type="button" className="pg-gold-button" onClick={() => { setStreakRestoreSuccess(false); setStreakRestoreMessage(""); setShowStreakRestoreModal(true); }}>Restore Streak · {Number(phStreakData.restoration.fee).toFixed(2)} USDT</button>}
                     </div>
                   )}
                   <p className="pg-ph-streak-lock-note">
@@ -3011,29 +3070,267 @@ export default function Dashboard({ user, onLogout }) {
               </div>
             )}
 
-            {showStreakRestoreModal && (
-              <div className="pg-streak-modal-backdrop" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget && !streakRestoreBusy) setShowStreakRestoreModal(false); }}>
-                <div className={`pg-rn-modal-host pg-streak-restore-modal ${streakRestoreSuccess ? "is-restored" : ""}`} role="dialog" aria-modal="true" aria-labelledby="pg-streak-restore-title">
-                  {streakRestoreSuccess && <div className="pg-streak-restore-burst" aria-hidden="true">{Array.from({length:24},(_,i)=><i key={i} style={{"--burst-i":i}} />)}</div>}
-                  <div className="pg-rn-modal-inner pg-rn-stack">
-                    <div className="between"><div><p className="pg-eyebrow">PH STREAK RECOVERY</p><h3 id="pg-streak-restore-title" className="pg-rn-h2">{streakRestoreSuccess ? "STREAK RESTORED!" : "Restore your streak"}</h3></div><button type="button" className="btn-outline btn-sm" onClick={() => setShowStreakRestoreModal(false)} disabled={streakRestoreBusy}>Close</button></div>
-                    {streakRestoreSuccess ? <div className="pg-streak-restore-success"><div className="pg-streak-restore-success-icon">✓</div><strong>Your streak continues from where you stopped.</strong><p>You can request your committed PH again. Your previous qualification progress has been preserved.</p></div> : <>
-                      <div className="pg-rn-grid-2">
-                        <div className="inset-panel"><p className="pg-eyebrow">TOTAL STREAK COUNT</p><strong className="mono">{Number(phStreakData.restoration?.totalStreak || phStreakData.restoration?.breakStage || 0)}</strong></div>
-                        <div className="inset-panel"><p className="pg-eyebrow">STAGE AT BREAK</p><strong className="mono">#{Number(phStreakData.restoration?.breakStage || 0)}</strong></div>
-                        <div className="inset-panel"><p className="pg-eyebrow">TOTAL PH COMPLETED</p><strong className="mono">{Number(phStreakData.restoration?.totalPH || 0)}</strong></div>
-                        <div className="inset-panel"><p className="pg-eyebrow">USDT PAID IN PH</p><strong className="mono">{Number(phStreakData.restoration?.totalPHUsdt || 0).toFixed(2)} USDT</strong></div>
-                      </div>
-                      <div className="pg-streak-restore-fee"><span>Restoration fee</span><strong>{Number(phStreakData.restoration?.fee || 0).toFixed(2)} USDT</strong></div>
-                      <p className="pg-subheading">This fee is paid directly to the PEERGOLD system wallet. First restoration: 5 USDT. Second restoration: 10 USDT. A third break has no restoration option. Your streak and qualification progress resume from where they stopped after payment verification on BNB Testnet.</p>
-                      <p className="pg-subheading">System wallet: <span className="mono">{phStreakData.restoration?.walletAddress || "Not configured"}</span></p>
-                      <button type="button" className="pg-gold-button" onClick={restorePHStreak} disabled={streakRestoreBusy || !phStreakData.restoration?.walletAddress}>{streakRestoreBusy ? "Verifying payment…" : pendingStreakRestoreTxHash ? "Retry payment verification" : `Pay ${Number(phStreakData.restoration?.fee || 0).toFixed(2)} USDT & Restore Streak`}</button>
-                    </>}
-                    {streakRestoreMessage && <p className="pg-ph-streak-message" role="status">{streakRestoreMessage}</p>}
+            {showStreakRestoreModal && createPortal((() => {
+              const rFee = Number(phStreakData.restoration?.fee || 5);
+              const rBal = Number(mockUsdtBalance || 0);
+              const rSufficient = rBal >= rFee;
+              const rShortfall = Math.max(0, rFee - rBal);
+              const rMeterWidth = !rSufficient
+                ? "100%"
+                : `${Math.min(100, Math.max(4, rBal > 0 ? (rFee / rBal) * 100 : 4)).toFixed(1)}%`;
+              const rWallet = connectedWalletAddress || walletAddress || "";
+              const rTx = streakRestoreReceiptTx || pendingStreakRestoreTxHash || "";
+              const isVerifyingView = streakRestoreVerifyStep > 0 && !streakRestoreSuccess;
+              const blastPalette = ["#FCD34D", "#34D399", "#A78BFA", "#22D3EE", "#FB7185", "#FB923C", "#F472B6", "#60A5FA"];
+              const rStepClass = (n) => streakRestoreVerifyStep > n ? "pg-ps-track-step is-done" : streakRestoreVerifyStep === n ? "pg-ps-track-step is-active" : "pg-ps-track-step";
+              const rStepCheck = (n) => streakRestoreVerifyStep > n ? (
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12" /></svg>
+              ) : null;
+
+              return (
+                <div
+                  className="pg-modal-backdrop pg-pin-purchase-backdrop pg-ps-backdrop"
+                  onClick={() => { if (!streakRestoreBusy && !isVerifyingView) setShowStreakRestoreModal(false); }}
+                >
+                  <div
+                    className={`pg-ps-modal ${streakRestoreSuccess ? "pg-sr-modal-success" : ""}`}
+                    role="dialog"
+                    aria-modal="true"
+                    aria-labelledby="pg-streak-restore-title"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    {streakRestoreSuccess ? (
+                      <section className="pg-ps-view">
+                        <div className="pg-sr-blast-layer" aria-hidden="true">
+                          {Array.from({ length: 28 }, (_, i) => {
+                            const angle = (i / 28) * 360;
+                            const dist = 78 + (i % 4) * 28;
+                            const dx = `${Math.round(Math.cos((angle * Math.PI) / 180) * dist)}px`;
+                            const dy = `${Math.round(Math.sin((angle * Math.PI) / 180) * dist)}px`;
+                            return (
+                              <span
+                                key={i}
+                                className="pg-sr-confetti"
+                                style={{
+                                  background: blastPalette[i % blastPalette.length],
+                                  "--dx": dx,
+                                  "--dy": dy,
+                                  "--delay": `${(i % 6) * 0.04}s`
+                                }}
+                              />
+                            );
+                          })}
+                        </div>
+                        <div className="pg-ps-success-hero">
+                          <div className="pg-ps-check-stage">
+                            <div className="pg-ps-check-aura" />
+                            <div className="pg-ps-check-circle">
+                              <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round">
+                                <polyline className="pg-ps-check-path" points="20 6 9 17 4 12" />
+                              </svg>
+                            </div>
+                          </div>
+                          <div className="pg-ps-eyebrow">PH Streak Recovery</div>
+                          <h2 id="pg-streak-restore-title" className="pg-ps-modal-title">Streak Restore Completed!</h2>
+                          <p className="pg-ps-success-sub">Your streak and qualification progress have resumed right where you left off.</p>
+                        </div>
+
+                        <div className="pg-ps-grouped-card">
+                          <div className="pg-ps-gc-row">
+                            <span className="pg-ps-gc-label">Action</span>
+                            <span className="pg-ps-gc-val pg-ps-rcpt-gold">Streak Restoration</span>
+                          </div>
+                          <div className="pg-ps-gc-row">
+                            <span className="pg-ps-gc-label">Fee Paid</span>
+                            <span className="pg-ps-gc-val pg-ps-rcpt-gold pg-ps-tabular">
+                              <UsdtCoinIcon size={15} />
+                              <span>{formatUsdtAmount(rFee)} USDT</span>
+                            </span>
+                          </div>
+                          <div className="pg-ps-gc-row">
+                            <span className="pg-ps-gc-label">Network</span>
+                            <span className="pg-ps-gc-val">
+                              <BnbChainIcon size={15} />
+                              <span>BNB Testnet</span>
+                            </span>
+                          </div>
+                          {rTx && (
+                            <div className="pg-ps-gc-row">
+                              <span className="pg-ps-gc-label">Transaction</span>
+                              <span className="pg-ps-gc-val">
+                                <span className="pg-ps-mono pg-ps-rcpt-gold" style={{ fontSize: "12px" }}>{shortAddress(rTx)}</span>
+                                {isBscScanHash(rTx) && (
+                                  <a className="pg-ps-inline-icon-btn" href={`https://testnet.bscscan.com/tx/${rTx}`} target="_blank" rel="noopener noreferrer" title="View on BSCScan">
+                                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" /><polyline points="15 3 21 3 21 9" /><line x1="10" y1="14" x2="21" y2="3" /></svg>
+                                  </a>
+                                )}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="pg-ps-verified-pill">
+                          <span className="pg-ps-pulse-dot-green" />
+                          <span>ON-CHAIN RESTORATION VERIFIED · BNB TESTNET</span>
+                        </div>
+
+                        <div className="pg-ps-btn-row">
+                          <button type="button" className="pg-ps-btn-gold" style={{ flex: 1 }} onClick={() => setShowStreakRestoreModal(false)}>
+                            Continue
+                          </button>
+                        </div>
+                      </section>
+                    ) : isVerifyingView ? (
+                      <section className="pg-ps-view pg-ps-verify-center">
+                        <div className="pg-ps-halo-stage" aria-hidden="true">
+                          <div className="pg-ps-halo-glow" />
+                          <div className="pg-ps-halo-ring" />
+                          <div className="pg-ps-halo-ring pg-ps-halo-ring-inner" />
+                          <UsdtCoinIcon size={48} style={{ position: "relative", zIndex: 2, filter: "drop-shadow(0 6px 18px rgba(38,161,123,0.45))" }} />
+                        </div>
+
+                        <div className="pg-ps-eyebrow">On-Chain Verification</div>
+                        <h2 className="pg-ps-modal-title pg-ps-verify-title" id="pg-streak-restore-title">
+                          {streakRestoreVerifyStep === 1 ? "Waiting for Wallet..." : streakRestoreVerifyStep === 2 ? "Scanning Transaction..." : "Verifying Restoration..."}
+                        </h2>
+
+                        <div className="pg-ps-verify-pill pg-ps-mono">
+                          Streak Restoration · {formatUsdtAmount(rFee)} USDT · BNB Testnet
+                        </div>
+
+                        <div className="pg-ps-tracker" role="status" aria-live="polite">
+                          <div className={rStepClass(1)}>
+                            <span className="pg-ps-step-ind">{rStepCheck(1)}</span>
+                            <span className="pg-ps-step-text">Opening connected wallet ({shortAddress(rWallet)})</span>
+                          </div>
+                          <div className={rStepClass(2)}>
+                            <span className="pg-ps-step-ind">{rStepCheck(2)}</span>
+                            <span className="pg-ps-step-text">Confirming USDT transfer signature</span>
+                          </div>
+                          <div className={rStepClass(3)}>
+                            <span className="pg-ps-step-ind">{rStepCheck(3)}</span>
+                            <span className="pg-ps-step-text">Verifying block on BNB Testnet</span>
+                          </div>
+                        </div>
+
+                        {pendingStreakRestoreTxHash && (
+                          <a className="pg-ps-tx-track-link pg-ps-mono" href={`https://testnet.bscscan.com/tx/${pendingStreakRestoreTxHash}`} target="_blank" rel="noopener noreferrer">
+                            TX: {shortAddress(pendingStreakRestoreTxHash)} ↗
+                          </a>
+                        )}
+
+                        {streakRestoreMessage && <p className="pg-ps-verify-note">{streakRestoreMessage}</p>}
+                      </section>
+                    ) : (
+                      <section className="pg-ps-view">
+                        <div className="pg-ps-modal-header">
+                          <div className="pg-ps-eyebrow">Streak Recovery</div>
+                          <h2 className="pg-ps-modal-title" id="pg-streak-restore-title">Confirm Streak Restoration</h2>
+                        </div>
+
+                        <div className="pg-ps-grouped-card">
+                          <div className="pg-ps-gc-row">
+                            <span className="pg-ps-gc-label">Service</span>
+                            <span className="pg-ps-gc-val">
+                              <FlameIcon size={15} />
+                              <span>Streak Restoration</span>
+                            </span>
+                          </div>
+                          <div className="pg-ps-gc-row">
+                            <span className="pg-ps-gc-label">Network</span>
+                            <span className="pg-ps-gc-val">
+                              <BnbChainIcon size={15} />
+                              <span>BNB Testnet</span>
+                            </span>
+                          </div>
+                          <div className="pg-ps-gc-row pg-ps-gc-total">
+                            <span className="pg-ps-gc-total-label">Total</span>
+                            <span className="pg-ps-gc-total-val pg-ps-tabular">
+                              <UsdtCoinIcon size={19} />
+                              <span>{formatUsdtAmount(rFee)} USDT</span>
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className={`pg-ps-wallet-card ${rSufficient ? "" : "is-insufficient"}`}>
+                          <div className="pg-ps-wallet-top">
+                            <div className="pg-ps-wallet-eyebrow">Available USDT Balance</div>
+                            <span className={`pg-ps-status-line ${rSufficient ? "" : "is-error"}`}>
+                              <span className="pg-ps-status-dot" />
+                              <span>{rSufficient ? "Sufficient balance" : "Insufficient balance"}</span>
+                            </span>
+                          </div>
+
+                          <div className="pg-ps-wallet-bal pg-ps-tabular">
+                            <span>{formatUsdtAmount(rBal)}</span>
+                            <span className="pg-ps-unit">USDT</span>
+                            {!rSufficient && (
+                              <span className="pg-ps-shortfall-note">Shortfall: {formatUsdtAmount(rShortfall)} USDT</span>
+                            )}
+                          </div>
+
+                          <div className="pg-ps-meter-track" aria-hidden="true">
+                            <div
+                              className="pg-ps-meter-fill"
+                              style={{
+                                width: rMeterWidth,
+                                background: rSufficient
+                                  ? "linear-gradient(90deg, #10B981, #34D399)"
+                                  : "linear-gradient(90deg, #EF4444, #F87171)"
+                              }}
+                            />
+                          </div>
+
+                          <div className="pg-ps-wallet-divider" />
+
+                          <div className="pg-ps-wallet-addr-row">
+                            <span className="pg-ps-wallet-addr-label">Connected Wallet</span>
+                            <div className="pg-ps-wallet-addr-right">
+                              <span className="pg-ps-addr-pill" title={rWallet || "Not connected"}>
+                                <span className="pg-ps-addr-dot" />
+                                <span className="pg-ps-addr-text">{shortAddress(rWallet)}</span>
+                              </span>
+                              <button
+                                type="button"
+                                className={`pg-ps-inline-icon-btn ${pinCopiedKey === "restore-wallet" ? "is-copied" : ""}`}
+                                title="Copy wallet address"
+                                aria-label="Copy wallet address"
+                                disabled={!rWallet}
+                                onClick={() => copyPinField("restore-wallet", rWallet, "Wallet address copied!")}
+                              >
+                                {pinCopiedKey === "restore-wallet" ? (
+                                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12" /></svg>
+                                ) : (
+                                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>
+                                )}
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className={`pg-ps-callout ${pendingStreakRestoreTxHash ? "is-warning" : ""}`} role={streakRestoreMessage ? "status" : undefined}>
+                          {streakRestoreMessage || "Confirm to open your connected wallet and pay the restoration fee. Your streak resumes right after on-chain verification."}
+                        </div>
+
+                        <div className="pg-ps-btn-row">
+                          <button type="button" className="pg-ps-btn-cancel" onClick={() => setShowStreakRestoreModal(false)} disabled={streakRestoreBusy}>
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            className="pg-ps-btn-gold"
+                            onClick={restorePHStreak}
+                            disabled={streakRestoreBusy || !phStreakData.restoration?.walletAddress || (!rSufficient && !pendingStreakRestoreTxHash)}
+                          >
+                            {pendingStreakRestoreTxHash ? "Retry Verification" : !rSufficient ? "Insufficient USDT" : `Confirm · ${formatUsdtAmount(rFee)} USDT`}
+                          </button>
+                        </div>
+                      </section>
+                    )}
                   </div>
                 </div>
-              </div>
-            )}
+              );
+            })(), document.querySelector(".pg-shell") || document.body)}
             {showFullStreakProgress && (
               <div className="pg-streak-modal-backdrop" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget) setShowFullStreakProgress(false); }}>
                 <HaloShell halo="imperial-dual" className="pg-rn-modal-host" innerClassName="pg-rn-modal-inner" role="dialog" aria-modal="true" aria-labelledby="pg-streak-modal-title">
