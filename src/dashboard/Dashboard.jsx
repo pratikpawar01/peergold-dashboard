@@ -2000,7 +2000,12 @@ export default function Dashboard({ user, onLogout }) {
       });
       Promise.all([loadMemberActivity(1, false, true), loadPHStreak(true)]).catch(() => {});
     } catch (error) {
-      setPhMessage("Transaction submitted — verifying automatically. Please wait a moment.");
+      const status = Number(error?.status || 0);
+      if (status >= 400 && status < 500) {
+        setPhMessage(`Verification paused (${status}): ${error.message || "Please check this transaction in Reconciliation Queue."}`);
+      } else {
+        setPhMessage("Transaction submitted — verifying automatically. Please wait a moment.");
+      }
     }
   };
 
@@ -2041,7 +2046,12 @@ export default function Dashboard({ user, onLogout }) {
       });
       Promise.all([loadMemberActivity(1, false, true), loadPHStreak(true)]).catch(() => {});
     } catch (error) {
-      setPhMessage("Transaction submitted — verifying automatically. Please wait a moment.");
+      const status = Number(error?.status || 0);
+      if (status >= 400 && status < 500) {
+        setPhMessage(`Verification paused (${status}): ${error.message || "Please check this transaction in Reconciliation Queue."}`);
+      } else {
+        setPhMessage("Transaction submitted — verifying automatically. Please wait a moment.");
+      }
     } finally {
       autoVerifySingleRef.current = false;
     }

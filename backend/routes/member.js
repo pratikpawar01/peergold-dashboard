@@ -2334,12 +2334,17 @@ router.post('/ph-requests/batch/confirm-payment', async(req,res,next)=>{
       WHERE id=$1 AND member_id=$3::uuid`,[batchId,verified.blockNumber,req.auth.sub,verified.transactionHash]);
     await client.query(`UPDATE ph_requests SET payment_batch_intent_id=NULL WHERE id=ANY($1::varchar(80)[]) AND member_id=$2::uuid AND payment_batch_intent_id=$3`,[phRequestIds,req.auth.sub,batchId]);
     await client.query('COMMIT');
-    try{await require('../services/linkAssignment').processAutomaticAssignments({limit:40,actor:'post-ph-batch-confirmation'});}
-    catch(assignmentError){console.error('[LINK ASSIGNMENT] Post-PH batch matching deferred:',assignmentError.message);}
-    await require('../services/telegram/notificationService').flushQueueSafely({ limit: 20 });
     res.json({success:true,blockchainVerified:true,batchId,txHash:verified.transactionHash,blockNumber:verified.blockNumber,
       amount:verified.totalAmount,requestCount:verified.phCount,recipientCount:verified.recipientCount,
       message:`${verified.phCount} PH requests were verified in one BNB Testnet transaction. ${verified.recipientCount} recipient transfers were confirmed.`});
+    // Run post-commit auto-matching & Telegram flush asynchronously so they NEVER
+    // hold the user's PH confirmation response hostage for 30-180s or cause a 504 timeout.
+    Promise.resolve().then(async () => {
+      try { await require('../services/linkAssignment').processAutomaticAssignments({ limit: 15, actor: 'post-ph-batch-confirmation' }); }
+      catch (assignmentError) { console.error('[LINK ASSIGNMENT] Post-PH batch matching deferred:', assignmentError.message); }
+      try { await require('../services/telegram/notificationService').flushQueueSafely({ limit: 20, timeoutMs: 3500 }); }
+      catch (_) {}
+    });
   }catch(error){try{await client.query('ROLLBACK')}catch(_){} next(error);}
   finally{client.release();}
 });
@@ -2525,15 +2530,15 @@ router.post('/ph-requests/:id/confirm-payment', async (req,res,next)=>{
     await client.query(`UPDATE ph_payment_tx_claims SET status='CONFIRMED',block_number=$2::bigint,confirmed_at=NOW()
       WHERE transaction_hash=$1 AND member_id=$3::uuid`,[txHash.toLowerCase(),verified.blockNumber,req.auth.sub]);
     await client.query('COMMIT');
-    // Matching runs after the verified PH transaction commits. A matching/RPC
-    // failure must never roll back or misreport the already verified PH payment.
-    try {
-      await require('../services/linkAssignment').processAutomaticAssignments({ limit: 40, actor: 'post-ph-confirmation' });
-    } catch (assignmentError) {
-      console.error('[LINK ASSIGNMENT] Post-PH matching deferred:', assignmentError.message);
-    }
-    await require('../services/telegram/notificationService').flushQueueSafely({ limit: 15 });
     res.json({success:true,blockchainVerified:true,txHash:verified.transactionHash,blockNumber:verified.blockNumber,amount:20,message:'Two 10 mUSDT transfers were verified on BNB Testnet. PH is completed.'});
+    // Run post-commit auto-matching & Telegram flush asynchronously so they NEVER
+    // hold the user's PH confirmation response hostage for 30-180s or cause a 504 timeout.
+    Promise.resolve().then(async () => {
+      try { await require('../services/linkAssignment').processAutomaticAssignments({ limit: 15, actor: 'post-ph-confirmation' }); }
+      catch (assignmentError) { console.error('[LINK ASSIGNMENT] Post-PH matching deferred:', assignmentError.message); }
+      try { await require('../services/telegram/notificationService').flushQueueSafely({ limit: 15, timeoutMs: 3500 }); }
+      catch (_) {}
+    });
   } catch(error) { try{await client.query('ROLLBACK');}catch(_){} next(error); }
   finally { client.release(); }
 });
