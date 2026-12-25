@@ -1810,6 +1810,15 @@ export default function Dashboard({ user, onLogout }) {
   const requestPHBatch = async () => {
     if (phBatchLock.current) return;
 
+    const isRestorationLocked = Boolean(
+      (phStreakData.cycle?.status === "RESTORATION" || phStreakData.streak?.status === "RESTORATION") &&
+      !phStreakData.cycle?.restored_at
+    );
+    if (isRestorationLocked) {
+      setPhMessage("Your streak is awaiting restoration. Complete restoration before requesting PH again.");
+      return;
+    }
+
     const committedQuantity = Number(phStreakData.streak?.daily_ph_commitment || 0);
     const quantity = Number(phStreakData.remainingPhToRequest || 0);
     setPhPinWarning("");
@@ -3936,12 +3945,17 @@ export default function Dashboard({ user, onLogout }) {
                         Boolean(phStreakData?.zeroStreakNoGrace ?? true);
                       const istHourNow = new Date(istNow.getTime() + 330 * 60 * 1000).getUTCHours();
                       const isZeroStreakFreezeNow = isZeroStreakUser && (istHourNow === 23 || Boolean(phStreakData?.zeroStreakFreezeActive));
-                      const isGraceNow = Boolean(isGraceActive || phStreakData.gracePeriodActive);
-                      const graceNeedsReq = Boolean(phStreakData.graceCycleNeedsRequest && Number(phStreakData.graceRemainingToRequest || 0) > 0);
+                      const isRestorationLocked = Boolean(
+                        (phStreakData.cycle?.status === "RESTORATION" || phStreakData.streak?.status === "RESTORATION") &&
+                        !phStreakData.cycle?.restored_at
+                      );
+                      const isGraceNow = Boolean(!isRestorationLocked && (isGraceActive || phStreakData.gracePeriodActive));
+                      const graceNeedsReq = Boolean(!isRestorationLocked && phStreakData.graceCycleNeedsRequest && Number(phStreakData.graceRemainingToRequest || 0) > 0);
                       const graceFreezeNow = Boolean(isGraceNow && (istHourNow === 23 || phStreakData.graceFreezeActive));
-                      const remainingReqCount = Number(phStreakData.remainingPhToRequest || 0);
+                      const remainingReqCount = isRestorationLocked ? 0 : Number(phStreakData.remainingPhToRequest || 0);
                       const reqDisabled = phBatchBusy || phSyncState === "checking" || (phSyncState !== "unknown" && (
-                        isZeroStreakFreezeNow
+                        isRestorationLocked
+                        || isZeroStreakFreezeNow
                         || (graceNeedsReq ? graceFreezeNow : isGraceNow)
                         || isTodayStreakDone
                         || !phStreakData.streak
@@ -3954,19 +3968,21 @@ export default function Dashboard({ user, onLogout }) {
                           ? "Checking…"
                           : phSyncState === "unknown"
                             ? "Check request status"
-                            : isZeroStreakFreezeNow
-                              ? "Opens at 12:00 AM"
-                              : (graceNeedsReq && graceFreezeNow)
-                                ? "Frozen (11 PM–12 AM)"
-                                : (graceNeedsReq && remainingReqCount > 0)
-                                  ? `Request ${remainingReqCount} Grace PH`
-                                  : isGraceNow
-                                    ? "Complete Grace PH First"
-                                    : isTodayStreakDone
-                                      ? "Streak Done · Opens 12 AM"
-                                      : remainingReqCount > 0
-                                        ? `Request ${remainingReqCount} Remaining PH`
-                                        : "All PH Requested";
+                            : isRestorationLocked
+                              ? "Restore Streak First"
+                              : isZeroStreakFreezeNow
+                                ? "Opens at 12:00 AM"
+                                : (graceNeedsReq && graceFreezeNow)
+                                  ? "Frozen (11 PM–12 AM)"
+                                  : (graceNeedsReq && remainingReqCount > 0)
+                                    ? `Request ${remainingReqCount} Grace PH`
+                                    : isGraceNow
+                                      ? "Complete Grace PH First"
+                                      : isTodayStreakDone
+                                        ? "Streak Done · Opens 12 AM"
+                                        : remainingReqCount > 0
+                                          ? `Request ${remainingReqCount} Remaining PH`
+                                          : "All PH Requested";
                       return (
                         <>
                           {isGraceNow && !isZeroStreakFreezeNow && (
@@ -3982,7 +3998,12 @@ export default function Dashboard({ user, onLogout }) {
                               <strong className="pg-ph-commit-text">
                                 {phStreakData.streak ? `Committed: ${Number(phStreakData.streak.daily_ph_commitment)} PH · Requested today: ${Number(phStreakData.todayRequestedCount || 0)} · Remaining: ${(isGraceNow && !graceNeedsReq) ? 0 : remainingReqCount}` : "PH streak commitment required"}
                               </strong>
-                              {isZeroStreakFreezeNow && (
+                              {isRestorationLocked && (
+                                <p className="pg-subheading" style={{ margin: "3px 0 0", color: "#FFBCC3", fontSize: "0.7rem" }}>
+                                  Your streak is awaiting restoration. Complete restoration before requesting PH again.
+                                </p>
+                              )}
+                              {!isRestorationLocked && isZeroStreakFreezeNow && (
                                 <p className="pg-subheading" style={{ margin: "3px 0 0", color: "#FCD34D", fontSize: "0.7rem" }}>
                                   Zero-streak requests are paused from 11:00 PM to 12:00 AM IST. Reopens at 12:00 AM.
                                 </p>

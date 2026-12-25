@@ -486,24 +486,26 @@ router.get('/ph-streak', async (req,res,next) => {
         LIMIT 1`, [req.auth.sub])
       : { rows: [] };
     const graceCycle = graceCycleResult.rows[0] || null;
+    const hasUnresolvedRestoration = Boolean(activeCycle?.status === 'RESTORATION' && !activeCycle?.restored_at);
+    const hasPendingPostUpgrade = Boolean(activeCycle?.post_completion_upgrade_pending);
     const graceAllocatedCount = Number(graceCycle?.allocated_count || 0);
     const graceUnpaidCount = Number(graceCycle?.unpaid_count || 0);
-    const graceRemainingToRequest = graceCycle ? Math.max(0, total - graceAllocatedCount) : 0;
-    const graceCycleNeedsRequest = Boolean(graceCycle && graceRemainingToRequest > 0);
-    const graceFreezeActive = Boolean((gracePeriodActive || graceCycle) && isZeroStreakFreezeWindow(Date.now()));
-    const graceHasUnpaidPh = Boolean(graceUnpaidCount > 0 || (gracePeriodActive && !graceCycleNeedsRequest));
+    const graceRemainingToRequest = (!hasUnresolvedRestoration && graceCycle) ? Math.max(0, total - graceAllocatedCount) : 0;
+    const graceCycleNeedsRequest = Boolean(!hasUnresolvedRestoration && graceCycle && graceRemainingToRequest > 0);
+    const graceFreezeActive = Boolean(!hasUnresolvedRestoration && (gracePeriodActive || graceCycle) && isZeroStreakFreezeWindow(Date.now()));
+    const graceHasUnpaidPh = Boolean(!hasUnresolvedRestoration && (graceUnpaidCount > 0 || (gracePeriodActive && !graceCycleNeedsRequest)));
     const todayCycle=todayCycleResult.rows[0]||null;
     const completedTodayCycle=completedTodayResult.rows[0]||null;
     const todayStreakCompleted=Boolean(todayCycle?.status==='COMPLETED' || completedTodayCycle);
     const todayRequestedCount=graceCycle ? graceAllocatedCount : Number(todayCycle?.requested_count||0);
     let remainingPhToRequest = todayCycle && !['PENDING','COMPLETED'].includes(todayCycle.status)
       ? 0 : Math.max(0,total-todayRequestedCount);
-    if (!todayCycle && ((activeCycle?.status === 'RESTORATION' && !activeCycle?.restored_at) || activeCycle?.post_completion_upgrade_pending)) remainingPhToRequest = 0;
-    if (graceCycleNeedsRequest) {
+    if (hasUnresolvedRestoration || hasPendingPostUpgrade) remainingPhToRequest = 0;
+    if (!hasUnresolvedRestoration && graceCycleNeedsRequest) {
       // Case B: Member forgot to request yesterday's PH (or missed part of it).
       // Allow requesting the missing PH(s) during today's Grace Period, frozen 11 PM–12 AM IST.
       remainingPhToRequest = graceFreezeActive ? 0 : graceRemainingToRequest;
-    } else if (gracePeriodActive) {
+    } else if (!hasUnresolvedRestoration && gracePeriodActive) {
       // Case A: Yesterday's PH is already requested and unpaid — pay that one first.
       remainingPhToRequest = 0;
     }
