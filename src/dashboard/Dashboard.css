@@ -4302,7 +4302,7 @@ body {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  min-width: 720px;
+  min-width: 700px;
 }
 
 .pg-shell .pg-ghr-card {
@@ -4356,9 +4356,9 @@ body {
 
 .pg-shell .pg-ghr-row-top {
   display: grid;
-  grid-template-columns: minmax(126px, 1.1fr) 1px minmax(128px, 1fr) 1px minmax(126px, 1fr) 1px minmax(104px, auto);
+  grid-template-columns: minmax(112px, 1.05fr) 1px minmax(116px, 1fr) 1px minmax(108px, 1fr) 1px minmax(94px, auto);
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   padding: 6px 10px;
 }
 
@@ -4443,9 +4443,9 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 3px 9px;
+  padding: 3px 8px;
   border-radius: var(--r-pill);
-  font-size: 0.64rem;
+  font-size: 0.62rem;
   font-weight: 700;
   white-space: nowrap;
   border: 1px solid transparent;
@@ -4506,11 +4506,11 @@ body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
-  padding: 6px 11px;
+  gap: 4px;
+  padding: 5px 9px;
   min-height: 0;
   border-radius: var(--r-pill);
-  font-size: 0.68rem;
+  font-size: 0.63rem;
   font-weight: 700;
   color: #FFFFFF;
   background: linear-gradient(135deg, #725BFF, #3B1554);
