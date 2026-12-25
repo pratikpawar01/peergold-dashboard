@@ -5,7 +5,7 @@ const bcrypt = require("bcryptjs");
 const nodemailer = require("nodemailer");
 
 const { pool } = require("../db");
-const { createToken, requireAuth } = require("../auth");
+const { createToken, ensureActiveSessionColumn, generateSessionId, requireAuth } = require("../auth");
 const { generateId } = require("../idGenerator");
 
 const router = express.Router();
@@ -743,12 +743,15 @@ router.post(
       await client.query("COMMIT");
 
       const user = cleanUser(inserted.rows[0]);
+      const sessionId = generateSessionId();
+      await ensureActiveSessionColumn();
+      await pool.query("UPDATE members SET active_session_id=$1 WHERE id=$2", [sessionId, user.id]);
 
       return res.status(201).json({
         success: true,
         message: "Email verified. Your account is active.",
         user,
-        token: createToken(user)
+        token: createToken(user, sessionId)
       });
 
     } catch (error) {
@@ -975,17 +978,38 @@ router.post("/login", loginLimiter, async (req, res, next) => {
     }
 
     const user = cleanUser(row);
+    const sessionId = generateSessionId();
+    await ensureActiveSessionColumn();
+    await pool.query("UPDATE members SET active_session_id=$1 WHERE id=$2", [sessionId, user.id]);
 
     return res.json({
       success: true,
       message: "Sign in successful.",
       user,
-      token: createToken(user)
+      token: createToken(user, sessionId)
     });
 
   } catch (error) {
     next(error);
   }
+});
+
+// --------------------------------------------------
+// MEMBER LOGOUT — clears active session server-side
+// Only clears if it matches this device's sid so an older tab
+// cannot accidentally log out a newer active device.
+// --------------------------------------------------
+
+router.post("/logout", requireAuth, async (req, res) => {
+  try {
+    if (req.auth?.sid) {
+      await pool.query(
+        "UPDATE members SET active_session_id=NULL WHERE id=$1 AND active_session_id=$2",
+        [req.auth.sub, req.auth.sid]
+      );
+    }
+  } catch { /* best-effort server cleanup */ }
+  return res.json({ success: true, message: "Signed out." });
 });
 
 // --------------------------------------------------

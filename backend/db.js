@@ -71,6 +71,7 @@ const SCHEMA_SQL = `
       -- Keep the account-login wallet separate from the existing PH/GH payment wallet.
       ALTER TABLE members ADD COLUMN IF NOT EXISTS verified_wallet_address VARCHAR(42);
       ALTER TABLE members ADD COLUMN IF NOT EXISTS peergold_account_address VARCHAR(42);
+      ALTER TABLE members ADD COLUMN IF NOT EXISTS active_session_id VARCHAR(64);
       CREATE UNIQUE INDEX IF NOT EXISTS members_peergold_account_address_uidx ON members (LOWER(peergold_account_address)) WHERE peergold_account_address IS NOT NULL AND peergold_account_address <> '';
       CREATE UNIQUE INDEX IF NOT EXISTS members_verified_wallet_address_uidx
         ON members (LOWER(verified_wallet_address))

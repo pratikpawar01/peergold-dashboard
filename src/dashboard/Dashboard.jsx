@@ -702,6 +702,13 @@ export default function Dashboard({ user, onLogout }) {
   const { open: openWalletModal } = useAppKit();
   const { address: connectedWalletAddress, isConnected: isWalletConnected } = useAccount();
   const { disconnectAsync } = useDisconnect();
+  useEffect(() => {
+    const onAutoLogout = () => {
+      disconnectAsync().catch(() => {});
+    };
+    window.addEventListener("pg-member-session-ended", onAutoLogout);
+    return () => window.removeEventListener("pg-member-session-ended", onAutoLogout);
+  }, [disconnectAsync]);
   const chainId = useChainId();
   const publicClient = usePublicClient();
   const { data: walletClient } = useWalletClient();

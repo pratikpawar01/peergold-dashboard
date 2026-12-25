@@ -101,36 +101,77 @@ export default function App() {
   const isLoggedIn = Boolean(session?.token && session?.user);
   const handleWalletVerified = useCallback((nextSession) => { saveMemberSession(nextSession); setSession(nextSession); }, []);
 
-  // Keep cached localStorage user profile (userId, referralCode, sponsorCode, wallet)
-  // in sync with PostgreSQL on page load so ID migrations reflect immediately.
+  // Keep cached localStorage user profile in sync AND detect expired/replaced
+  // sessions immediately on page load or whenever the user returns to this tab.
   useEffect(() => {
     const token = session?.token;
     if (!token) return undefined;
     let cancelled = false;
-    fetch(`${API}/auth/me`, { headers: { Authorization: `Bearer ${token}` } })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (cancelled || !data?.success || !data.user) return;
-        setSession((current) => {
-          if (!current || current.token !== token) return current;
-          const prev = current.user || {};
-          const next = { ...prev, ...data.user };
-          if (
-            prev.userId === next.userId &&
-            prev.referralCode === next.referralCode &&
-            prev.sponsorCode === next.sponsorCode &&
-            prev.fullName === next.fullName &&
-            prev.verifiedWalletAddress === next.verifiedWalletAddress
-          ) {
-            return current;
+
+    const verifySession = () => {
+      fetch(`${API}/auth/me`, { headers: { Authorization: `Bearer ${token}` } })
+        .then(async (res) => {
+          const data = await res.json().catch(() => ({}));
+          if (cancelled) return;
+          if (res.status === 401) {
+            const reasonMsg =
+              data?.message ||
+              (data?.code === "SESSION_REPLACED"
+                ? "Your account was signed in on another device. You have been logged out."
+                : "Your session has expired. Please sign in again.");
+            window.dispatchEvent(new CustomEvent("pg-member-session-ended", {
+              detail: { code: data?.code || "SESSION_EXPIRED", message: reasonMsg }
+            }));
+            return;
           }
-          const updated = { ...current, user: next };
-          saveMemberSession(updated);
-          return updated;
-        });
-      })
-      .catch(() => {});
-    return () => { cancelled = true; };
+          if (!res.ok || !data?.success || !data.user) return;
+          setSession((current) => {
+            if (!current || current.token !== token) return current;
+            const prev = current.user || {};
+            const next = { ...prev, ...data.user };
+            if (
+              prev.userId === next.userId &&
+              prev.referralCode === next.referralCode &&
+              prev.sponsorCode === next.sponsorCode &&
+              prev.fullName === next.fullName &&
+              prev.verifiedWalletAddress === next.verifiedWalletAddress
+            ) {
+              return current;
+            }
+            const updated = { ...current, user: next };
+            saveMemberSession(updated);
+            return updated;
+          });
+        })
+        .catch(() => {});
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") verifySession();
+    };
+    const onSessionEnded = (event) => {
+      if (cancelled) return;
+      clearMemberSession();
+      try {
+        sessionStorage.removeItem("peergold-connected-wallet");
+        localStorage.removeItem("wagmi.recentConnectorId");
+      } catch { /* storage may be unavailable */ }
+      setSession(null);
+      switchMode("signin");
+      showFeedback(
+        event?.detail?.message || "Your session has expired. Please sign in again.",
+        "error"
+      );
+    };
+
+    verifySession();
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("pg-member-session-ended", onSessionEnded);
+    return () => {
+      cancelled = true;
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("pg-member-session-ended", onSessionEnded);
+    };
   }, [session?.token]);
 
   const isSignup = mode === "signup";
@@ -457,6 +498,13 @@ export default function App() {
   }
 
   function handleLogout() {
+    const currentToken = session?.token;
+    if (currentToken) {
+      fetch(`${API}/auth/logout`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${currentToken}` }
+      }).catch(() => {});
+    }
     clearMemberSession();
     try {
       sessionStorage.removeItem("peergold-connected-wallet");

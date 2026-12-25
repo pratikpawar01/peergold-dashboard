@@ -22,6 +22,25 @@ export function clearMemberSession() {
   localStorage.removeItem(MEMBER_SESSION_KEY);
 }
 
+let sessionEndDispatched = false;
+export function notifyMemberSessionEnded({ code = "SESSION_EXPIRED", message = "Your session has expired. Please sign in again." } = {}) {
+  const hadSession = Boolean(readMemberSession());
+  clearMemberSession();
+  try {
+    sessionStorage.removeItem("peergold-connected-wallet");
+    localStorage.removeItem("wagmi.recentConnectorId");
+  } catch { /* storage may be unavailable */ }
+  if (!hadSession || sessionEndDispatched) return;
+  sessionEndDispatched = true;
+  try {
+    window.dispatchEvent(new CustomEvent("pg-member-session-ended", { detail: { code, message } }));
+  } finally {
+    window.setTimeout(() => { sessionEndDispatched = false; }, 1200);
+  }
+}
+
+const SKIP_AUTO_LOGOUT_PATHS = ["/auth/login", "/auth/signup", "/auth/verify-otp", "/auth/forgot-password", "/auth/change-password", "/auth/logout", "/admin/"];
+
 const inflightGetRequests = new Map();
 
 export async function apiRequest(path, options = {}) {
@@ -104,6 +123,16 @@ export async function apiRequest(path, options = {}) {
       const error = new Error(data.message || statusMessages[response.status] || `Request failed (${response.status}).`);
       error.status = response.status;
       error.code = data.code;
+      const shouldAutoLogout =
+        response.status === 401 &&
+        Boolean(session?.token) &&
+        !SKIP_AUTO_LOGOUT_PATHS.some((prefix) => String(path || "").startsWith(prefix));
+      if (shouldAutoLogout) {
+        notifyMemberSessionEnded({
+          code: data.code || "SESSION_EXPIRED",
+          message: error.message || "Your session has expired. Please sign in again."
+        });
+      }
       throw error;
     }
     return data;
