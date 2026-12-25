@@ -283,11 +283,76 @@ router.get("/income", requireDepartment("reports"), async (req,res,next)=>{
 });
 router.get("/income/:userId/history", requireDepartment("reports"), async(req,res,next)=>{
   try{
-    
     const member=await pool.query("SELECT id FROM members WHERE user_code=$1 OR referral_code=$1 LIMIT 1",[req.params.userId]);
     if(!member.rowCount)return res.status(404).json({success:false,message:"Member not found."});
-    const history=await pool.query("SELECT id,source_type,source_reference,amount,status,earned_at,claimed_at,metadata FROM member_income_ledger WHERE member_id=$1 AND source_type='LEVEL_INCOME' ORDER BY earned_at DESC LIMIT 500",[member.rows[0].id]);
-    res.json({success:true,history:history.rows.map(r=>({id:r.id,sourceType:r.source_type,sourceReference:r.source_reference,amount:Number(r.amount),status:r.status,earnedAt:r.earned_at,claimedAt:r.claimed_at,metadata:r.metadata}))});
+    const history=await pool.query(`
+      WITH ledger_rows AS (
+        SELECT l.id,l.source_type,l.source_reference,l.amount,l.status,l.earned_at,l.claimed_at,l.metadata,
+               COALESCE(NULLIF(src.user_code,''),src.referral_code,l.metadata->>'sourceMemberId') AS source_member_user_id,
+               COALESCE(src.full_name,l.metadata->>'sourceMemberName','Member') AS source_member_name,
+               COALESCE(NULLIF(p.metadata->>'quantity','')::int,1)::int AS ph_quantity,
+               COALESCE(p.amount::text,l.metadata->>'phAmount',l.metadata->>'baseAmount','0')::numeric AS ph_value,
+               NULLIF(BTRIM(COALESCE(p.metadata->>'batchPaymentTxHash',p.payment_tx_hash,'')),'') AS tx_hash,
+               CASE
+                 WHEN NULLIF(BTRIM(COALESCE(p.metadata->>'batchPaymentTxHash',p.payment_tx_hash,'')),'') IS NOT NULL
+                   THEN 'TX:' || LOWER(BTRIM(COALESCE(p.metadata->>'batchPaymentTxHash',p.payment_tx_hash)))
+                        || ':SRC:' || COALESCE(l.metadata->>'sourceMemberId','')
+                        || ':LVL:' || COALESCE(l.metadata->>'level',l.metadata->>'generation','')
+                        || ':ST:' || COALESCE(l.status,'')
+                 ELSE 'ROW:' || l.id::text
+               END AS group_key
+        FROM member_income_ledger l
+        LEFT JOIN members src ON src.id = CASE
+          WHEN (l.metadata->>'sourceMemberId') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+            THEN (l.metadata->>'sourceMemberId')::uuid
+          ELSE NULL
+        END
+        LEFT JOIN ph_requests p ON p.id=l.source_reference
+        WHERE l.member_id=$1 AND l.source_type='LEVEL_INCOME' AND l.status<>'reversed'
+      ),
+      grouped AS (
+        SELECT
+          group_key AS id,
+          'LEVEL_INCOME'::text AS source_type,
+          MIN(source_reference) AS source_reference,
+          SUM(amount)::numeric AS amount,
+          MAX(status) AS status,
+          MAX(earned_at) AS earned_at,
+          MAX(claimed_at) AS claimed_at,
+          (ARRAY_AGG(metadata ORDER BY earned_at DESC,id DESC))[1] AS metadata,
+          MAX(source_member_user_id) AS source_member_user_id,
+          MAX(source_member_name) AS source_member_name,
+          SUM(ph_quantity)::int AS ph_quantity,
+          SUM(ph_value)::numeric AS ph_value,
+          MAX(tx_hash) AS tx_hash,
+          COUNT(*)::int AS grouped_ph_count
+        FROM ledger_rows
+        GROUP BY group_key
+      )
+      SELECT *
+      FROM grouped
+      ORDER BY earned_at DESC, id DESC
+      LIMIT 1000
+    `,[member.rows[0].id]);
+    res.json({
+      success:true,
+      history:history.rows.map(r=>({
+        id:r.id,
+        sourceType:r.source_type,
+        sourceReference:r.source_reference,
+        sourceMemberUserId:r.source_member_user_id || '',
+        sourceMemberName:r.source_member_name || 'Member',
+        phQuantity:Number(r.ph_quantity || 1),
+        phValue:Number(r.ph_value || 0),
+        groupedPhCount:Number(r.grouped_ph_count || 1),
+        txHash:r.tx_hash || '',
+        amount:Number(r.amount),
+        status:r.status,
+        earnedAt:r.earned_at,
+        claimedAt:r.claimed_at,
+        metadata:r.metadata
+      }))
+    });
   }catch(e){next(e);}
 });
 

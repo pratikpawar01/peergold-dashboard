@@ -15,6 +15,7 @@ import {
   FileText,
   Link2
 } from "lucide-react";
+import { AdminPagination, ADMIN_PAGE_SIZE, usePagination } from "./AdminPagination";
 import "./LinkSwapWorkspace.css";
 
 const headers = () => {
@@ -371,6 +372,12 @@ export default function LinkSwapWorkspace() {
       return category === ghTypeFilter;
     });
   }, [filteredGh, ghTypeFilter]);
+
+  const pagedReconciliation = usePagination(reconciliationQueue, ADMIN_PAGE_SIZE, reconciliationQueue.length);
+  const pagedWalletChecks = usePagination(walletChecks, ADMIN_PAGE_SIZE, walletChecks.length);
+  const pagedLinks = usePagination(filteredLinks, ADMIN_PAGE_SIZE, `${linkHistoryTab}|${normalizedSearch}`);
+  const pagedGhRegister = usePagination(filteredGhByCategory, ADMIN_PAGE_SIZE, `${ghTypeFilter}|${normalizedSearch}`);
+  const pagedLogs = usePagination(filteredLogs, ADMIN_PAGE_SIZE, normalizedSearch);
 
   function startModal(kind, link = null) {
     setForm({
@@ -921,7 +928,7 @@ export default function LinkSwapWorkspace() {
           <table>
             <thead><tr><th>PH Request</th><th>Member</th><th>Amount</th><th>Submitted Tx</th><th>PH Deadline</th><th>State</th></tr></thead>
             <tbody>
-              {reconciliationQueue.slice(0, 20).map(row => (
+              {pagedReconciliation.pageRows.map(row => (
                 <tr key={row.id}>
                   <td><b>{row.id}</b></td>
                   <td>{row.full_name || "Member"}<small>{row.user_id || short(row.member_id)}</small></td>
@@ -935,6 +942,7 @@ export default function LinkSwapWorkspace() {
             </tbody>
           </table>
         </div>
+        <AdminPagination {...pagedReconciliation} onChange={pagedReconciliation.setPage} label="reconciliation records"/>
         <p className="pg-ls-wallet-intel-note">These assignments are held out of expiry recycling while a transaction hash is unresolved. Do not ask the member to pay again; reconcile the recorded hash first.</p>
       </details>
 
@@ -947,7 +955,7 @@ export default function LinkSwapWorkspace() {
           <table>
             <thead><tr><th>Member</th><th>Verified wallet</th><th>USDT</th><th>BNB gas</th><th>Chain block</th><th>Result</th><th>Observed</th></tr></thead>
             <tbody>
-              {walletChecks.slice(0, 12).map(row => (
+              {pagedWalletChecks.pageRows.map(row => (
                 <tr key={`${row.member_id}-${row.observed_at}`}>
                   <td><b>{row.full_name || "Member"}</b><small>{row.user_id || short(row.member_id)}</small></td>
                   <td className="pg-ls-wallet-cell">{short(row.wallet_address)}</td>
@@ -962,6 +970,7 @@ export default function LinkSwapWorkspace() {
             </tbody>
           </table>
         </div>
+        <AdminPagination {...pagedWalletChecks} onChange={pagedWalletChecks.setPage} label="wallet checks"/>
         <p className="pg-ls-wallet-intel-note">Wallet balances are point-in-time observations, not reserved funds. Unknown or stale RPC results are not treated as sufficient.</p>
       </details>
 
@@ -1196,7 +1205,7 @@ export default function LinkSwapWorkspace() {
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredLinks.map(l => {
+                  {pagedLinks.pageRows.map(l => {
                     const upperStatus = l.ph_completed_at ? "COMPLETED" : String(l.status || "").toUpperCase();
                     return (
                       <tr key={l.id}>
@@ -1258,6 +1267,7 @@ export default function LinkSwapWorkspace() {
               </table>
               {!filteredLinks.length && <Empty text="No link records found." />}
             </div>
+            <AdminPagination {...pagedLinks} onChange={pagedLinks.setPage} label="assigned links"/>
           </div>
         </>
       )}
@@ -1334,9 +1344,9 @@ export default function LinkSwapWorkspace() {
                 </tr>
               </thead>
               <tbody>
-                {filteredGhByCategory.map((row, index) => (
+                {pagedGhRegister.pageRows.map((row, index) => (
                   <tr key={row.id}>
-                    <td>{index + 1}</td>
+                    <td>{pagedGhRegister.start + index + 1}</td>
                     <td>{dateOnly(row.created_at)}</td>
                     <td>{time(row.created_at)}</td>
                     <td>
@@ -1362,6 +1372,7 @@ export default function LinkSwapWorkspace() {
             </table>
             {!filteredGhByCategory.length && <Empty text="No GH requests match this category filter." />}
           </div>
+          <AdminPagination {...pagedGhRegister} onChange={pagedGhRegister.setPage} label="GH requests"/>
         </div>
       )}
 
@@ -1386,7 +1397,7 @@ export default function LinkSwapWorkspace() {
                 </tr>
               </thead>
               <tbody>
-                {filteredLogs.map(x => (
+                {pagedLogs.pageRows.map(x => (
                   <tr key={x.id}>
                     <td>{date(x.created_at)}</td>
                     <td>{x.actor_email}</td>
@@ -1403,6 +1414,7 @@ export default function LinkSwapWorkspace() {
             </table>
             {!filteredLogs.length && <Empty text="No audit events recorded yet." />}
           </div>
+          <AdminPagination {...pagedLogs} onChange={pagedLogs.setPage} label="audit events"/>
         </div>
       )}
 
@@ -1603,6 +1615,7 @@ function GHTypeBadge({ type }) {
 }
 
 function QueueTable({ title, description, rows, kind, nowMs }) {
+  const paged = usePagination(rows, ADMIN_PAGE_SIZE, `${kind}|${rows.length}`);
   return (
     <div className="pg-ls-table-card">
       <div className="pg-ls-card-title">
@@ -1629,9 +1642,9 @@ function QueueTable({ title, description, rows, kind, nowMs }) {
             </tr>
           </thead>
           <tbody>
-            {rows.map((x, index) => (
+            {paged.pageRows.map((x, index) => (
               <tr key={x.id} className={kind === "ph" && x.is_grace_ph ? "pg-ls-grace-row" : undefined}>
-                <td>{index + 1}</td>
+                <td>{paged.start + index + 1}</td>
                 <td>
                   <b>{x.member_name || "Member"}</b>
                   <small>{x.system_id || x.user_code || x.referral_code || short(x.member_id)}</small>
@@ -1657,6 +1670,7 @@ function QueueTable({ title, description, rows, kind, nowMs }) {
         </table>
         {!rows.length && <Empty text="No eligible queue requests found." />}
       </div>
+      <AdminPagination {...paged} onChange={paged.setPage} label="requests"/>
     </div>
   );
 }

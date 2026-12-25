@@ -1,6 +1,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { API } from '../lib/api';
+import { AdminPagination, ADMIN_PAGE_SIZE, usePagination } from './AdminPagination';
 import './TelegramBotWorkspace.css';
 
 const adminHeaders = () => {
@@ -129,6 +130,9 @@ export default function TelegramBotWorkspace() {
 
   const bcPreviewImg=bcImageData||(/^https:\/\/\S+/i.test(bcImageUrl.trim())?bcImageUrl.trim():'');
   const bcKindLabel=bcKind==='BANNER'?'🎉 PEERORBIT BANNER':bcKind==='OFFER'?'🔥 PEERORBIT SPECIAL OFFER':'📢 PEERORBIT OFFICIAL NOTICE';
+  const pagedAccounts=usePagination(accounts,ADMIN_PAGE_SIZE,search);
+  const pagedBroadcasts=usePagination(broadcasts,ADMIN_PAGE_SIZE,broadcasts.length);
+  const pagedLogs=usePagination(logs,ADMIN_PAGE_SIZE,logs.length);
 
   return <section className="pg-tg-admin">
     <div className="pg-tg-hero">
@@ -157,9 +161,10 @@ export default function TelegramBotWorkspace() {
     <div className="pg-tg-panel">
       <div className="pg-tg-panel-head"><div><h3>Linked PEERORBIT accounts</h3><p>One Telegram chat can contain multiple independently verified PEERORBIT UIDs.</p></div><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search UID, name, email or Telegram username"/></div>
       <div className="pg-tg-table-wrap"><table><thead><tr><th>PEERORBIT UID</th><th>Member</th><th>Telegram chat</th><th>Notifications</th><th>Linked</th><th>Action</th></tr></thead>
-        <tbody>{accounts.map(a=><tr key={a.user_code}><td><b>{a.user_code}</b></td><td>{a.full_name}<small>{a.email}</small></td><td>{a.username?`@${a.username}`:a.first_name}<small>{a.chat_id}</small></td><td><span className={a.notifications_enabled?'good':'bad'}>{a.notifications_enabled?'ON':'OFF'}</span></td><td>{new Date(a.linked_at).toLocaleString()}</td><td><button className="danger" type="button" onClick={()=>unlink(a.user_code)} disabled={busy}>Unlink</button></td></tr>)}
+        <tbody>{pagedAccounts.pageRows.map(a=><tr key={a.user_code}><td><b>{a.user_code}</b></td><td>{a.full_name}<small>{a.email}</small></td><td>{a.username?`@${a.username}`:a.first_name}<small>{a.chat_id}</small></td><td><span className={a.notifications_enabled?'good':'bad'}>{a.notifications_enabled?'ON':'OFF'}</span></td><td>{new Date(a.linked_at).toLocaleString()}</td><td><button className="danger" type="button" onClick={()=>unlink(a.user_code)} disabled={busy}>Unlink</button></td></tr>)}
         {!accounts.length&&<tr><td colSpan="6" className="empty">{busy?'Loading linked accounts…':'No linked Telegram accounts found.'}</td></tr>}</tbody>
       </table></div>
+      <AdminPagination {...pagedAccounts} onChange={pagedAccounts.setPage} label="linked accounts"/>
     </div>
     <div className="pg-tg-panel pg-tg-broadcast-panel">
       <div className="pg-tg-panel-head">
@@ -256,7 +261,7 @@ export default function TelegramBotWorkspace() {
           <table>
             <thead><tr><th>Sent At</th><th>Type</th><th>Title</th><th>Image</th><th>Target</th><th>Delivered</th><th>Status</th><th>Admin</th></tr></thead>
             <tbody>
-              {broadcasts.map(b=>(
+              {pagedBroadcasts.pageRows.map(b=>(
                 <tr key={b.id}>
                   <td>{new Date(b.created_at).toLocaleString()}</td>
                   <td><span className="pg-tg-bc-badge">{b.kind}</span></td>
@@ -270,6 +275,7 @@ export default function TelegramBotWorkspace() {
               ))}
             </tbody>
           </table>
+          <AdminPagination {...pagedBroadcasts} onChange={pagedBroadcasts.setPage} label="broadcasts"/>
         </div>
       )}
     </div>
@@ -281,9 +287,10 @@ export default function TelegramBotWorkspace() {
     <div className="pg-tg-panel">
       <div className="pg-tg-panel-head"><div><h3>Recent notification activity</h3><p>Delivery results recorded by PEERORBIT's own PostgreSQL database.</p></div></div>
       <div className="pg-tg-table-wrap"><table><thead><tr><th>Date</th><th>UID</th><th>Member</th><th>Event</th><th>Status</th><th>Details</th></tr></thead><tbody>
-        {logs.map(l=><tr key={l.id}><td>{new Date(l.created_at).toLocaleString()}</td><td>{l.user_code||'—'}</td><td>{l.full_name||'—'}</td><td>{l.event_type}</td><td><span className={l.status==='SENT'?'good':l.status==='FAILED'?'bad':'muted'}>{l.status}</span></td><td>{l.error_message||'—'}</td></tr>)}
+        {pagedLogs.pageRows.map(l=><tr key={l.id}><td>{new Date(l.created_at).toLocaleString()}</td><td>{l.user_code||'—'}</td><td>{l.full_name||'—'}</td><td>{l.event_type}</td><td><span className={l.status==='SENT'?'good':l.status==='FAILED'?'bad':'muted'}>{l.status}</span></td><td>{l.error_message||'—'}</td></tr>)}
         {!logs.length&&<tr><td colSpan="6" className="empty">No notification history yet.</td></tr>}
       </tbody></table></div>
+      <AdminPagination {...pagedLogs} onChange={pagedLogs.setPage} label="notification logs"/>
     </div>
   </section>;
 }
