@@ -2527,8 +2527,8 @@ export default function Dashboard({ user, onLogout }) {
       </div>
       <div className="pg-rn-stat-val">{value}</div>
       <small className="pg-rn-stat-note">{note}</small>
-      <svg width="100%" height="26" viewBox="0 0 140 26" aria-hidden="true" style={{ position: "relative", zIndex: 4 }}>
-        <polyline fill="none" stroke={gold ? "#FFFFFF" : stroke} strokeWidth="2.4" strokeLinecap="round" points={points} />
+      <svg width="100%" height="24" viewBox="0 0 140 26" preserveAspectRatio="none" aria-hidden="true" style={{ position: "relative", zIndex: 4, display: "block", overflow: "hidden", marginTop: 8, flexShrink: 0 }}>
+        <polyline fill="none" stroke={gold ? "#FFFFFF" : stroke} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" points={points} />
       </svg>
     </HaloShell>
   );

@@ -1328,8 +1328,11 @@ body {
   justify-content: space-between;
 }
 .pg-shell .pg-rn-stat-inner > svg {
-  height: 20px !important;
-  margin-top: 2px;
+  height: 22px !important;
+  margin-top: 8px !important;
+  display: block;
+  overflow: hidden;
+  flex-shrink: 0;
 }
 .pg-shell .pg-rn-stat-val {
   font-family: var(--font-mono);
@@ -4216,7 +4219,7 @@ body {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  min-width: 640px;
+  min-width: 720px;
 }
 
 .pg-shell .pg-ghr-card {
@@ -4270,9 +4273,9 @@ body {
 
 .pg-shell .pg-ghr-row-top {
   display: grid;
-  grid-template-columns: minmax(120px, 1.1fr) 1px minmax(125px, 1fr) 1px minmax(96px, 0.85fr) 1px auto;
+  grid-template-columns: minmax(126px, 1.1fr) 1px minmax(128px, 1fr) 1px minmax(126px, 1fr) 1px minmax(104px, auto);
   align-items: center;
-  gap: 9px;
+  gap: 10px;
   padding: 6px 10px;
 }
 
@@ -4345,7 +4348,7 @@ body {
 .pg-shell .pg-ghr-gh-id {
   font-size: 0.74rem;
   font-weight: 700;
-  color: #67E8F9;
+  color: #FFFFFF !important;
   white-space: nowrap;
 }
 
@@ -4890,6 +4893,65 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.pg-shell .pg-ghr-ghid-cell {
+  min-width: 118px;
+}
+
+.pg-shell .pg-ghr-status-cell {
+  justify-content: flex-end;
+  white-space: nowrap;
+}
+
+.pg-shell .pg-ph-history-table {
+  min-width: 740px !important;
+}
+
+.pg-shell .pg-ph-history-table th,
+.pg-shell .pg-ph-history-table td {
+  white-space: nowrap !important;
+}
+
+.pg-shell .pg-ph-history-table .pg-ph-streak-status,
+.pg-shell .pg-ph-history-table .badge,
+.pg-shell .pg-ph-history-table td span.pg-ph-status-pill,
+.pg-shell .pg-ph-history-table td > span {
+  white-space: nowrap !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  width: auto !important;
+  flex-shrink: 0 !important;
+}
+
+.pg-shell .pg-team-chart-table {
+  min-width: 640px !important;
+}
+
+.pg-shell .pg-team-chart-table th,
+.pg-shell .pg-team-chart-table td {
+  white-space: nowrap !important;
+}
+
+.pg-shell table.pg-table .pg-team-chart-sticky {
+  background: #140d30 !important;
+  white-space: nowrap !important;
+  padding-right: 12px !important;
+}
+
+.pg-shell table.pg-table thead .pg-team-chart-sticky {
+  background: #1e1445 !important;
+}
+
+.pg-shell .pg-team-chart-level {
+  white-space: nowrap !important;
+  min-width: 38px !important;
+}
+
+.pg-shell .pg-team-chart-view {
+  white-space: nowrap !important;
+  min-width: 60px !important;
+  flex-shrink: 0 !important;
 }
 
 .pg-shell .pg-upgrade-locked-btn {

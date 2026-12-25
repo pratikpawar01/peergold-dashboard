@@ -635,7 +635,11 @@
     gap: 3px !important;
   }
   .pg-shell.pg-shell .pg-rn-stat-inner > svg {
-    height: 17px !important;
+    height: 20px !important;
+    margin-top: 6px !important;
+    display: block !important;
+    overflow: hidden !important;
+    flex-shrink: 0 !important;
   }
   .pg-shell.pg-shell .pg-rn-stat-val {
     font-size: 1.05rem !important;

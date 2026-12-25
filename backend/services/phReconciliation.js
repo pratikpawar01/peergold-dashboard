@@ -15,14 +15,17 @@ async function autoCompleteGhForPh(client, { phId, txHash, verifiedRecipients = 
   if (!recipientSet.size) return [];
 
   const candidates = await client.query(`
-    SELECT DISTINCT g.id, g.requested_amount, g.unmatched_balance,
+    SELECT g.id, g.requested_amount, g.unmatched_balance,
            COALESCE(NULLIF(m.verified_wallet_address,''), NULLIF(g.wallet_address,''), NULLIF(m.wallet_address,''), sw.wallet_address, '') AS receiver_wallet
-    FROM help_links l
-    JOIN gh_requests g ON g.id = l.gh_id
+    FROM gh_requests g
     LEFT JOIN members m ON m.id = g.member_id
     LEFT JOIN system_wallet_profiles sw ON sw.id = g.system_wallet_profile_id
-    WHERE l.ph_id = $1::varchar(80)
-      AND l.status = 'CONFIRMED'
+    WHERE g.id IN (
+      SELECT l.gh_id
+      FROM help_links l
+      WHERE l.ph_id = $1::varchar(80)
+        AND l.status = 'CONFIRMED'
+    )
       AND g.status NOT IN ('COMPLETED', 'CANCELLED')
     FOR UPDATE OF g
   `, [phId]);
