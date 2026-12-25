@@ -859,7 +859,7 @@ export default function Dashboard({ user, onLogout }) {
   const showToast = useCallback((msg, type = "saffron") => {
     setToast({ msg, type });
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setToast(null), 2600);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 3800);
   }, []);
 
   useEffect(() => () => {
@@ -1298,7 +1298,9 @@ export default function Dashboard({ user, onLogout }) {
       }));
       loadPHStreak(true).catch(() => {});
     } catch (error) {
-      setPhStreakMessage(error.message || "Unable to save PH commitment.");
+      const msg = error.message || "Unable to save PH commitment.";
+      setPhStreakMessage(msg);
+      showToast(msg, "warning");
     } finally {
       setPhStreakBusy(false);
     }
@@ -2747,13 +2749,19 @@ export default function Dashboard({ user, onLogout }) {
 
       {walletMessage && <div className="pg-wallet-message" role="status" style={{ maxWidth: 1200, margin: "14px auto 0" }}>{walletMessage}</div>}
       {walletGuardMessage && (
-        <div className="pg-wallet-action-alert" role="alert">
+        <div className="pg-wallet-action-alert" role="alert" aria-live="polite">
+          <button
+            type="button"
+            className="pg-wallet-action-alert-close"
+            aria-label="Dismiss wallet message"
+            onClick={() => setWalletGuardMessage("")}
+          >
+            ×
+          </button>
           <div className="pg-wallet-action-alert-copy">
             <strong>{walletGuardMessage}</strong>
-            <span>Wallet security is required before PIN purchases and PH actions can continue.</span>
           </div>
           <button type="button" onClick={handleWalletGuardAction}>{walletGuardActionLabel}</button>
-          <button type="button" className="pg-wallet-action-alert-close" aria-label="Dismiss wallet message" onClick={() => setWalletGuardMessage("")}>×</button>
         </div>
       )}
 
@@ -3199,8 +3207,6 @@ export default function Dashboard({ user, onLogout }) {
                   </p>
                 </div>
               )}
-
-              {phStreakMessage && <p className="pg-ph-streak-message" role="status">{phStreakMessage}</p>}
 
               <div>
                 <div className="between" style={{ marginBottom: 10 }}>
