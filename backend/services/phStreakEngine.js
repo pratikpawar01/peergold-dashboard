@@ -208,14 +208,25 @@ async function recordVerifiedPH(client, { ph, memberId, transactionHash, verifie
     FROM ph_streak_member_state WHERE member_id=$1::uuid FOR UPDATE`,[memberId]);
   const lastDateKey=toIsoDateKey(memberState.rows[0]?.last_successful_cycle_date);
   const cycleDate=toIsoDateKey(cycle.cycle_date);
-  const sameCycleDate = Boolean(lastDateKey && cycleDate && lastDateKey === cycleDate);
-  const dayDiffMs = (lastDateKey && cycleDate)
+  const completionIstDate=new Date(minedAtMs + 330 * 60 * 1000).toISOString().slice(0, 10);
+  // When a missed cycle is finished inside the 24h Grace Period on a later IST day,
+  // record last_successful_cycle_date as the actual IST completion date so tomorrow
+  // counts as consecutive (+1) instead of resetting the streak to 1.
+  const effectiveCycleDate=(completionStatus==='BUFFER_COMPLETED' && completionIstDate && completionIstDate>cycleDate)
+    ? completionIstDate
+    : cycleDate;
+  const targetLastDate=(lastDateKey && lastDateKey>effectiveCycleDate) ? lastDateKey : effectiveCycleDate;
+  const sameCycleDate = Boolean(lastDateKey && (lastDateKey === cycleDate || lastDateKey === effectiveCycleDate));
+  const cycleDayDiffMs = (lastDateKey && cycleDate)
     ? Date.parse(`${cycleDate}T00:00:00Z`) - Date.parse(`${lastDateKey}T00:00:00Z`)
     : NaN;
-  const consecutive = dayDiffMs === 86400000;
+  const effectiveDayDiffMs = (lastDateKey && effectiveCycleDate)
+    ? Date.parse(`${effectiveCycleDate}T00:00:00Z`) - Date.parse(`${lastDateKey}T00:00:00Z`)
+    : NaN;
+  const consecutive = cycleDayDiffMs === 86400000 || effectiveDayDiffMs === 86400000;
   const overallCurrent=Number(memberState.rows[0].overall_successful_streak_count||0);
   const overallNext=sameCycleDate?overallCurrent:(consecutive?overallCurrent+1:1);
-  await client.query(`UPDATE ph_streak_member_state SET overall_successful_streak_count=$2,last_successful_cycle_date=$3::date,updated_at=NOW() WHERE member_id=$1::uuid`,[memberId,overallNext,cycleDate]);
+  await client.query(`UPDATE ph_streak_member_state SET overall_successful_streak_count=$2,last_successful_cycle_date=$3::date,updated_at=NOW() WHERE member_id=$1::uuid`,[memberId,overallNext,targetLastDate]);
   await client.query(`UPDATE ph_streak_daily_cycles SET successful_cycle_number=$2 WHERE id=$1::uuid`,[cycleId,overallNext]);
   await client.query(`UPDATE ph_streak_event_history SET streak_number=$2
     WHERE cycle_id=$1::uuid AND event_type IN ('PH_REQUESTED','PH_COMPLETED')`,[cycleId,overallNext]);

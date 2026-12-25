@@ -1196,6 +1196,8 @@ export default function Dashboard({ user, onLogout }) {
           groups: Array.isArray(data.groups) ? data.groups : [],
           cycle: data.cycle || null,
           todayCycle: data.todayCycle || null,
+          todayStreakCompleted: Boolean(data.todayStreakCompleted),
+          todayPhAlreadyRequested: Boolean(data.todayPhAlreadyRequested),
           todayRequestedCount: Number(data.todayRequestedCount || 0),
           remainingPhToRequest: Number(data.remainingPhToRequest ?? data.streak?.daily_ph_commitment ?? 0),
           gracePeriodActive: Boolean(data.gracePeriodActive),
@@ -2479,11 +2481,12 @@ export default function Dashboard({ user, onLogout }) {
     istNow.getTime() < new Date(phStreakData.timer.grace_deadline_at).getTime()
   );
   const isTodayStreakDone = Boolean(
-    phStreakData.todayCycle?.status === "COMPLETED" &&
+    (phStreakData.todayCycle?.status === "COMPLETED" || phStreakData.todayStreakCompleted) &&
     !isGraceActive
   );
   const todayPhAlreadyRequested = Boolean(
     phStreakData.todayPhAlreadyRequested ||
+    phStreakData.todayStreakCompleted ||
     Number(phStreakData.todayRequestedCount || 0) > 0 ||
     ["PENDING", "COMPLETED"].includes(phStreakData.todayCycle?.status)
   );
@@ -3098,7 +3101,9 @@ export default function Dashboard({ user, onLogout }) {
                         className={`pg-gold-button${todayPhAlreadyRequested ? " pg-upgrade-locked-btn" : ""}`}
                         onClick={() => {
                           if (todayPhAlreadyRequested) {
-                            const lockedMsg = "Today's PH has already been requested. PH commitment can only be upgraded before requesting PH.";
+                            const lockedMsg = isTodayStreakDone
+                              ? "Today's streak is already completed. PH commitment can be upgraded again at 12:00 AM IST."
+                              : "Today's PH has already been requested. PH commitment can only be upgraded before requesting PH.";
                             setPhStreakMessage(lockedMsg);
                             showToast(lockedMsg, "warning");
                             return;
@@ -3659,7 +3664,7 @@ export default function Dashboard({ user, onLogout }) {
                       const isZeroStreakFreezeNow = isZeroStreakUser && (istHourNow === 23 || Boolean(phStreakData?.zeroStreakFreezeActive));
                       const remainingReqCount = Number(phStreakData.remainingPhToRequest || 0);
                       const reqDisabled = phBatchBusy || phSyncState === "checking" || (phSyncState !== "unknown" && (
-                        isZeroStreakFreezeNow || isGraceActive || phStreakData.gracePeriodActive || !phStreakData.streak || remainingReqCount < 1 || phRequestsRemaining < remainingReqCount
+                        isZeroStreakFreezeNow || isGraceActive || phStreakData.gracePeriodActive || isTodayStreakDone || !phStreakData.streak || remainingReqCount < 1 || phRequestsRemaining < remainingReqCount
                       ));
                       const reqLabel = phBatchBusy
                         ? "Submitting…"
@@ -3671,9 +3676,11 @@ export default function Dashboard({ user, onLogout }) {
                               ? "Opens at 12:00 AM"
                               : (isGraceActive || phStreakData.gracePeriodActive)
                                 ? "Complete Grace PH First"
-                                : remainingReqCount > 0
-                                  ? `Request ${remainingReqCount} Remaining PH`
-                                  : "All PH Requested";
+                                : isTodayStreakDone
+                                  ? "Streak Done · Opens 12 AM"
+                                  : remainingReqCount > 0
+                                    ? `Request ${remainingReqCount} Remaining PH`
+                                    : "All PH Requested";
                       return (
                         <>
                           <div className="between pg-ph-commit-row" style={{ width: "100%", gap: 10 }}>

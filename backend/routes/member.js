@@ -325,6 +325,17 @@ router.get('/ph-streak', async (req,res,next) => {
       LEFT JOIN ph_streak_cycle_requests cr ON cr.cycle_id=c.id
       WHERE c.member_id=$1::uuid AND c.cycle_date=(NOW() AT TIME ZONE 'Asia/Kolkata')::date
       GROUP BY c.id LIMIT 1`,[req.auth.sub]);
+    // Also detect a Grace Period cycle completed on TODAY's IST calendar date so the
+    // member cannot run a second streak cycle on the same day (prevents overlapping GH dates).
+    const completedTodayResult = await pool.query(`SELECT id,cycle_date::text AS cycle_date,
+        commitment_total,requested_quantity,completed_quantity,successful_cycle_number,completed_at
+      FROM ph_streak_daily_cycles
+      WHERE member_id=$1::uuid
+        AND status='COMPLETED'
+        AND completed_at IS NOT NULL
+        AND (completed_at AT TIME ZONE 'Asia/Kolkata')::date=(NOW() AT TIME ZONE 'Asia/Kolkata')::date
+      ORDER BY completed_at DESC
+      LIMIT 1`,[req.auth.sub]);
     const cycleHistory = await pool.query(`SELECT id,cycle_date::text AS cycle_date,successful_cycle_number,commitment_total,
         requested_quantity,completed_quantity,status,completed_at
       FROM ph_streak_daily_cycles
@@ -399,14 +410,16 @@ router.get('/ph-streak', async (req,res,next) => {
       serverNowMs < new Date(timerRow.grace_deadline_at).getTime()
     );
     const todayCycle=todayCycleResult.rows[0]||null;
+    const completedTodayCycle=completedTodayResult.rows[0]||null;
+    const todayStreakCompleted=Boolean(todayCycle?.status==='COMPLETED' || completedTodayCycle);
     const todayRequestedCount=Number(todayCycle?.requested_count||0);
     let remainingPhToRequest = todayCycle && !['PENDING','COMPLETED'].includes(todayCycle.status)
       ? 0 : Math.max(0,total-todayRequestedCount);
     if (!todayCycle && ((activeCycle?.status === 'RESTORATION' && !activeCycle?.restored_at) || activeCycle?.post_completion_upgrade_pending)) remainingPhToRequest = 0;
     if (gracePeriodActive) remainingPhToRequest = 0;
-    if (todayCycle?.status === 'COMPLETED') {
-      // Post-request/post-completion upgrades are disabled: commitment can only
-      // be upgraded before requesting today's PH.
+    if (todayStreakCompleted) {
+      // One completed streak per IST calendar day (whether regular or Grace Period).
+      // Locks Request PH and Upgrade until 12:00 AM IST.
       remainingPhToRequest = 0;
     }
     // A user who already punched Streak #1 (completed >= 1 PH) is NOT a
@@ -417,17 +430,18 @@ router.get('/ph-streak', async (req,res,next) => {
     const zeroStreakFreezeActive = isZeroStreakMember && isZeroStreakFreezeWindow(Date.now());
     const todayPhAlreadyRequested = Boolean(
       todayRequestedCount > 0 ||
-      ['PENDING','COMPLETED'].includes(todayCycle?.status)
+      ['PENDING','COMPLETED'].includes(todayCycle?.status) ||
+      todayStreakCompleted
     );
     res.json({success:true,hasSubmittedFirstPh:Boolean(firstPhRequest.rows[0]?.has_submitted_first_ph),
-    todayPhAlreadyRequested,
+    todayPhAlreadyRequested,todayStreakCompleted,
     zeroStreakNoGrace:isZeroStreakMember,zeroStreakFreezeActive,
     streak:(groups.rows.length||memberState.rowCount)?{
       daily_ph_commitment:memberState.rows[0]?.streak_active===false?0:total,successful_streak_count:Number(memberState.rows[0]?.overall_successful_streak_count||0),
       restoration_attempts:restorationAttempts,streak_active:memberState.rows[0]?.streak_active!==false,
       total_ph_count:Number(totals.rows[0]?.total_ph||0),total_ph_usdt:Number(totals.rows[0]?.total_ph_value||0),
       last_break_stage:Number(activeCycle?.break_stage||memberState.rows[0]?.last_break_stage||0),
-      completed_ph_count:Number(todayCycle?.completed_quantity||0),status:(todayCycle?.status==='RESTORATION'||current.rows[0]?.status==='RESTORATION')?'RESTORATION':(todayCycle?.status||current.rows[0]?.status||'ACTIVE'),restoration_deadline_at:current.rows[0]?.restoration_deadline_at||null
+      completed_ph_count:Number(todayCycle?.completed_quantity ?? completedTodayCycle?.completed_quantity ?? 0),status:(todayCycle?.status==='RESTORATION'||current.rows[0]?.status==='RESTORATION')?'RESTORATION':(todayStreakCompleted && !gracePeriodActive ? 'COMPLETED' : (todayCycle?.status||current.rows[0]?.status||'ACTIVE')),restoration_deadline_at:current.rows[0]?.restoration_deadline_at||null
     }:null,groups:groups.rows.map(g=>({...g,ph_quantity:Number(g.ph_quantity),successful_streak_count:Number(g.successful_streak_count)})),
     streakStarted:groups.rows.length>0,lockedDailyPhCommitment:total||null,
     history:history.rows.reverse(),cycle:current.rows[0]||null,todayCycle,
@@ -458,7 +472,8 @@ router.post('/ph-streak/commit', async (req,res,next) => {
     if(requested===total && total>0){await client.query('COMMIT');return res.json({success:true,dailyPhCommitment:total,alreadyCommitted:true,message:'Your current PH commitment is already active.'});}
 
     // Single universal rule for both zero-streak and regular users:
-    // PH commitment can ONLY be upgraded BEFORE requesting today's PH.
+    // PH commitment can ONLY be upgraded BEFORE requesting today's PH,
+    // and never after completing a streak (regular or Grace Period) today.
     const todayCycle=await client.query(`SELECT c.id,c.status,COUNT(DISTINCT cr.ph_id)::int AS requested_count
       FROM ph_streak_daily_cycles c
       LEFT JOIN ph_streak_cycle_requests cr ON cr.cycle_id=c.id
@@ -466,6 +481,15 @@ router.post('/ph-streak/commit', async (req,res,next) => {
       GROUP BY c.id LIMIT 1`,[req.auth.sub]);
     if(todayCycle.rowCount && (Number(todayCycle.rows[0].requested_count||0)>0 || ['PENDING','COMPLETED'].includes(todayCycle.rows[0].status))){
       throw fail("Today's PH has already been requested. PH commitment can only be upgraded before requesting PH.",409);
+    }
+    const completedToday=await client.query(`SELECT id FROM ph_streak_daily_cycles
+      WHERE member_id=$1::uuid
+        AND status='COMPLETED'
+        AND completed_at IS NOT NULL
+        AND (completed_at AT TIME ZONE 'Asia/Kolkata')::date=(NOW() AT TIME ZONE 'Asia/Kolkata')::date
+      LIMIT 1`,[req.auth.sub]);
+    if(completedToday.rowCount){
+      throw fail("Today's streak is already completed. PH commitment can be upgraded again at 12:00 AM IST.",409);
     }
 
     const increase=requested-total;
@@ -1952,6 +1976,16 @@ router.post('/ph-requests/request-batch', async (req,res,next)=>{
           AND (metadata->>'streakCycleStart')::timestamptz + INTERVAL '48 hours' > NOW()
         LIMIT 1 FOR UPDATE`,[req.auth.sub]);
       if(activeGracePh.rowCount) throw fail('Your previous PH is still unpaid in the grace period. Complete that PH payment to count your streak before requesting a new PH.',409);
+    }
+
+    const completedToday=await client.query(`SELECT id FROM ph_streak_daily_cycles
+      WHERE member_id=$1::uuid
+        AND status='COMPLETED'
+        AND completed_at IS NOT NULL
+        AND (completed_at AT TIME ZONE 'Asia/Kolkata')::date=(NOW() AT TIME ZONE 'Asia/Kolkata')::date
+      LIMIT 1`,[req.auth.sub]);
+    if(completedToday.rowCount){
+      throw fail("Today's streak is already completed. Your next PH cycle opens at 12:00 AM IST.",409);
     }
 
     const istCycle=await client.query(`SELECT (NOW() AT TIME ZONE 'Asia/Kolkata')::date::text AS cycle_date,
