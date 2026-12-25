@@ -42,13 +42,106 @@ const formatGraceCountdown = (deadline, nowMs) => {
   return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 };
 
+const PAIR_PALETTE = [
+  { bg: "linear-gradient(135deg,#FFE29B,#FFBA2B)", glow: "rgba(255,186,43,0.58)", tint: "rgba(255,186,43,0.13)", text: "#fde047", border: "rgba(255,186,43,0.62)" },
+  { bg: "linear-gradient(135deg,#A5F3FC,#22D3EE)", glow: "rgba(34,211,238,0.55)", tint: "rgba(34,211,238,0.12)", text: "#67e8f9", border: "rgba(34,211,238,0.60)" },
+  { bg: "linear-gradient(135deg,#A7F3D0,#34D399)", glow: "rgba(52,211,153,0.55)", tint: "rgba(52,211,153,0.12)", text: "#6ee7b7", border: "rgba(52,211,153,0.60)" },
+  { bg: "linear-gradient(135deg,#DDD6FE,#A78BFA)", glow: "rgba(167,139,250,0.55)", tint: "rgba(167,139,250,0.14)", text: "#ddd6fe", border: "rgba(167,139,250,0.60)" },
+  { bg: "linear-gradient(135deg,#FED7AA,#FB923C)", glow: "rgba(251,146,60,0.55)", tint: "rgba(251,146,60,0.13)", text: "#fdba74", border: "rgba(251,146,60,0.60)" },
+  { bg: "linear-gradient(135deg,#FECDD3,#FB7185)", glow: "rgba(251,113,133,0.55)", tint: "rgba(251,113,133,0.13)", text: "#fda4af", border: "rgba(251,113,133,0.60)" }
+];
+const pairColor = num => PAIR_PALETTE[(Math.max(1, num) - 1) % PAIR_PALETTE.length];
+const compactDateTime = v => (v ? new Date(v).toLocaleString([], { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "—");
+const cycleDateLabel = row => {
+  if (row?.gh_type === "PH_USER" && row?.metadata?.releasedAtSuccess) return `Cycle #${row.metadata.releasedAtSuccess}`;
+  if (row?.gh_type === "WORKING_INCOME" && row?.master_gh_id) return `Master ${short(row.master_gh_id)}`;
+  return "";
+};
+
+function getGhRowTags(row, nowMs) {
+  const tags = [];
+  if (row?.metadata?.requeuedAfter24h) {
+    const reason = String(row.requeued_reason || row.metadata?.requeuedReason || "").toUpperCase();
+    if (reason === "ZERO_STREAK_MIDNIGHT" || reason === "PH_GRACE_DEADLINE") {
+      tags.push({ key: "midnight", label: "UNLINKED 12 AM", cls: "midnight" });
+    } else {
+      tags.push({ key: "expired", label: "LINK EXPIRED · 24H", cls: "expired" });
+    }
+  }
+  const waited = Boolean(row?.waited_24h) || (row?.created_at && nowMs - new Date(row.created_at).getTime() >= 24 * 3600 * 1000);
+  if (waited) {
+    tags.push({ key: "wait", label: "24H WAITED", cls: "wait" });
+  }
+  if (row?.metadata?.splitPart && row?.metadata?.splitTotal) {
+    tags.push({ key: "split", label: `PART ${row.metadata.splitPart}/${row.metadata.splitTotal}`, cls: "split" });
+  }
+  return tags;
+}
+
+function groupPhRows(rows) {
+  const map = new Map();
+  for (const row of rows) {
+    const cycleKey = String(row.cycle_group_key || (row.created_at ? String(row.created_at).slice(0, 10) : "default"));
+    const key = `${row.member_id || row.user_code || "m"}:${row.is_grace_ph ? "grace" : "normal"}:${cycleKey}`;
+    if (!map.has(key)) {
+      map.set(key, {
+        key,
+        name: row.member_name || row.system_id || "PH Member",
+        uid: row.user_code || row.referral_code || row.system_id || short(row.member_id),
+        wallet: row.wallet_address || "",
+        requestedAt: row.created_at,
+        isGrace: Boolean(row.is_grace_ph),
+        graceDeadline: row.grace_deadline_at || row.ph_payment_deadline_at,
+        totalAmount: 0,
+        items: []
+      });
+    }
+    const group = map.get(key);
+    group.items.push(row);
+    group.totalAmount += Number(row.unmatched_balance || row.amount || 0);
+  }
+  return Array.from(map.values());
+}
+
+function groupGhRows(rows) {
+  const map = new Map();
+  for (const row of rows) {
+    const fallbackCycle = row.gh_type === "SYSTEM_ID"
+      ? `sys:${row.system_wallet_profile_id || row.system_id || "0"}:${String(row.created_at || "").slice(0, 16)}`
+      : row.gh_type === "WORKING_INCOME"
+        ? `wi:${row.master_gh_id || row.metadata?.memberRequestId || row.id}`
+        : `ph:${row.member_id || "0"}:${row.metadata?.releasedAtSuccess || row.metadata?.sourceCycleId || String(row.created_at || "").slice(0, 16)}`;
+    const key = String(row.cycle_group_key || fallbackCycle);
+    if (!map.has(key)) {
+      map.set(key, {
+        key,
+        name: row.system_name || row.member_name || row.system_id || "GH Receiver",
+        uid: row.system_id || row.user_code || row.referral_code || short(row.member_id),
+        wallet: row.wallet_address || "",
+        ghType: row.gh_type || "PH_USER",
+        cycleLabel: cycleDateLabel(row),
+        requestedAt: row.created_at,
+        totalAmount: 0,
+        items: []
+      });
+    }
+    const group = map.get(key);
+    group.items.push(row);
+    group.totalAmount += Number(row.unmatched_balance || row.requested_amount || 0);
+    if (row.created_at && (!group.requestedAt || new Date(row.created_at) < new Date(group.requestedAt))) {
+      group.requestedAt = row.created_at;
+    }
+  }
+  return Array.from(map.values());
+}
+
 function GracePhTag({ row, nowMs }) {
   if (!row?.is_grace_ph) return null;
   const deadline = row.grace_deadline_at || row.ph_payment_deadline_at;
   return (
     <span className="pg-ls-grace-tag" title="Grace Period PH — prioritize link assignment before 12:00 AM IST">
-      <Clock3 size={11} />
-      <span>GRACE PH · {formatGraceCountdown(deadline, nowMs)}</span>
+      <Clock3 size={10} />
+      <span>GRACE · {formatGraceCountdown(deadline, nowMs)}</span>
     </span>
   );
 }
@@ -84,8 +177,7 @@ export default function LinkSwapWorkspace() {
   const [systemGhProfiles, setSystemGhProfiles] = useState([]);
   const [systemGhProfileId, setSystemGhProfileId] = useState("");
   const [systemGhLoading, setSystemGhLoading] = useState(false);
-  const [selectedPh, setSelectedPh] = useState([]);
-  const [selectedGh, setSelectedGh] = useState([]);
+  const [pairSlots, setPairSlots] = useState([]);
   const [nowMs, setNowMs] = useState(() => Date.now());
   useEffect(() => {
     const id = window.setInterval(() => setNowMs(Date.now()), 1000);
@@ -149,8 +241,13 @@ export default function LinkSwapWorkspace() {
       setData({ phRequests: nextPh, ghRequests: nextGh, links: queues.links || [] });
       setWalletChecks(queues.walletChecks || []);
       setReconciliationQueue(queues.reconciliationQueue || []);
-      setSelectedPh(prev => prev.filter(id => nextPhIds.has(id)));
-      setSelectedGh(prev => prev.filter(id => nextGhIds.has(id)));
+      setPairSlots(prev => prev
+        .map(slot => ({
+          phId: slot.phId && nextPhIds.has(slot.phId) ? slot.phId : null,
+          ghIds: (slot.ghIds || []).filter(id => nextGhIds.has(id))
+        }))
+        .filter(slot => slot.phId || slot.ghIds.length > 0)
+      );
       setLogs(audit.events || []);
       setAutomation(automationResult.automation || { enabled: false });
     } catch (e) {
@@ -329,18 +426,79 @@ export default function LinkSwapWorkspace() {
     }
   }
 
+  const phLabelMap = useMemo(() => {
+    const map = new Map();
+    pairSlots.forEach((slot, idx) => {
+      if (slot.phId) map.set(slot.phId, { num: idx + 1, label: String(idx + 1) });
+    });
+    return map;
+  }, [pairSlots]);
+
+  const ghLabelMap = useMemo(() => {
+    const map = new Map();
+    pairSlots.forEach((slot, idx) => {
+      slot.ghIds.forEach((ghId, gIdx) => {
+        map.set(ghId, { num: idx + 1, label: `${idx + 1}${gIdx === 0 ? "a" : "b"}` });
+      });
+    });
+    return map;
+  }, [pairSlots]);
+
+  const phGroupCards = useMemo(() => groupPhRows(filteredPhByCategory), [filteredPhByCategory]);
+  const ghGroupCards = useMemo(() => groupGhRows(filteredGhByCategory), [filteredGhByCategory]);
+
+  const totalSelectedPh = useMemo(() => pairSlots.filter(s => Boolean(s.phId)).length, [pairSlots]);
+  const totalSelectedGh = useMemo(() => pairSlots.reduce((sum, s) => sum + s.ghIds.length, 0), [pairSlots]);
+
+  const togglePhPair = useCallback(id => {
+    setPairSlots(prev => {
+      const existingIdx = prev.findIndex(slot => slot.phId === id);
+      if (existingIdx >= 0) {
+        return prev.filter((_, idx) => idx !== existingIdx);
+      }
+      const openIdx = prev.findIndex(slot => !slot.phId);
+      if (openIdx >= 0) {
+        return prev.map((slot, idx) => (idx === openIdx ? { ...slot, phId: id } : slot));
+      }
+      if (prev.length >= 50) return prev;
+      return [...prev, { phId: id, ghIds: [] }];
+    });
+  }, []);
+
+  const toggleGhPair = useCallback(id => {
+    setPairSlots(prev => {
+      const existingSlotIdx = prev.findIndex(slot => slot.ghIds.includes(id));
+      if (existingSlotIdx >= 0) {
+        return prev
+          .map((slot, idx) =>
+            idx === existingSlotIdx ? { ...slot, ghIds: slot.ghIds.filter(x => x !== id) } : slot
+          )
+          .filter(slot => slot.phId || slot.ghIds.length > 0);
+      }
+      const openIdx = prev.findIndex(slot => slot.ghIds.length < 2);
+      if (openIdx >= 0) {
+        return prev.map((slot, idx) =>
+          idx === openIdx ? { ...slot, ghIds: [...slot.ghIds, id] } : slot
+        );
+      }
+      if (prev.length >= 50) return prev;
+      return [...prev, { phId: null, ghIds: [id] }];
+    });
+  }, []);
+
   async function assignSelected() {
+    if (!pairSlots.length) return;
     setBusy(true);
     setError("");
     setNotice("");
     try {
+      const pairsPayload = pairSlots.map(slot => ({ phId: slot.phId, ghIds: slot.ghIds }));
       const result = await request("/admin/link-swap/assign-batch", {
         method: "POST",
-        body: JSON.stringify({ phIds: selectedPh, ghIds: selectedGh, reason: "Manual link assignment" })
+        body: JSON.stringify({ pairs: pairsPayload, reason: "Manual link assignment" })
       });
-      setNotice(result.message || "Selected PH and GH users linked.");
-      setSelectedPh([]);
-      setSelectedGh([]);
+      setNotice(result.message || "Selected PH and GH pairs linked.");
+      setPairSlots([]);
       await load();
     } catch (e) {
       setError(e.message || "Unable to assign selected links.");
@@ -348,9 +506,6 @@ export default function LinkSwapWorkspace() {
       setBusy(false);
     }
   }
-
-  const toggleSelection = (setter, current, id) =>
-    setter(current.includes(id) ? current.filter(x => x !== id) : [...current, id]);
 
   async function createSystemGh() {
     setError("");
@@ -487,9 +642,19 @@ export default function LinkSwapWorkspace() {
     { id: "white", label: "PH User GH", count: ghCategoryCounts.white }
   ];
 
-  const splitSelection = selectedPh.length === 1 && selectedGh.length === 2;
-  const selectionBalanced = selectedPh.length > 0 && (selectedPh.length === selectedGh.length || splitSelection);
-  const selectionMismatch = selectedPh.length !== selectedGh.length && !splitSelection && (selectedPh.length > 0 || selectedGh.length > 0);
+  const isSingleOneToOne = pairSlots.length === 1 && Boolean(pairSlots[0].phId) && pairSlots[0].ghIds.length === 1;
+  const allPairsComplete = pairSlots.length > 0 && pairSlots.every(s => Boolean(s.phId) && s.ghIds.length === 2);
+  const canAssignPairs = isSingleOneToOne || allPairsComplete;
+  const firstIncompleteIdx = pairSlots.findIndex(s => !s.phId || s.ghIds.length < 2);
+  const incompleteHint = !pairSlots.length
+    ? "Tap PH box → 1, then tap 2 GH boxes → 1a & 1b. Repeat for 2 → 2a/2b, 3 → 3a/3b."
+    : canAssignPairs
+      ? (isSingleOneToOne
+          ? "1:1 match ready — tap a 2nd GH for a 20 USDT split (1a + 1b), or assign now."
+          : `${pairSlots.length} pair(s) ready · ${totalSelectedGh} split links (10 USDT each).`)
+      : !pairSlots[firstIncompleteIdx].phId
+        ? `Select a PH for #${firstIncompleteIdx + 1}`
+        : `Select ${2 - pairSlots[firstIncompleteIdx].ghIds.length} more GH for #${firstIncompleteIdx + 1}`;
 
   const modalMarkup = modal ? (
     <div
@@ -920,15 +1085,14 @@ export default function LinkSwapWorkspace() {
                   </span>
                 )}
               </div>
-              <AssignmentQueueTable rows={filteredPhByCategory} kind="ph" selected={selectedPh} nowMs={nowMs}
-                onToggle={id=>toggleSelection(setSelectedPh,selectedPh,id)}/>
+              <GroupedPhList groups={phGroupCards} labelMap={phLabelMap} onToggle={togglePhPair} nowMs={nowMs} />
             </div>
 
             <div className="pg-ls-match-card">
               <div className="pg-ls-card-title">
                 <div>
                   <h2>GH User List</h2>
-                  <p>Eligible users and system receivers</p>
+                  <p>Grouped per cycle · tap GH boxes to assign 1a, 1b · 2a, 2b…</p>
                 </div>
                 <span>{filteredGhByCategory.length} available</span>
               </div>
@@ -939,31 +1103,71 @@ export default function LinkSwapWorkspace() {
                     onClick={() => setGhTypeFilter(filter.id)}>{filter.label}<b>{filter.count}</b></button>
                 ))}
               </div>
-              <AssignmentQueueTable rows={filteredGhByCategory} kind="gh" selected={selectedGh}
-                onToggle={id=>toggleSelection(setSelectedGh,selectedGh,id)}/>
+              <GroupedGhList groups={ghGroupCards} labelMap={ghLabelMap} onToggle={toggleGhPair} nowMs={nowMs} />
             </div>
           </div>
 
           <div className="pg-ls-assign-bar">
-            <div>
-              <b>{selectedPh.length} PH</b>
-              <span>selected</span>
-              <i />
-              <b>{selectedGh.length} GH</b>
-              <span>selected</span>
-              <small>
-                Equal counts use normal pair matching. One PH + two GH allocates exactly 10 USDT to each GH.
-                {selectionMismatch ? " · Select equal counts, or exactly 1 PH + 2 GH" : ""}
-              </small>
+            <div className="pg-ls-assign-summary">
+              <div className="pg-ls-assign-counts">
+                <b>{totalSelectedPh} PH</b>
+                <span>selected</span>
+                <i />
+                <b>{totalSelectedGh} GH</b>
+                <span>selected</span>
+              </div>
+              {pairSlots.length > 0 && (
+                <div className="pg-ls-pair-chips">
+                  {pairSlots.map((slot, idx) => {
+                    const num = idx + 1;
+                    const c = pairColor(num);
+                    const done = Boolean(slot.phId) && slot.ghIds.length === 2;
+                    const ghLabels = slot.ghIds.length
+                      ? slot.ghIds.map((_, gIdx) => `${num}${gIdx === 0 ? "a" : "b"}`).join(" + ")
+                      : "no GH";
+                    return (
+                      <span
+                        key={`chip-${num}`}
+                        className="pg-ls-pair-chip"
+                        style={{
+                          background: c.tint,
+                          borderColor: c.border,
+                          color: c.text
+                        }}
+                      >
+                        <b>{slot.phId ? num : "?"}</b> → {ghLabels} {done ? "✓" : ""}
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
+              <small>{incompleteHint}</small>
             </div>
-            <button
-              type="button"
-              className="pg-ls-btn gold"
-              disabled={busy || !selectionBalanced}
-              onClick={assignSelected}
-            >
-              <Link2 size={15} /> Assign {selectionBalanced ? (splitSelection ? 2 : selectedPh.length) : 0} Link(s)
-            </button>
+            <div className="pg-ls-assign-actions">
+              {pairSlots.length > 0 && (
+                <button
+                  type="button"
+                  className="pg-ls-btn secondary"
+                  disabled={busy}
+                  onClick={() => setPairSlots([])}
+                >
+                  Clear
+                </button>
+              )}
+              <button
+                type="button"
+                className="pg-ls-btn gold"
+                disabled={busy || !canAssignPairs}
+                onClick={assignSelected}
+              >
+                <Link2 size={15} />{" "}
+                {canAssignPairs
+                  ? isSingleOneToOne
+                    ? "Assign 1 Link"
+                    : `Assign ${pairSlots.length} Pair(s) · ${totalSelectedGh} Links`
+                  : "Assign 0 Links"}
+              </button>
+            </div>
           </div>
 
           <div className="pg-ls-table-card">
@@ -1201,29 +1405,138 @@ export default function LinkSwapWorkspace() {
 }
 
 
-function AssignmentQueueTable({rows,kind,selected,onToggle,nowMs}) {
-  const isPh=kind==="ph";
-  return <div className="pg-ls-assignment-table-wrap">
-    <table className="pg-ls-assignment-table">
-      <thead><tr><th className="select-col">Select</th><th>Sr.</th><th>{isPh?"PH Sender":"GH Receiver"}</th><th>User ID</th><th>Wallet Address</th>{!isPh&&<th>GH Type</th>}<th>Requested</th><th>Available</th><th>Date / Time</th></tr></thead>
-      <tbody>{rows.map((row,index)=><tr key={row.id} className={`${selected.includes(row.id)?"is-selected":""}${isPh&&row.is_grace_ph?" pg-ls-grace-row":""}`}>
-        <td className="select-col"><input type="checkbox" aria-label={`Select ${isPh?"PH":"GH"} ${row.id}`} checked={selected.includes(row.id)} onChange={()=>onToggle(row.id)}/></td>
-        <td>{index+1}</td>
-        <td>
-          <b>{row.member_name||row.system_id||(isPh?"PH Member":"GH Receiver")}</b>
-          <small>{isPh?short(row.id):`Sys: ${short(row.id)}`}</small>
-          {isPh&&row.is_grace_ph&&<GracePhTag row={row} nowMs={nowMs} />}
-          {!isPh&&row.master_gh_id&&row.master_gh_id!==row.id&&<small>Master: {short(row.master_gh_id)}</small>}
-        </td>
-        <td>{row.system_id||row.user_code||row.referral_code||short(row.member_id)}</td>
-        <td className="wallet-col">{row.wallet_address||"Wallet not registered"}</td>
-        {!isPh&&<td><GHTypeBadge type={row.gh_type}/>{row.metadata?.splitPart&&<small className="pg-ls-gh-wait-tag">MASTER {short(row.master_gh_id||row.metadata.memberRequestId)} · PART {row.metadata.splitPart}/2</small>}{row.metadata?.requeuedAfter24h&&<small className="pg-ls-gh-wait-tag">24H WAIT</small>}</td>}
-        <td className="amount">{money(isPh?row.amount:row.requested_amount)}</td>
-        <td className="amount">{money(row.unmatched_balance)}</td>
-        <td>{dateOnly(row.created_at)}<small>{time(row.created_at)}</small></td>
-      </tr>)}{!rows.length&&<tr><td colSpan={isPh?8:9} className="pg-ls-assignment-empty">No eligible {isPh?"PH senders":"GH receivers"} found.</td></tr>}</tbody>
-    </table>
-  </div>;
+function PairBoxButton({ assignment, ariaLabel, onClick }) {
+  const active = Boolean(assignment);
+  const c = active ? pairColor(assignment.num) : null;
+  return (
+    <button
+      type="button"
+      aria-label={ariaLabel}
+      aria-pressed={active}
+      className={`pg-ls-pair-box ${active ? "is-assigned" : ""}`}
+      style={active ? { background: c.bg, boxShadow: `0 0 12px ${c.glow}`, borderColor: "transparent" } : undefined}
+      onClick={onClick}
+    >
+      {active ? assignment.label : ""}
+    </button>
+  );
+}
+
+function GroupedPhList({ groups, labelMap, onToggle, nowMs }) {
+  if (!groups.length) {
+    return <div className="pg-ls-group-empty">No eligible PH senders found.</div>;
+  }
+  return (
+    <div className="pg-ls-group-scroll">
+      {groups.map(group => (
+        <div key={group.key} className={`pg-ls-group-card ${group.isGrace ? "is-grace" : ""}`}>
+          <div className="pg-ls-group-head">
+            <div className="pg-ls-group-identity">
+              <b>{group.name}</b>
+              <span className="pg-ls-group-uid">{group.uid}</span>
+              {group.isGrace && <span className="pg-ls-group-pill grace">GRACE</span>}
+            </div>
+            <span className="pg-ls-group-wallet" title={group.wallet || "Wallet not registered"}>
+              {group.wallet || "Wallet not registered"}
+            </span>
+            <div className="pg-ls-group-meta">
+              <span>{compactDateTime(group.requestedAt)}</span>
+              <b>{group.items.length} PH · {money(group.totalAmount)}</b>
+            </div>
+          </div>
+          <div className="pg-ls-group-rows">
+            {group.items.map((row, idx) => {
+              const assignment = labelMap.get(row.id) || null;
+              const c = assignment ? pairColor(assignment.num) : null;
+              return (
+                <div
+                  key={row.id}
+                  className={`pg-ls-group-row ${row.is_grace_ph ? "is-grace-row" : ""} ${assignment ? "is-paired" : ""}`}
+                  style={assignment ? { background: c.tint, boxShadow: `inset 3px 0 0 ${c.text}` } : undefined}
+                >
+                  <PairBoxButton
+                    assignment={assignment}
+                    ariaLabel={`Select PH ${row.id}`}
+                    onClick={() => onToggle(row.id)}
+                  />
+                  <span className="pg-ls-group-sr">{idx + 1}</span>
+                  <div className="pg-ls-group-id">
+                    <b className="pg-ls-item-code">{row.id}</b>
+                    {row.is_grace_ph && <GracePhTag row={row} nowMs={nowMs} />}
+                  </div>
+                  <strong className="pg-ls-group-amt">{money(row.unmatched_balance)}</strong>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function GroupedGhList({ groups, labelMap, onToggle, nowMs }) {
+  if (!groups.length) {
+    return <div className="pg-ls-group-empty">No eligible GH receivers found.</div>;
+  }
+  return (
+    <div className="pg-ls-group-scroll">
+      {groups.map(group => {
+        const typeCls = group.ghType === "WORKING_INCOME" ? "is-working" : group.ghType === "SYSTEM_ID" ? "is-system" : "is-normal";
+        const typeLabel = group.ghType === "WORKING_INCOME" ? "WORKING GH" : group.ghType === "SYSTEM_ID" ? "SYSTEM GH" : "NORMAL GH";
+        return (
+          <div key={group.key} className={`pg-ls-group-card ${typeCls}`}>
+            <div className="pg-ls-group-head">
+              <div className="pg-ls-group-identity">
+                <b>{group.name}</b>
+                <span className="pg-ls-group-uid">{group.uid}</span>
+                <span className={`pg-ls-group-pill ${typeCls}`}>{typeLabel}</span>
+                {group.cycleLabel && <span className="pg-ls-group-cycle">{group.cycleLabel}</span>}
+              </div>
+              <span className="pg-ls-group-wallet" title={group.wallet || "Wallet not registered"}>
+                {group.wallet || "Wallet not registered"}
+              </span>
+              <div className="pg-ls-group-meta">
+                <span>{compactDateTime(group.requestedAt)}</span>
+                <b>{group.items.length} GH · {money(group.totalAmount)}</b>
+              </div>
+            </div>
+            <div className="pg-ls-group-rows">
+              {group.items.map((row, idx) => {
+                const assignment = labelMap.get(row.id) || null;
+                const c = assignment ? pairColor(assignment.num) : null;
+                const tags = getGhRowTags(row, nowMs);
+                return (
+                  <div
+                    key={row.id}
+                    className={`pg-ls-group-row ${assignment ? "is-paired" : ""}`}
+                    style={assignment ? { background: c.tint, boxShadow: `inset 3px 0 0 ${c.text}` } : undefined}
+                  >
+                    <PairBoxButton
+                      assignment={assignment}
+                      ariaLabel={`Select GH ${row.id}`}
+                      onClick={() => onToggle(row.id)}
+                    />
+                    <span className="pg-ls-group-sr">{idx + 1}</span>
+                    <div className="pg-ls-group-id">
+                      <b className="pg-ls-item-code is-gh-white">{row.id}</b>
+                      {row.master_gh_id && row.master_gh_id !== row.id && (
+                        <small className="pg-ls-master-sub">Master: {row.master_gh_id}</small>
+                      )}
+                      {tags.map(t => (
+                        <span key={t.key} className={`pg-ls-row-tag ${t.cls}`}>{t.label}</span>
+                      ))}
+                    </div>
+                    <strong className="pg-ls-group-amt">{money(row.unmatched_balance)}</strong>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
 }
 
 function Kpi({ icon: Icon, label, value, sub, warn }) {

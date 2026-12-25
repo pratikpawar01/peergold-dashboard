@@ -90,6 +90,10 @@ async function getQueues({ phLimit = 50, ghLimit = 50 } = {}) {
     pool.query(
       `SELECT p.id,p.member_id,p.member_name,p.amount,p.unmatched_balance,p.status,p.address,p.created_at,
               p.ph_payment_deadline_at,
+              COALESCE(
+                NULLIF(p.metadata->>'streakCycleStart',''),
+                TO_CHAR(p.created_at AT TIME ZONE 'Asia/Kolkata','YYYY-MM-DD')
+              ) AS cycle_group_key,
               (
                 COALESCE(p.metadata->>'gracePeriodRequest','false') = 'true'
                 OR (
@@ -114,8 +118,18 @@ async function getQueues({ phLimit = 50, ghLimit = 50 } = {}) {
        ORDER BY is_grace_ph DESC, grace_deadline_at ASC NULLS LAST, p.created_at DESC LIMIT $1`, [Math.min(Math.max(Number(phLimit) || 50, 1), 200)]
     ),
     pool.query(
-      `SELECT g.id,g.member_id,g.member_name,g.requested_amount,g.unmatched_balance,GREATEST(g.priority,CASE WHEN g.created_at<=NOW()-INTERVAL '24 hours' THEN 20000 ELSE 0 END) AS priority,g.status,g.created_at,
+      `SELECT g.id,g.member_id,
+              COALESCE(NULLIF(sw.full_name,''),NULLIF(m.full_name,''),g.member_name) AS member_name,
+              NULLIF(sw.full_name,'') AS system_name,
+              g.requested_amount,g.unmatched_balance,GREATEST(g.priority,CASE WHEN g.created_at<=NOW()-INTERVAL '24 hours' THEN 20000 ELSE 0 END) AS priority,g.status,g.created_at,
               g.gh_type,g.eligible_at,g.system_wallet_profile_id,g.metadata,
+              (g.created_at <= NOW() - INTERVAL '24 hours') AS waited_24h,
+              COALESCE(NULLIF(g.metadata->>'requeuedReason',''), req_log.expiry_type) AS requeued_reason,
+              CASE
+                WHEN g.gh_type = 'SYSTEM_ID' THEN CONCAT('sys:',COALESCE(g.system_wallet_profile_id::text,g.system_id,'0'),':',TO_CHAR(g.created_at AT TIME ZONE 'Asia/Kolkata','YYYY-MM-DD HH24:MI'))
+                WHEN g.gh_type = 'WORKING_INCOME' THEN CONCAT('wi:',COALESCE(NULLIF(g.metadata->>'masterGhId',''),NULLIF(g.metadata->>'memberRequestId',''),g.id))
+                ELSE CONCAT('ph:',COALESCE(g.member_id::text,'0'),':',COALESCE(NULLIF(g.metadata->>'releasedAtSuccess',''),NULLIF(g.metadata->>'sourceCycleId',''),TO_CHAR(g.created_at AT TIME ZONE 'Asia/Kolkata','YYYY-MM-DD HH24:MI')))
+              END AS cycle_group_key,
               COALESCE(NULLIF(g.metadata->>'masterGhId',''),NULLIF(g.metadata->>'memberRequestId',''),g.id) AS master_gh_id,
               COALESCE(NULLIF(m.user_code,''),NULLIF(m.referral_code,''),NULLIF(sw.public_uid,''),g.system_id) AS system_id,
               COALESCE(NULLIF(m.verified_wallet_address,''),NULLIF(g.wallet_address,''),NULLIF(m.wallet_address,''),sw.wallet_address,'') AS wallet_address,
@@ -123,13 +137,21 @@ async function getQueues({ phLimit = 50, ghLimit = 50 } = {}) {
        FROM gh_requests g
        LEFT JOIN members m ON m.id=g.member_id
        LEFT JOIN system_wallet_profiles sw ON sw.id=g.system_wallet_profile_id
+       LEFT JOIN LATERAL (
+         SELECT a.details->>'expiryType' AS expiry_type
+         FROM link_swap_logs a
+         WHERE a.action = 'LINK_EXPIRED_REQUEUED'
+           AND a.details->>'ghId' = g.id
+         ORDER BY a.created_at DESC, a.id DESC
+         LIMIT 1
+       ) req_log ON (COALESCE(g.metadata->>'requeuedAfter24h','false') = 'true' AND NULLIF(g.metadata->>'requeuedReason','') IS NULL)
        WHERE g.status='OPEN' AND g.eligible_at <= NOW() AND g.unmatched_balance > 0
        ORDER BY GREATEST(g.priority,CASE WHEN g.created_at<=NOW()-INTERVAL '24 hours' THEN 20000 ELSE 0 END) DESC,g.created_at ASC,g.id ASC LIMIT $1`, [Math.min(Math.max(Number(ghLimit) || 50, 1), 200)]
     ),
     pool.query(
       `SELECT l.id,l.ph_id,l.gh_id,l.sender_id,l.receiver_id,l.system_wallet_profile_id,l.amount,l.status,l.expires_at,l.created_at,
               l.slip_url,p.payment_sent_at AS ph_completed_at,p.created_at AS ph_requested_at,p.status AS ph_status,
-              sp.member_name AS sender_name,COALESCE(NULLIF(gp.member_name,''), 'System ID: '||COALESCE(NULLIF(sw.public_uid,''),sw.system_id)) AS receiver_name,
+              sp.member_name AS sender_name,COALESCE(NULLIF(sw.full_name,''),NULLIF(gm.full_name,''),NULLIF(gp.member_name,''), 'System ID: '||COALESCE(NULLIF(sw.public_uid,''),sw.system_id)) AS receiver_name,
               COALESCE(NULLIF(gp.metadata->>'masterGhId',''),NULLIF(gp.metadata->>'memberRequestId',''),gp.id) AS master_gh_id,
               gp.gh_type,COALESCE(NULLIF(gm.user_code,''),NULLIF(gm.referral_code,''),NULLIF(sw.public_uid,''),gp.system_id) AS system_id,COALESCE(NULLIF(gm.verified_wallet_address,''),NULLIF(gp.wallet_address,''),NULLIF(gm.wallet_address,''),sw.wallet_address,'') AS wallet_address
        FROM help_links l
@@ -491,6 +513,11 @@ async function sweepExpiredLinks({ limit = 100, adminEmail = 'system' } = {}) {
         }
       }
 
+      const zeroStreakExpiry = Boolean(link.is_zero_streak_no_grace || isZeroStreakPh(ph));
+      const expiryReasonTag = parentDeadlinePassed
+        ? (zeroStreakExpiry ? 'ZERO_STREAK_MIDNIGHT' : 'PH_GRACE_DEADLINE')
+        : 'GH_ASSIGNMENT_24H';
+
       if (gh && !['COMPLETED','CANCELLED'].includes(String(gh.status || '').toUpperCase())) {
         const reopened = await client.query(
           `UPDATE gh_requests
@@ -500,11 +527,12 @@ async function sweepExpiredLinks({ limit = 100, adminEmail = 'system' } = {}) {
                metadata=metadata || jsonb_build_object(
                  'requeuedAfter24h',true,
                  'requeuedAt',NOW(),
-                 'requeuedFromLinkId',$3::text
+                 'requeuedFromLinkId',$3::text,
+                 'requeuedReason',$4::text
                )
            WHERE id=$2 AND status NOT IN ('COMPLETED','CANCELLED')
            RETURNING id`,
-          [link.amount, link.gh_id, String(link.id)]
+          [link.amount, link.gh_id, String(link.id), expiryReasonTag]
         );
         if (reopened.rowCount) ghRequeued++;
       }
@@ -526,12 +554,11 @@ async function sweepExpiredLinks({ limit = 100, adminEmail = 'system' } = {}) {
       // after midnight PH expiry (matched PIN burns & GH re-queues). Streak 1+
       // accounts stay active too so they can open the Restore Streak window and
       // pay the restore fee (or reset to 0 automatically after 24 hours).
-      const zeroStreakExpiry = Boolean(link.is_zero_streak_no_grace || isZeroStreakPh(ph));
       const shouldBlockSender = false;
       await audit(client, adminEmail, 'LINK_EXPIRED_REQUEUED', link.id, {
         phId: link.ph_id, ghId: link.gh_id, amount: link.amount,
         senderBlocked: shouldBlockSender, parentDeadlineExpired: parentDeadlinePassed,
-        expiryType: parentDeadlinePassed ? (zeroStreakExpiry ? 'ZERO_STREAK_MIDNIGHT' : 'PH_GRACE_DEADLINE') : 'GH_ASSIGNMENT_24H'
+        expiryType: expiryReasonTag
       });
       processed++;
       if (parentDeadlinePassed) phExpired++;
@@ -650,26 +677,81 @@ async function sweepExpiredLinks({ limit = 100, adminEmail = 'system' } = {}) {
   return result;
 }
 
-async function assignBatch({ phIds, ghIds, adminEmail, reason = '' }) {
-  const splitSinglePh = Array.isArray(phIds) && phIds.length === 1 && Array.isArray(ghIds) && ghIds.length === 2;
-  const legacyBatch = Array.isArray(phIds) && Array.isArray(ghIds) && phIds.length >= 1 && phIds.length === ghIds.length;
-  if ((!splitSinglePh && !legacyBatch) || phIds.length > 100 || ghIds.length > 100) {
-    throw Object.assign(new Error('Select equal PH/GH counts for normal batch assignment, or select exactly 1 PH and 2 GH requests to split a 20 USDT PH into two 10 USDT links.'), { status: 400 });
+async function assignBatch({ phIds, ghIds, pairs: explicitPairs, adminEmail, reason = '' }) {
+  const hasExplicitPairs = Array.isArray(explicitPairs) && explicitPairs.length > 0;
+  let normalizedPhIds = [];
+  let normalizedGhIds = [];
+  let plannedPairs = [];
+  let isSplitMode = false;
+
+  if (hasExplicitPairs) {
+    if (explicitPairs.length > 50) {
+      throw Object.assign(new Error('Assign at most 50 PH pairs at a time.'), { status: 400 });
+    }
+    const seenPh = new Set();
+    const seenGh = new Set();
+    for (const entry of explicitPairs) {
+      const phId = requiredId(entry?.phId, 'PH request');
+      const ghList = Array.isArray(entry?.ghIds) ? entry.ghIds.map(v => requiredId(v, 'GH request')) : [];
+      if (ghList.length !== 1 && ghList.length !== 2) {
+        throw Object.assign(new Error(`Each PH pair must have exactly 2 GH slots (1a & 1b) or 1 GH for a single match.`), { status: 400 });
+      }
+      if (seenPh.has(phId)) throw Object.assign(new Error('Duplicate PH selection is not allowed.'), { status: 400 });
+      seenPh.add(phId);
+      normalizedPhIds.push(phId);
+      const splitForThisPh = ghList.length === 2;
+      if (splitForThisPh) isSplitMode = true;
+      for (const ghId of ghList) {
+        if (seenGh.has(ghId)) throw Object.assign(new Error('Duplicate GH selection is not allowed.'), { status: 400 });
+        seenGh.add(ghId);
+        normalizedGhIds.push(ghId);
+        plannedPairs.push({ phId, ghId, splitAmount: splitForThisPh ? 10 : null });
+      }
+    }
+  } else {
+    const splitSinglePh = Array.isArray(phIds) && phIds.length === 1 && Array.isArray(ghIds) && ghIds.length === 2;
+    const legacyBatch = Array.isArray(phIds) && Array.isArray(ghIds) && phIds.length >= 1 && phIds.length === ghIds.length;
+    if ((!splitSinglePh && !legacyBatch) || phIds.length > 100 || ghIds.length > 100) {
+      throw Object.assign(new Error('Select equal PH/GH counts, or pair each PH with 2 GH slots (1 → 1a/1b, 2 → 2a/2b).'), { status: 400 });
+    }
+    normalizedPhIds = phIds.map(v => requiredId(v, 'PH request'));
+    normalizedGhIds = ghIds.map(v => requiredId(v, 'GH request'));
+    if (new Set(normalizedPhIds).size !== normalizedPhIds.length || new Set(normalizedGhIds).size !== normalizedGhIds.length) {
+      throw Object.assign(new Error('Duplicate selections are not allowed.'), { status: 400 });
+    }
+    isSplitMode = splitSinglePh;
+    plannedPairs = splitSinglePh
+      ? normalizedGhIds.map(ghId => ({ phId: normalizedPhIds[0], ghId, splitAmount: 10 }))
+      : normalizedPhIds.map((phId, i) => ({ phId, ghId: normalizedGhIds[i], splitAmount: null }));
   }
+
   const cleanReason = String(reason || '').trim().slice(0,500) || 'Manual link assignment';
-  const uniquePh = [...new Set(phIds.map(v => requiredId(v, 'PH request')) )];
-  const uniqueGh = [...new Set(ghIds.map(v => requiredId(v, 'GH request')) )];
-  if (uniquePh.length !== phIds.length || uniqueGh.length !== ghIds.length) throw Object.assign(new Error('Duplicate selections are not allowed.'), { status: 400 });
+  const uniquePh = [...new Set(normalizedPhIds)];
+  const uniqueGh = [...new Set(normalizedGhIds)];
   const out = await withTransaction(async client => {
     const phRows = await client.query('SELECT * FROM ph_requests WHERE id=ANY($1::text[]) ORDER BY id FOR UPDATE', [uniquePh]);
     const ghRows = await client.query('SELECT * FROM gh_requests WHERE id=ANY($1::text[]) ORDER BY id FOR UPDATE', [uniqueGh]);
     if (phRows.rowCount !== uniquePh.length || ghRows.rowCount !== uniqueGh.length) throw Object.assign(new Error('One or more selected requests could not be found.'), { status: 404 });
     const phMap = new Map(phRows.rows.map(r => [r.id,r]));
     const ghMap = new Map(ghRows.rows.map(r => [r.id,r]));
-    const pairs = splitSinglePh ? uniqueGh.map(ghId => ({phId:uniquePh[0],ghId,splitAmount:10})) : uniquePh.map((phId,i)=>({phId,ghId:uniqueGh[i],splitAmount:null}));
-    if (splitSinglePh && Number(phMap.get(uniquePh[0]).unmatched_balance) < 20) throw Object.assign(new Error('The selected PH must have at least 20 USDT unmatched to use the two-GH split.'), { status: 409 });
+
+    // Ensure every split PH (2 GH slots) starts with at least 20 USDT unmatched.
+    const splitCountByPh = new Map();
+    for (const p of plannedPairs) {
+      if (p.splitAmount === 10) splitCountByPh.set(p.phId, (splitCountByPh.get(p.phId) || 0) + 1);
+    }
+    for (const [phId, slots] of splitCountByPh.entries()) {
+      const ph = phMap.get(phId);
+      if (Number(ph.unmatched_balance) < slots * 10) {
+        throw Object.assign(new Error(`PH request ${phId} must have at least ${slots * 10} USDT unmatched for a ${slots}-GH split.`), { status: 409 });
+      }
+    }
+    for (const phId of uniquePh) {
+      await assertPhBatchNotReserved(client, phMap.get(phId));
+    }
+
     const created = [];
-    for (const pair of pairs) {
+    for (const pair of plannedPairs) {
       const ph=phMap.get(pair.phId), gh=ghMap.get(pair.ghId);
       assertStreakMaintenanceOpen(ph);
       const phBalance = Number(ph.unmatched_balance);
@@ -687,9 +769,6 @@ async function assignBatch({ phIds, ghIds, adminEmail, reason = '' }) {
         const senderWallet=members.rows.find(m=>m.id===ph.member_id)?.wallet_address||'';
         const receiverWallet=members.rows.find(m=>m.id===gh.member_id)?.wallet_address||'';
         if(senderWallet && senderWallet===receiverWallet) throw Object.assign(new Error('A member cannot be matched to the same verified wallet, even through another PEERGOLD ID.'),{status:409});
-        const cycleKey=String(ph.metadata?.streakCycleStart||ph.created_at||ph.id);
-        const excluded=await client.query("SELECT 1 FROM gh_assignment_exclusions WHERE gh_id=$1 AND ph_member_id=$2 AND ph_cycle_key=$3 LIMIT 1",[gh.id,ph.member_id,cycleKey]);
-        if(excluded.rowCount) throw Object.assign(new Error('This GH request cannot be reassigned to the same member in the same failed PH cycle.'),{status:409});
       } else {
         if(!gh.system_wallet_profile_id) throw Object.assign(new Error('System GH wallet is missing.'),{status:409});
         const sw=await client.query('SELECT id,LOWER(wallet_address) AS wallet_address FROM system_wallet_profiles WHERE id=$1 AND active=TRUE FOR UPDATE',[gh.system_wallet_profile_id]);
@@ -701,7 +780,7 @@ async function assignBatch({ phIds, ghIds, adminEmail, reason = '' }) {
       const anyExcluded=await client.query("SELECT 1 FROM gh_assignment_exclusions WHERE gh_id=$1 AND ph_member_id=$2 AND ph_cycle_key=$3 LIMIT 1",[gh.id,ph.member_id,cycleKey]);
       if(anyExcluded.rowCount) throw Object.assign(new Error('This GH request cannot be reassigned to the same member in the same failed PH cycle.'),{status:409});
       await client.query('UPDATE ph_requests SET unmatched_balance=GREATEST(0,unmatched_balance-$1::numeric) WHERE id=$2',[matchAmountSql,ph.id]);
-      await client.query("UPDATE gh_requests SET unmatched_balance=GREATEST(0,unmatched_balance-$1::numeric),priority=0,metadata=metadata || jsonb_build_object('requeuedAfter24h',false),status=CASE WHEN unmatched_balance-$1::numeric<=0 THEN 'MATCHED' ELSE 'OPEN' END WHERE id=$2",[matchAmountSql,gh.id]);
+      await client.query("UPDATE gh_requests SET unmatched_balance=GREATEST(0,unmatched_balance-$1::numeric),priority=0,metadata=(metadata || jsonb_build_object('requeuedAfter24h',false)) - 'requeuedReason',status=CASE WHEN unmatched_balance-$1::numeric<=0 THEN 'MATCHED' ELSE 'OPEN' END WHERE id=$2",[matchAmountSql,gh.id]);
       await refreshPhStatus(client,ph.id);
       const link=await client.query(`INSERT INTO help_links(ph_id,gh_id,sender_id,receiver_id,system_wallet_profile_id,amount,status,expires_at)
         VALUES($1,$2,$3,$4,$5,$6::numeric,'PENDING',NOW()+INTERVAL '24 hours') RETURNING *`,
@@ -713,13 +792,13 @@ async function assignBatch({ phIds, ghIds, adminEmail, reason = '' }) {
            ph_payment_deadline_at=COALESCE(ph_payment_deadline_at,$2::timestamptz),status='Awaiting PH Payment'
            WHERE id=$1 AND payment_sent_at IS NULL AND expired_at IS NULL`,[ph.id,paymentDeadline]);
        }
-      await audit(client,adminEmail,splitSinglePh?'LINK_SPLIT_ASSIGN':'LINK_BATCH_ASSIGN',link.rows[0].id,{phId:ph.id,ghId:gh.id,amount:matchAmountSql,ghType:gh.gh_type||'PH_USER',splitSinglePh,reason:cleanReason});
+      await audit(client,adminEmail,pair.splitAmount===10?'LINK_SPLIT_ASSIGN':'LINK_BATCH_ASSIGN',link.rows[0].id,{phId:ph.id,ghId:gh.id,amount:matchAmountSql,ghType:gh.gh_type||'PH_USER',multiSplit:hasExplicitPairs,splitSinglePh:pair.splitAmount===10,reason:cleanReason});
       created.push(link.rows[0]);
       ph.unmatched_balance = Math.max(0, phBalance-matchAmount);
       gh.unmatched_balance = Math.max(0, ghBalance-matchAmount);
     }
     const totalAmount = created.reduce((sum, link) => sum + Number(link.amount || 0), 0);
-    return {success:true,links:created,assignedCount:created.length,totalAmount:Number(totalAmount.toFixed(6)),split:splitSinglePh};
+    return {success:true,links:created,assignedCount:created.length,totalAmount:Number(totalAmount.toFixed(6)),split:isSplitMode,pairCount:uniquePh.length};
   });
   await flushQueueSafely({ limit: 15 });
   return out;
