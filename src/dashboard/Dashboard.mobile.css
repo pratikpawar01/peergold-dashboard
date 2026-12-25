@@ -1204,6 +1204,7 @@ html body button.pg-streak-info-btn:not(#_) {
   }
   .pg-shell.pg-shell .pg-streak-seven-track.is-compact .pg-streak-day {
     padding: 4px 1px !important;
+    border-width: 1px !important;
     border-radius: 7px !important;
     gap: 1px !important;
   }
@@ -1215,11 +1216,12 @@ html body button.pg-streak-info-btn:not(#_) {
     font-size: 0.56rem !important;
   }
   .pg-shell.pg-shell .pg-streak-seven-track.is-compact .pg-streak-day small {
-    font-size: 0.45rem !important;
+    font-size: 0.5rem !important;
   }
   .pg-shell.pg-shell .pg-streak-arc-panel {
     display: grid !important;
     place-items: center !important;
+    padding: 4px 2px !important;
   }
   .pg-shell.pg-shell .pg-streak-arc-square {
     width: clamp(114px, 33vw, 138px) !important;

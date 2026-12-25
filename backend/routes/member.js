@@ -332,9 +332,14 @@ router.get('/ph-streak', async (req,res,next) => {
       COALESCE(
         (SELECT MIN((p.metadata->>'streakCycleStart')::timestamptz + INTERVAL '24 hours')
          FROM ph_requests p WHERE p.member_id=$1::uuid AND p.payment_sent_at IS NULL AND p.expired_at IS NULL
+           AND p.status <> 'EXPIRED'
            AND p.metadata->>'memberSubmitted'='true' AND p.metadata->>'streakCycleStart' IS NOT NULL
            AND COALESCE(p.metadata->>'zeroStreakNoGrace','false') <> 'true'
-           AND (p.metadata->>'streakCycleStart')::timestamptz + INTERVAL '48 hours' > NOW()),
+           AND (p.metadata->>'streakCycleStart')::timestamptz + INTERVAL '48 hours' > NOW()
+           AND (
+             COALESCE((SELECT overall_successful_streak_count FROM ph_streak_member_state WHERE member_id=$1::uuid), 0) > 0
+             OR EXISTS(SELECT 1 FROM ph_requests p2 WHERE p2.member_id=$1::uuid AND p2.payment_sent_at IS NOT NULL)
+           )),
         (SELECT MIN(((c.cycle_date + 1)::timestamp) AT TIME ZONE 'Asia/Kolkata')
          FROM ph_streak_daily_cycles c WHERE c.member_id=$1::uuid AND c.status='PENDING'
            AND c.cycle_date < (NOW() AT TIME ZONE 'Asia/Kolkata')::date
@@ -347,9 +352,14 @@ router.get('/ph-streak', async (req,res,next) => {
       COALESCE(
         (SELECT MIN((p.metadata->>'streakCycleStart')::timestamptz + INTERVAL '48 hours')
          FROM ph_requests p WHERE p.member_id=$1::uuid AND p.payment_sent_at IS NULL AND p.expired_at IS NULL
+           AND p.status <> 'EXPIRED'
            AND p.metadata->>'memberSubmitted'='true' AND p.metadata->>'streakCycleStart' IS NOT NULL
            AND COALESCE(p.metadata->>'zeroStreakNoGrace','false') <> 'true'
-           AND (p.metadata->>'streakCycleStart')::timestamptz + INTERVAL '48 hours' > NOW()),
+           AND (p.metadata->>'streakCycleStart')::timestamptz + INTERVAL '48 hours' > NOW()
+           AND (
+             COALESCE((SELECT overall_successful_streak_count FROM ph_streak_member_state WHERE member_id=$1::uuid), 0) > 0
+             OR EXISTS(SELECT 1 FROM ph_requests p2 WHERE p2.member_id=$1::uuid AND p2.payment_sent_at IS NOT NULL)
+           )),
         (SELECT MIN(((c.cycle_date + 2)::timestamp) AT TIME ZONE 'Asia/Kolkata')
          FROM ph_streak_daily_cycles c WHERE c.member_id=$1::uuid AND c.status='PENDING'
            AND c.cycle_date < (NOW() AT TIME ZONE 'Asia/Kolkata')::date
@@ -1002,7 +1012,11 @@ router.get('/activity', async (req, res, next) => {
               CASE WHEN p.metadata->>'zeroStreakNoGrace' = 'true' THEN INTERVAL '24 hours' ELSE INTERVAL '48 hours' END <= NOW()))
       ) AS due`, [memberId]);
     if (needsExpirySweep.rows[0]?.due) {
-      await sweepExpiredLinks({ limit: 500, adminEmail: 'member-activity-expiry' });
+      try {
+        await sweepExpiredLinks({ limit: 500, adminEmail: 'member-activity-expiry' });
+      } catch (sweepError) {
+        console.error('[member/activity] sweepExpiredLinks failed:', sweepError?.message || sweepError);
+      }
     }
     // Legacy PH-linked Day 8 / Day 16 records remain historical; new PH streaks
     // create one 12–24h GH entitlement after the full committed PH count is verified.
@@ -1823,13 +1837,17 @@ router.post('/ph-requests/request-batch', async (req,res,next)=>{
       WHERE member_id=$1::uuid AND post_completion_upgrade_pending=TRUE AND restored_at IS NULL
         AND post_completion_upgrade_grace_deadline_at>NOW() LIMIT 1 FOR UPDATE`,[req.auth.sub]);
     if(pendingUpgrade.rowCount) throw fail('Your additional PH is still pending. Complete its payment before requesting the next daily PH cycle.',409);
-    const activeGracePh=await client.query(`SELECT id FROM ph_requests
-      WHERE member_id=$1::uuid AND payment_sent_at IS NULL AND expired_at IS NULL
-        AND metadata->>'memberSubmitted'='true' AND metadata->>'streakCycleStart' IS NOT NULL
-        AND (metadata->>'streakCycleStart')::timestamptz + INTERVAL '24 hours' <= NOW()
-        AND (metadata->>'streakCycleStart')::timestamptz + INTERVAL '48 hours' > NOW()
-      LIMIT 1 FOR UPDATE`,[req.auth.sub]);
-    if(activeGracePh.rowCount) throw fail('Your previous PH is still unpaid in the grace period. Complete that PH payment to count your streak before requesting a new PH.',409);
+    if (!isZeroStreakUser) {
+      const activeGracePh=await client.query(`SELECT id FROM ph_requests
+        WHERE member_id=$1::uuid AND payment_sent_at IS NULL AND expired_at IS NULL
+          AND status <> 'EXPIRED'
+          AND metadata->>'memberSubmitted'='true' AND metadata->>'streakCycleStart' IS NOT NULL
+          AND COALESCE(metadata->>'zeroStreakNoGrace','false') <> 'true'
+          AND (metadata->>'streakCycleStart')::timestamptz + INTERVAL '24 hours' <= NOW()
+          AND (metadata->>'streakCycleStart')::timestamptz + INTERVAL '48 hours' > NOW()
+        LIMIT 1 FOR UPDATE`,[req.auth.sub]);
+      if(activeGracePh.rowCount) throw fail('Your previous PH is still unpaid in the grace period. Complete that PH payment to count your streak before requesting a new PH.',409);
+    }
 
     const istCycle=await client.query(`SELECT (NOW() AT TIME ZONE 'Asia/Kolkata')::date::text AS cycle_date,
       (date_trunc('day',NOW() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata') AS cycle_start`);

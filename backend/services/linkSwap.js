@@ -504,17 +504,12 @@ async function sweepExpiredLinks({ limit = 100, adminEmail = 'system' } = {}) {
         `UPDATE help_links SET status='EXPIRED',updated_at=NOW()
          WHERE id=$1 AND status IN ('PENDING','SLIP_UPLOADED')`, [link.id]
       );
-      // A missed GH assignment window alone does not penalize the PH sender.
-      // Zero-streak accounts also stay active after midnight PH expiry (PIN is
-      // burned & GH re-queued). Only Streak 1+ grace expiry blocks the sender.
+      // Never block member accounts on PH expiry. Zero-streak accounts stay active
+      // after midnight PH expiry (matched PIN burns & GH re-queues). Streak 1+
+      // accounts stay active too so they can open the Restore Streak window and
+      // pay the restore fee (or reset to 0 automatically after 24 hours).
       const zeroStreakExpiry = Boolean(link.is_zero_streak_no_grace || isZeroStreakPh(ph));
-      const shouldBlockSender = parentDeadlinePassed && !zeroStreakExpiry;
-      if (shouldBlockSender) {
-        await client.query(
-          "UPDATE members SET status='blocked',updated_at=NOW() WHERE id=$1 AND status='active'",
-          [link.sender_id]
-        );
-      }
+      const shouldBlockSender = false;
       await audit(client, adminEmail, 'LINK_EXPIRED_REQUEUED', link.id, {
         phId: link.ph_id, ghId: link.gh_id, amount: link.amount,
         senderBlocked: shouldBlockSender, parentDeadlineExpired: parentDeadlinePassed,
@@ -609,8 +604,8 @@ async function sweepExpiredLinks({ limit = 100, adminEmail = 'system' } = {}) {
         );
         await client.query(
           `INSERT INTO pin_wallet_ledger(pin_id,member_id,event_type,reference_id)
-           SELECT $1,$2,'BURNED',$3
-           WHERE NOT EXISTS (SELECT 1 FROM pin_wallet_ledger WHERE pin_id=$1 AND event_type='BURNED')`,
+           SELECT $1::varchar(80),$2::uuid,'BURNED',$3::varchar(80)
+           WHERE NOT EXISTS (SELECT 1 FROM pin_wallet_ledger WHERE pin_id=$1::varchar(80) AND event_type='BURNED')`,
           [pinId, ph.member_id, ph.id]
         );
       }

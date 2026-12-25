@@ -99,8 +99,11 @@ const StreakArcBadge = ({ count = 0, variant = "gold", onClick }) => {
   const uid = useId().replace(/:/g, "");
   const t = STREAK_ARC_THEMES[variant] || STREAK_ARC_THEMES.gold;
   const displayCount = Math.max(0, Number(count || 0));
-  const countFontSize = displayCount >= 100 ? 40 : 48;
+  const countFontSize = displayCount >= 1000 ? 34 : displayCount >= 100 ? 40 : 48;
   const arcD = "M 47.67 151.83 A 74 74 0 1 1 152.33 151.83";
+  const arcBaseD = "M 47.67 154.33 A 74 74 0 1 1 152.33 154.33";
+  const arcGlossD = "M 46.40 151.60 A 75.8 75.8 0 1 1 153.60 151.60";
+  const arcInnerRimD = "M 50.15 151.35 A 70.5 70.5 0 1 1 149.85 151.35";
 
   return (
     <button
@@ -115,16 +118,13 @@ const StreakArcBadge = ({ count = 0, variant = "gold", onClick }) => {
           <filter id={`pg-arc-shadow-${uid}`} x="-25%" y="-25%" width="150%" height="150%">
             <feDropShadow dx="0" dy="6" stdDeviation="5" floodColor="#05020d" floodOpacity="0.9" />
           </filter>
-          <mask id={`pg-arc-mask-${uid}`}>
+          <filter id={`pg-arc-flame-shadow-${uid}`} x="-35%" y="-35%" width="170%" height="170%">
+            <feDropShadow dx="0" dy="3" stdDeviation="2.5" floodColor="#000000" floodOpacity="0.72" />
+          </filter>
+          <mask id={`pg-arc-mask-${uid}`} maskUnits="userSpaceOnUse" x="0" y="0" width="200" height="200">
             <rect width="200" height="200" fill="black" />
-            <path d={arcD} fill="none" stroke="white" strokeWidth="14" strokeLinecap="round" />
+            <path d={arcD} fill="none" stroke="white" strokeWidth="13.5" strokeLinecap="round" />
           </mask>
-          <filter id={`pg-arc-soft-${uid}`} x="-25%" y="-25%" width="150%" height="150%">
-            <feGaussianBlur stdDeviation="2.6" />
-          </filter>
-          <filter id={`pg-arc-mid-${uid}`} x="-25%" y="-25%" width="150%" height="150%">
-            <feGaussianBlur stdDeviation="1.1" />
-          </filter>
           <radialGradient id={`pg-arc-fglow-${uid}`} cx="50%" cy="42%" r="48%">
             <stop offset="0%" stopColor={t.flameGlow0} />
             <stop offset="55%" stopColor={t.flameGlow1} />
@@ -169,20 +169,21 @@ const StreakArcBadge = ({ count = 0, variant = "gold", onClick }) => {
         <path d={arcD} fill="none" stroke={t.trackStroke} strokeWidth="19" strokeLinecap="round" />
 
         <g filter={`url(#pg-arc-shadow-${uid})`}>
-          <circle cx="100" cy="102" r="74" fill="none" stroke={`url(#pg-arc-base-${uid})`} strokeWidth="15" strokeLinecap="round" strokeDasharray="348 470" transform="rotate(135 100 102)" />
+          <path d={arcBaseD} fill="none" stroke={`url(#pg-arc-base-${uid})`} strokeWidth="15" strokeLinecap="round" />
           <path d={arcD} fill="none" stroke={`url(#pg-arc-body-${uid})`} strokeWidth="13" strokeLinecap="round" />
         </g>
 
-        <circle cx="100" cy="98" r="75.8" fill="none" stroke={`url(#pg-arc-gloss-${uid})`} strokeWidth="2.6" strokeLinecap="round" strokeDasharray="342 470" transform="rotate(135 100 98)" opacity="0.82" />
-        <circle cx="100" cy="101.5" r="70.5" fill="none" stroke={t.innerRim} strokeWidth="1.2" strokeLinecap="round" strokeDasharray="340 470" transform="rotate(135 100 101.5)" />
+        <path d={arcGlossD} fill="none" stroke={`url(#pg-arc-gloss-${uid})`} strokeWidth="2.4" strokeLinecap="round" opacity="0.82" />
+        <path d={arcInnerRimD} fill="none" stroke={t.innerRim} strokeWidth="1.2" strokeLinecap="round" />
 
         <g mask={`url(#pg-arc-mask-${uid})`}>
-          <path className="pg-arc-flash-outer" d={arcD} pathLength="100" fill="none" stroke={t.flashOuter} strokeWidth="16" strokeLinecap="round" filter={`url(#pg-arc-soft-${uid})`} />
-          <path className="pg-arc-flash-mid" d={arcD} pathLength="100" fill="none" stroke={t.flashMid} strokeWidth="13" strokeLinecap="round" filter={`url(#pg-arc-mid-${uid})`} />
-          <path className="pg-arc-flash-core" d={arcD} pathLength="100" fill="none" stroke="#FFFFFF" strokeWidth="12" strokeLinecap="round" filter={`url(#pg-arc-mid-${uid})`} />
+          <path className="pg-arc-flash-l1" d={arcD} pathLength="100" fill="none" stroke={t.flashOuter} strokeWidth="15" strokeLinecap="round" />
+          <path className="pg-arc-flash-l2" d={arcD} pathLength="100" fill="none" stroke={t.flashOuter} strokeWidth="14" strokeLinecap="round" />
+          <path className="pg-arc-flash-l3" d={arcD} pathLength="100" fill="none" stroke={t.flashMid} strokeWidth="13" strokeLinecap="round" />
+          <path className="pg-arc-flash-l4" d={arcD} pathLength="100" fill="none" stroke="#FFFFFF" strokeWidth="10" strokeLinecap="round" />
         </g>
 
-        <g transform="translate(79, 44) scale(1.75)" style={{ filter: "drop-shadow(0 5px 7px rgba(0,0,0,0.7))" }}>
+        <g transform="translate(79, 44) scale(1.75)" filter={`url(#pg-arc-flame-shadow-${uid})`}>
           <path d="M12 2c.4 3.5-2 5.4-2 8.2 0 1.4 1 2.4 2.2 2.4 1.5 0 2.6-1.3 2.6-3.1 2.3 1.7 3.7 4.4 3.7 7.1A6.5 6.5 0 0 1 12 23a6.5 6.5 0 0 1-6.5-6.4c0-3.7 2.2-7.1 6.5-14.6Z" fill={`url(#pg-arc-flame-${uid})`} />
           <path d="M12 11.5c.4 1.7-1.1 2.6-1.1 4.1 0 1.3.9 2.2 2 2.2s2-.9 2-2.2c0-1.6-1.1-2.8-2.9-4.1Z" fill="#FFF5E6" />
         </g>
@@ -1382,7 +1383,12 @@ export default function Dashboard({ user, onLogout }) {
   };
 
   useEffect(() => {
-    loadMemberActivity(1, false).catch((error) => setPinMessage(error.message));
+    loadMemberActivity(1, false).catch((error) => {
+      const msg = error?.message || "Unable to load member activity.";
+      setPinMessage(msg);
+      setPhMessage(msg);
+      setGhMessage(msg);
+    });
   }, [pinWalletHistorySort]);
 
   useEffect(() => {
