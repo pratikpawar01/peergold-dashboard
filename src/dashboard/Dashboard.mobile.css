@@ -731,11 +731,14 @@
     border-radius: 8px !important;
   }
   .pg-shell.pg-shell .seg button,
-  .pg-shell.pg-shell .pg-ph-tabs button,
   .pg-shell.pg-shell .pg-gh-tabs button,
   .pg-shell.pg-shell .pg-ph-filter {
     padding: 4px 9px !important;
     font-size: 0.65rem !important;
+  }
+  .pg-shell.pg-shell .pg-ph-tabs button {
+    padding: 7px 14px !important;
+    font-size: 0.73rem !important;
   }
 
   /* Compact mobile inputs & selects */

@@ -862,7 +862,6 @@ body {
   gap: 2px !important;
 }
 .pg-shell .seg button,
-.pg-shell .pg-ph-tabs button,
 .pg-shell .pg-gh-tabs button {
   border: none !important;
   background: transparent !important;
@@ -877,6 +876,21 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+}
+.pg-shell .pg-ph-tabs button {
+  border: none !important;
+  background: transparent !important;
+  color: var(--pill-off-text) !important;
+  font-size: 0.77rem !important;
+  font-weight: 700 !important;
+  padding: 8px 17px !important;
+  min-height: 0 !important;
+  line-height: 1.2 !important;
+  border-radius: var(--r-pill) !important;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 .pg-shell .pg-gh-tabs button b {
   font-family: var(--font-mono);

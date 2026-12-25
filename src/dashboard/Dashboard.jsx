@@ -3259,18 +3259,14 @@ export default function Dashboard({ user, onLogout }) {
 
               {phStreakData.streakStarted && (
                 <div className="pg-rn-stack" style={{ gap: 14 }}>
-                  <div className="pg-rn-grid-3">
+                  <div className="pg-rn-grid-2">
                     <div className="inset-panel">
                       <p className="pg-eyebrow">FIXED DAILY COMMITMENT</p>
                       <div className="mono" style={{ fontSize: "1.35rem", fontWeight: 800 }}>{Number(phStreakData.streak.daily_ph_commitment)} PH</div>
                     </div>
                     <div className="inset-panel">
-                      <p className="pg-eyebrow">SUCCESSFUL STREAKS</p>
-                      <div className="mono" style={{ fontSize: "1.35rem", fontWeight: 800, color: "#FFBA2B" }}>{Number(phStreakData.streak.successful_streak_count || 0)}</div>
-                    </div>
-                    <div className="inset-panel">
                       <p className="pg-eyebrow">PH COMPLETED THIS CYCLE</p>
-                      <div className="mono" style={{ fontSize: "1.35rem", fontWeight: 800 }}>
+                      <div className="mono" style={{ fontSize: "1.35rem", fontWeight: 800, color: "#FFBA2B" }}>
                         {Number(phStreakData.streak.completed_ph_count || 0)} / {Number(phStreakData.todayCycle?.commitment_total || phStreakData.streak.daily_ph_commitment)}
                       </div>
                     </div>
@@ -4785,47 +4781,48 @@ export default function Dashboard({ user, onLogout }) {
         {/* MY TEAM PAGE */}
         {page === "My Team" && (
           <div className="pg-team-page">
-            <HaloShell halo="indigo-saffron" innerClassName="between">
-              <div>
-                <p className="pg-eyebrow">NETWORK OVERVIEW</p>
-                <h2 className="pg-rn-h2">My team</h2>
-                <p className="pg-subheading">Track your downline, level unlock progress and Level Income.</p>
-              </div>
-              <button type="button" className="pg-admin-outline" onClick={() => loadTeamOverview(true)}>Refresh</button>
-            </HaloShell>
-
             {teamError && <p className="pg-wallet-message" role="alert">{teamError}</p>}
 
-            <HaloShell halo="indigo-dominant" innerClassName="pg-rn-grid-3">
-              <div className="inset-panel">
-                <p className="pg-eyebrow">DIRECT MEMBERS</p>
-                <div className="mono" style={{ fontSize: "1.4rem", fontWeight: 800 }}>{teamOverview.team.directMembers}</div>
-                <small style={{ color: "var(--text-muted)" }}>Personally referred members</small>
+            <HaloShell halo="indigo-saffron" innerClassName="pg-rn-stack" >
+              <div className="between" style={{ gap: 10 }}>
+                <div>
+                  <p className="pg-eyebrow">NETWORK OVERVIEW</p>
+                  <h2 className="pg-rn-h2">My team</h2>
+                  <p className="pg-subheading">Track your downline, level unlock progress and Level Income.</p>
+                </div>
+                <button type="button" className="pg-admin-outline" onClick={() => loadTeamOverview(true)}>Refresh</button>
               </div>
-              <div className="inset-panel">
-                <p className="pg-eyebrow">TOTAL DOWNLINE</p>
-                <div className="mono" style={{ fontSize: "1.4rem", fontWeight: 800 }}>{teamOverview.team.totalMembers}</div>
-                <small style={{ color: "var(--text-muted)" }}>Members across 10 levels</small>
-              </div>
-              <div className="inset-panel">
-                <p className="pg-eyebrow">ACTIVE MEMBERS</p>
-                <div className="mono" style={{ fontSize: "1.4rem", fontWeight: 800, color: "#34D399" }}>{teamOverview.team.activeMembers}</div>
-                <small style={{ color: "var(--text-muted)" }}>Currently active team</small>
-              </div>
-              <div className="inset-panel">
-                <p className="pg-eyebrow">LEVELS UNLOCKED</p>
-                <div className="mono" style={{ fontSize: "1.4rem", fontWeight: 800, color: "#FFBA2B" }}>{teamOverview.team.unlockedLevels}/10</div>
-                <small style={{ color: "var(--text-muted)" }}>Each qualified active direct with a completed PH unlocks one additional level, up to Level 10.</small>
-              </div>
-              <div className="inset-panel">
-                <p className="pg-eyebrow">TODAY'S LEVEL INCOME</p>
-                <div className="mono" style={{ fontSize: "1.4rem", fontWeight: 800 }}>{money(teamOverview.income.today_income || 0)}</div>
-                <small style={{ color: "var(--text-muted)" }}>Level Income credits today</small>
-              </div>
-              <div className="inset-panel">
-                <p className="pg-eyebrow">TOTAL LEVEL INCOME</p>
-                <div className="mono" style={{ fontSize: "1.4rem", fontWeight: 800, color: "#FFBA2B" }}>{money(teamOverview.income.total_income || 0)}</div>
-                <small style={{ color: "var(--text-muted)" }}>All-time Level Income credits</small>
+
+              <div className="pg-rn-grid-3">
+                <div className="inset-panel">
+                  <p className="pg-eyebrow">DIRECT MEMBERS</p>
+                  <div className="mono" style={{ fontSize: "1.4rem", fontWeight: 800 }}>{teamOverview.team.directMembers}</div>
+                  <small style={{ color: "var(--text-muted)" }}>Personally referred members</small>
+                </div>
+                <div className="inset-panel">
+                  <p className="pg-eyebrow">TOTAL DOWNLINE</p>
+                  <div className="mono" style={{ fontSize: "1.4rem", fontWeight: 800 }}>{teamOverview.team.totalMembers}</div>
+                  <small style={{ color: "var(--text-muted)" }}>Members across 10 levels</small>
+                </div>
+                <div className="inset-panel">
+                  <p className="pg-eyebrow">ACTIVE MEMBERS</p>
+                  <div className="mono" style={{ fontSize: "1.4rem", fontWeight: 800, color: "#34D399" }}>{teamOverview.team.activeMembers}</div>
+                  <small style={{ color: "var(--text-muted)" }}>Currently active team</small>
+                </div>
+                <div className="inset-panel">
+                  <p className="pg-eyebrow">LEVELS UNLOCKED</p>
+                  <div className="mono" style={{ fontSize: "1.4rem", fontWeight: 800, color: "#FFBA2B" }}>{teamOverview.team.unlockedLevels}/10</div>
+                </div>
+                <div className="inset-panel">
+                  <p className="pg-eyebrow">TODAY'S LEVEL INCOME</p>
+                  <div className="mono" style={{ fontSize: "1.4rem", fontWeight: 800 }}>{money(teamOverview.income.today_income || 0)}</div>
+                  <small style={{ color: "var(--text-muted)" }}>Level Income credits today</small>
+                </div>
+                <div className="inset-panel">
+                  <p className="pg-eyebrow">TOTAL LEVEL INCOME</p>
+                  <div className="mono" style={{ fontSize: "1.4rem", fontWeight: 800, color: "#FFBA2B" }}>{money(teamOverview.income.total_income || 0)}</div>
+                  <small style={{ color: "var(--text-muted)" }}>All-time Level Income credits</small>
+                </div>
               </div>
             </HaloShell>
 
