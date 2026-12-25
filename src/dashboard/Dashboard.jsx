@@ -4119,7 +4119,7 @@ export default function Dashboard({ user, onLogout }) {
                             const phaseDescription = isZeroNoGrace
                               ? "Complete before 12:00 AM IST (no grace period for first streak)."
                               : graceActive
-                                ? "The daily streak cutoff passed. Complete PH within this additional 24-hour grace period."
+                                ? "Complete PH before 12:00 AM IST to protect your streak."
                                 : (regularDeadline
                                   ? "Uses the existing daily streak countdown until 12:00 AM IST."
                                   : "Uses saved payment deadline.");
@@ -4153,7 +4153,7 @@ export default function Dashboard({ user, onLogout }) {
                                 <div className="pg-ph-payment-action-stack">
                                   {request.paymentDeadline && (
                                     <div className={`pg-ph-payment-timer${graceActive ? " is-grace-period" : ""}`}>
-                                      <span>{phaseLabel}{graceActive && <b className="pg-ph-grace-tag">GRACE · +24H</b>}</span>
+                                      <span>{phaseLabel}{graceActive && <b className="pg-ph-grace-tag">GRACE</b>}</span>
                                       <strong>{remaining > 0 ? countdown : "EXPIRED"}</strong>
                                       <small>{phaseDescription}</small>
                                     </div>

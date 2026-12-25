@@ -513,11 +513,12 @@ router.get('/ph-streak', async (req,res,next) => {
       remainingPhToRequest = 0;
     }
     const zeroStreakFreezeActive = isZeroStreakMember && isZeroStreakFreezeWindow(Date.now());
+    // Single universal rule: Upgrade is allowed ONLY before PH is requested
+    // (works identically inside regular daily timer AND unrequested Grace Period).
     const todayPhAlreadyRequested = Boolean(
       todayRequestedCount > 0 ||
       ['PENDING','COMPLETED'].includes(todayCycle?.status) ||
-      todayStreakCompleted ||
-      gracePeriodActive
+      todayStreakCompleted
     );
     res.json({success:true,hasSubmittedFirstPh:Boolean(firstPhRequest.rows[0]?.has_submitted_first_ph),
     todayPhAlreadyRequested,todayStreakCompleted,
@@ -552,12 +553,15 @@ router.post('/ph-streak/commit', async (req,res,next) => {
     if(!member.rowCount||member.rows[0].status!=='active') throw fail('Active member account required.',403);
     const pendingRestore=await client.query(`SELECT id FROM ph_streak_daily_cycles WHERE member_id=$1::uuid AND status='RESTORATION' AND restored_at IS NULL LIMIT 1 FOR UPDATE`,[req.auth.sub]);
     if(pendingRestore.rowCount) throw fail('Restore your streak before changing your daily PH commitment.',409);
-    const pendingGraceCycle=await client.query(`SELECT id FROM ph_streak_daily_cycles
-      WHERE member_id=$1::uuid AND status='PENDING'
-        AND cycle_date < (NOW() AT TIME ZONE 'Asia/Kolkata')::date
-        AND ((cycle_date + 2)::timestamp AT TIME ZONE 'Asia/Kolkata') > NOW()
+    // Single universal rule (regular timer AND Grace Period):
+    // Upgrade is allowed as long as PH has NOT been requested yet for the open cycle.
+    const pendingGraceRequested=await client.query(`SELECT c.id FROM ph_streak_daily_cycles c
+      WHERE c.member_id=$1::uuid AND c.status='PENDING'
+        AND c.cycle_date < (NOW() AT TIME ZONE 'Asia/Kolkata')::date
+        AND ((c.cycle_date + 2)::timestamp AT TIME ZONE 'Asia/Kolkata') > NOW()
+        AND EXISTS (SELECT 1 FROM ph_streak_cycle_requests cr WHERE cr.cycle_id=c.id)
       LIMIT 1 FOR UPDATE`,[req.auth.sub]);
-    if(pendingGraceCycle.rowCount) throw fail('Complete your Grace Period PH first before upgrading your daily PH commitment.',409);
+    if(pendingGraceRequested.rowCount) throw fail("Today's PH has already been requested. PH commitment can only be upgraded before requesting PH.",409);
     const existing=await client.query(`SELECT COALESCE(SUM(ph_quantity),0)::int AS total,COUNT(*)::int AS groups
       FROM ph_streak_commitment_groups WHERE member_id=$1 AND status='ACTIVE'`,[req.auth.sub]);
     const total=Number(existing.rows[0].total||0);
