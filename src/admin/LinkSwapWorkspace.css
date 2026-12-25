@@ -1350,3 +1350,39 @@ tr.pg-ls-grace-row td {
 tr.pg-ls-grace-row td:first-child {
   box-shadow: inset 3px 0 0 #facc15;
 }
+.pg-ls-ph-filter-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 0 2px 10px;
+}
+.pg-ls-ph-filter-bar .pg-ls-gh-filters-compact {
+  margin: 0 !important;
+  padding: 0 !important;
+}
+.pg-ls-gh-filter.grace {
+  border-color: rgba(250, 204, 21, 0.45);
+  color: #fde047;
+}
+.pg-ls-gh-filter.grace.active {
+  background: rgba(250, 204, 21, 0.22);
+  border-color: #facc15;
+  color: #fef08a;
+  box-shadow: 0 0 14px rgba(250, 204, 21, 0.25);
+}
+.pg-ls-master-grace-clock {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(250, 204, 21, 0.16);
+  border: 1px solid rgba(250, 204, 21, 0.72);
+  color: #fde047;
+  font: 800 11px var(--mi-font-mono, ui-monospace, monospace);
+  letter-spacing: 0.35px;
+  white-space: nowrap;
+  box-shadow: 0 0 14px rgba(250, 204, 21, 0.2);
+}

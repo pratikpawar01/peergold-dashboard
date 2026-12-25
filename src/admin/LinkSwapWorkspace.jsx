@@ -79,6 +79,7 @@ export default function LinkSwapWorkspace() {
   const [notice, setNotice] = useState("");
   const [search, setSearch] = useState("");
   const [ghTypeFilter, setGhTypeFilter] = useState("all");
+  const [phTypeFilter, setPhTypeFilter] = useState("all");
   const [systemGhOpen, setSystemGhOpen] = useState(false);
   const [systemGhProfiles, setSystemGhProfiles] = useState([]);
   const [systemGhProfileId, setSystemGhProfileId] = useState("");
@@ -208,9 +209,37 @@ export default function LinkSwapWorkspace() {
   const normalizedSearch = search.trim().toLowerCase();
   const filteredPh = useMemo(
     () => data.phRequests.filter(x => rowMatchesQuery(x, normalizedSearch))
-      .slice().sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0)),
+      .slice().sort((a, b) => {
+        const ag = a.is_grace_ph ? 1 : 0;
+        const bg = b.is_grace_ph ? 1 : 0;
+        if (ag !== bg) return bg - ag;
+        if (ag && bg) {
+          const ad = new Date(a.grace_deadline_at || a.ph_payment_deadline_at || 0).getTime() || Infinity;
+          const bd = new Date(b.grace_deadline_at || b.ph_payment_deadline_at || 0).getTime() || Infinity;
+          if (ad !== bd) return ad - bd;
+        }
+        return new Date(b.created_at || 0) - new Date(a.created_at || 0);
+      }),
     [data.phRequests, normalizedSearch]
   );
+  const gracePhRows = useMemo(
+    () => filteredPh.filter(x => Boolean(x.is_grace_ph)),
+    [filteredPh]
+  );
+  const filteredPhByCategory = useMemo(
+    () => (phTypeFilter === "grace" ? gracePhRows : filteredPh),
+    [phTypeFilter, gracePhRows, filteredPh]
+  );
+  const earliestGraceDeadline = useMemo(() => {
+    const times = gracePhRows
+      .map(x => new Date(x.grace_deadline_at || x.ph_payment_deadline_at || 0).getTime())
+      .filter(t => Number.isFinite(t) && t > 0);
+    return times.length ? new Date(Math.min(...times)).toISOString() : null;
+  }, [gracePhRows]);
+  const phFilters = [
+    { id: "all", label: "All", count: filteredPh.length },
+    { id: "grace", label: "Grace", count: gracePhRows.length }
+  ];
   const filteredGh = useMemo(
     () => data.ghRequests
       .filter(x => rowMatchesQuery(x, normalizedSearch))
@@ -871,9 +900,30 @@ export default function LinkSwapWorkspace() {
                   <h2>PH User List</h2>
                   <p>Approved users ready to send PH</p>
                 </div>
-                <span>{filteredPh.length} available</span>
+                <span>{filteredPhByCategory.length} available</span>
               </div>
-              <AssignmentQueueTable rows={filteredPh} kind="ph" selected={selectedPh} nowMs={nowMs}
+              <div className="pg-ls-ph-filter-bar">
+                <div className="pg-ls-gh-filters pg-ls-gh-filters-compact" role="group" aria-label="Filter PH request type">
+                  {phFilters.map(filter => (
+                    <button
+                      type="button"
+                      key={`ph-list-${filter.id}`}
+                      aria-pressed={phTypeFilter === filter.id}
+                      className={`pg-ls-gh-filter ${filter.id === "grace" ? "grace" : "all"} ${phTypeFilter === filter.id ? "active" : ""}`}
+                      onClick={() => setPhTypeFilter(filter.id)}
+                    >
+                      {filter.label}<b>{filter.count}</b>
+                    </button>
+                  ))}
+                </div>
+                {earliestGraceDeadline && (
+                  <span className="pg-ls-master-grace-clock" title="Next Grace PH midnight cutoff (IST)">
+                    <Clock3 size={12} />
+                    <span>GRACE TIMER · {formatGraceCountdown(earliestGraceDeadline, nowMs)}</span>
+                  </span>
+                )}
+              </div>
+              <AssignmentQueueTable rows={filteredPhByCategory} kind="ph" selected={selectedPh} nowMs={nowMs}
                 onToggle={id=>toggleSelection(setSelectedPh,selectedPh,id)}/>
             </div>
 
@@ -1004,13 +1054,36 @@ export default function LinkSwapWorkspace() {
       )}
 
       {tab === "ph" && (
-        <QueueTable
-          title="PH Queue — Senders"
-          description="Approved Provide Help requests with available unmatched balance. Yellow GRACE PH rows expire at 12:00 AM IST."
-          rows={filteredPh}
-          kind="ph"
-          nowMs={nowMs}
-        />
+        <div className="pg-ls-stack">
+          <div className="pg-ls-ph-filter-bar">
+            <div className="pg-ls-gh-filters pg-ls-gh-filters-compact" role="group" aria-label="Filter PH queue">
+              {phFilters.map(filter => (
+                <button
+                  type="button"
+                  key={`ph-tab-${filter.id}`}
+                  aria-pressed={phTypeFilter === filter.id}
+                  className={`pg-ls-gh-filter ${filter.id === "grace" ? "grace" : "all"} ${phTypeFilter === filter.id ? "active" : ""}`}
+                  onClick={() => setPhTypeFilter(filter.id)}
+                >
+                  {filter.label}<b>{filter.count}</b>
+                </button>
+              ))}
+            </div>
+            {earliestGraceDeadline && (
+              <span className="pg-ls-master-grace-clock" title="Next Grace PH midnight cutoff (IST)">
+                <Clock3 size={12} />
+                <span>GRACE TIMER · {formatGraceCountdown(earliestGraceDeadline, nowMs)}</span>
+              </span>
+            )}
+          </div>
+          <QueueTable
+            title="PH Queue — Senders"
+            description="Approved Provide Help requests with available unmatched balance. Yellow GRACE PH rows expire at 12:00 AM IST."
+            rows={filteredPhByCategory}
+            kind="ph"
+            nowMs={nowMs}
+          />
+        </div>
       )}
 
       {tab === "gh" && (
