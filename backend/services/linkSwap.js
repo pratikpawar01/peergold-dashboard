@@ -89,10 +89,29 @@ async function getQueues({ phLimit = 50, ghLimit = 50 } = {}) {
   const [ph, gh, links, walletChecks, reconciliationQueue] = await Promise.all([
     pool.query(
       `SELECT p.id,p.member_id,p.member_name,p.amount,p.unmatched_balance,p.status,p.address,p.created_at,
+              p.ph_payment_deadline_at,
+              (
+                COALESCE(p.metadata->>'gracePeriodRequest','false') = 'true'
+                OR (
+                  p.metadata->>'streakCycleStart' IS NOT NULL
+                  AND COALESCE(p.metadata->>'zeroStreakNoGrace','false') <> 'true'
+                  AND (p.metadata->>'streakCycleStart')::timestamptz + INTERVAL '24 hours' <= NOW()
+                  AND (p.metadata->>'streakCycleStart')::timestamptz + INTERVAL '48 hours' > NOW()
+                )
+              ) AS is_grace_ph,
+              COALESCE(
+                p.ph_payment_deadline_at,
+                NULLIF(p.metadata->>'graceDeadlineAt','')::timestamptz,
+                CASE
+                  WHEN p.metadata->>'streakCycleStart' IS NOT NULL
+                    THEN (p.metadata->>'streakCycleStart')::timestamptz + INTERVAL '48 hours'
+                  ELSE NULL
+                END
+              ) AS grace_deadline_at,
               m.user_code,m.referral_code,COALESCE(NULLIF(m.verified_wallet_address,''),NULLIF(m.wallet_address,''),'') AS wallet_address
        FROM ph_requests p LEFT JOIN members m ON m.id=p.member_id
        WHERE UPPER(BTRIM(p.status)) IN ('APPROVED','CONFIRMED','PARTIALLY_MATCHED') AND p.unmatched_balance > 0
-       ORDER BY p.created_at DESC LIMIT $1`, [Math.min(Math.max(Number(phLimit) || 50, 1), 200)]
+       ORDER BY is_grace_ph DESC, grace_deadline_at ASC NULLS LAST, p.created_at DESC LIMIT $1`, [Math.min(Math.max(Number(phLimit) || 50, 1), 200)]
     ),
     pool.query(
       `SELECT g.id,g.member_id,g.member_name,g.requested_amount,g.unmatched_balance,GREATEST(g.priority,CASE WHEN g.created_at<=NOW()-INTERVAL '24 hours' THEN 20000 ELSE 0 END) AS priority,g.status,g.created_at,

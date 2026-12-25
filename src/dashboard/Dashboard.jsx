@@ -1232,6 +1232,10 @@ export default function Dashboard({ user, onLogout }) {
           todayCycle: data.todayCycle || null,
           todayStreakCompleted: Boolean(data.todayStreakCompleted),
           todayPhAlreadyRequested: Boolean(data.todayPhAlreadyRequested),
+          graceCycleNeedsRequest: Boolean(data.graceCycleNeedsRequest),
+          graceFreezeActive: Boolean(data.graceFreezeActive),
+          graceRemainingToRequest: Number(data.graceRemainingToRequest || 0),
+          graceHasUnpaidPh: Boolean(data.graceHasUnpaidPh),
           todayRequestedCount: Number(data.todayRequestedCount || 0),
           remainingPhToRequest: Number(data.remainingPhToRequest ?? data.streak?.daily_ph_commitment ?? 0),
           gracePeriodActive: Boolean(data.gracePeriodActive),
@@ -3916,9 +3920,17 @@ export default function Dashboard({ user, onLogout }) {
                         Boolean(phStreakData?.zeroStreakNoGrace ?? true);
                       const istHourNow = new Date(istNow.getTime() + 330 * 60 * 1000).getUTCHours();
                       const isZeroStreakFreezeNow = isZeroStreakUser && (istHourNow === 23 || Boolean(phStreakData?.zeroStreakFreezeActive));
+                      const isGraceNow = Boolean(isGraceActive || phStreakData.gracePeriodActive);
+                      const graceNeedsReq = Boolean(phStreakData.graceCycleNeedsRequest && Number(phStreakData.graceRemainingToRequest || 0) > 0);
+                      const graceFreezeNow = Boolean(isGraceNow && (istHourNow === 23 || phStreakData.graceFreezeActive));
                       const remainingReqCount = Number(phStreakData.remainingPhToRequest || 0);
                       const reqDisabled = phBatchBusy || phSyncState === "checking" || (phSyncState !== "unknown" && (
-                        isZeroStreakFreezeNow || isGraceActive || phStreakData.gracePeriodActive || isTodayStreakDone || !phStreakData.streak || remainingReqCount < 1 || phRequestsRemaining < remainingReqCount
+                        isZeroStreakFreezeNow
+                        || (graceNeedsReq ? graceFreezeNow : isGraceNow)
+                        || isTodayStreakDone
+                        || !phStreakData.streak
+                        || remainingReqCount < 1
+                        || phRequestsRemaining < remainingReqCount
                       ));
                       const reqLabel = phBatchBusy
                         ? "Submitting…"
@@ -3928,27 +3940,38 @@ export default function Dashboard({ user, onLogout }) {
                             ? "Check request status"
                             : isZeroStreakFreezeNow
                               ? "Opens at 12:00 AM"
-                              : (isGraceActive || phStreakData.gracePeriodActive)
-                                ? "Complete Grace PH First"
-                                : isTodayStreakDone
-                                  ? "Streak Done · Opens 12 AM"
-                                  : remainingReqCount > 0
-                                    ? `Request ${remainingReqCount} Remaining PH`
-                                    : "All PH Requested";
+                              : (graceNeedsReq && graceFreezeNow)
+                                ? "Frozen (11 PM–12 AM)"
+                                : (graceNeedsReq && remainingReqCount > 0)
+                                  ? `Request ${remainingReqCount} Grace PH`
+                                  : isGraceNow
+                                    ? "Complete Grace PH First"
+                                    : isTodayStreakDone
+                                      ? "Streak Done · Opens 12 AM"
+                                      : remainingReqCount > 0
+                                        ? `Request ${remainingReqCount} Remaining PH`
+                                        : "All PH Requested";
                       return (
                         <>
+                          {isGraceNow && !isZeroStreakFreezeNow && (
+                            <p className="pg-subheading" style={{ margin: "0 0 8px", padding: "7px 10px", borderRadius: 8, background: "rgba(250, 204, 21, 0.12)", border: "1px solid rgba(250, 204, 21, 0.42)", color: "#FDE68A", fontSize: "0.71rem", fontWeight: 600 }}>
+                              {graceFreezeNow
+                                ? "Grace Period Request PH is frozen from 11:00 PM to 12:00 AM IST."
+                                : "Grace Period active: Request PH will freeze from 11:00 PM to 12:00 AM IST. Request before 11:00 PM IST to save your streak."}
+                            </p>
+                          )}
                           <div className="between pg-ph-commit-row" style={{ width: "100%", gap: 10 }}>
                             <div style={{ flex: 1, minWidth: 180 }}>
                               <p className="pg-eyebrow" style={{ marginBottom: 3 }}>DAILY PH COMMITMENT</p>
                               <strong className="pg-ph-commit-text">
-                                {phStreakData.streak ? `Committed: ${Number(phStreakData.streak.daily_ph_commitment)} PH · Requested today: ${Number(phStreakData.todayRequestedCount || 0)} · Remaining: ${(isGraceActive || phStreakData.gracePeriodActive) ? 0 : remainingReqCount}` : "PH streak commitment required"}
+                                {phStreakData.streak ? `Committed: ${Number(phStreakData.streak.daily_ph_commitment)} PH · Requested today: ${Number(phStreakData.todayRequestedCount || 0)} · Remaining: ${(isGraceNow && !graceNeedsReq) ? 0 : remainingReqCount}` : "PH streak commitment required"}
                               </strong>
                               {isZeroStreakFreezeNow && (
                                 <p className="pg-subheading" style={{ margin: "3px 0 0", color: "#FCD34D", fontSize: "0.7rem" }}>
                                   Zero-streak requests are paused from 11:00 PM to 12:00 AM IST. Reopens at 12:00 AM.
                                 </p>
                               )}
-                              {!isZeroStreakFreezeNow && (isGraceActive || phStreakData.gracePeriodActive) && (
+                              {!isZeroStreakFreezeNow && isGraceNow && !graceNeedsReq && (
                                 <p className="pg-subheading" style={{ margin: "3px 0 0", color: "#FFBCC3", fontSize: "0.7rem" }}>
                                   Complete your pending Grace Period PH first to count your streak and unlock new PH requests.
                                 </p>

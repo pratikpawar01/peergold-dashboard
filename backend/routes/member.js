@@ -466,32 +466,62 @@ router.get('/ph-streak', async (req,res,next) => {
       serverNowMs >= new Date(timerRow.grace_started_at).getTime() &&
       serverNowMs < new Date(timerRow.grace_deadline_at).getTime()
     );
-    const todayCycle=todayCycleResult.rows[0]||null;
-    const completedTodayCycle=completedTodayResult.rows[0]||null;
-    const todayStreakCompleted=Boolean(todayCycle?.status==='COMPLETED' || completedTodayCycle);
-    const todayRequestedCount=Number(todayCycle?.requested_count||0);
-    let remainingPhToRequest = todayCycle && !['PENDING','COMPLETED'].includes(todayCycle.status)
-      ? 0 : Math.max(0,total-todayRequestedCount);
-    if (!todayCycle && ((activeCycle?.status === 'RESTORATION' && !activeCycle?.restored_at) || activeCycle?.post_completion_upgrade_pending)) remainingPhToRequest = 0;
-    if (gracePeriodActive) remainingPhToRequest = 0;
-    if (todayStreakCompleted) {
-      // One completed streak per IST calendar day (whether regular or Grace Period).
-      // Locks Request PH and Upgrade until 12:00 AM IST.
-      remainingPhToRequest = 0;
-    }
     // A user who already punched Streak #1 (completed >= 1 PH) is NOT a
     // zero-streak tester: they keep the 24h Grace Period and Restore window.
     const isZeroStreakMember =
       Number(memberState.rows[0]?.overall_successful_streak_count || 0) === 0 &&
       Number(totals.rows[0]?.total_ph || 0) === 0;
+    const graceCycleResult = !isZeroStreakMember
+      ? await pool.query(`SELECT c.id, c.cycle_date::text AS cycle_date, c.commitment_total, c.completed_quantity,
+          ((c.cycle_date + 2)::timestamp AT TIME ZONE 'Asia/Kolkata') AS grace_deadline_at,
+          (SELECT COUNT(DISTINCT cr.ph_id)::int FROM ph_streak_cycle_requests cr WHERE cr.cycle_id=c.id) AS allocated_count,
+          (SELECT COUNT(*)::int FROM ph_requests p WHERE p.member_id=$1::uuid AND p.metadata->>'streakCycleId'=c.id::text
+            AND p.payment_sent_at IS NULL AND p.expired_at IS NULL AND p.status <> 'EXPIRED') AS unpaid_count
+        FROM ph_streak_daily_cycles c
+        WHERE c.member_id=$1::uuid
+          AND c.status='PENDING'
+          AND c.cycle_date < (NOW() AT TIME ZONE 'Asia/Kolkata')::date
+          AND ((c.cycle_date + 2)::timestamp AT TIME ZONE 'Asia/Kolkata') > NOW()
+        ORDER BY c.cycle_date ASC
+        LIMIT 1`, [req.auth.sub])
+      : { rows: [] };
+    const graceCycle = graceCycleResult.rows[0] || null;
+    const graceAllocatedCount = Number(graceCycle?.allocated_count || 0);
+    const graceUnpaidCount = Number(graceCycle?.unpaid_count || 0);
+    const graceRemainingToRequest = graceCycle ? Math.max(0, total - graceAllocatedCount) : 0;
+    const graceCycleNeedsRequest = Boolean(graceCycle && graceRemainingToRequest > 0);
+    const graceFreezeActive = Boolean((gracePeriodActive || graceCycle) && isZeroStreakFreezeWindow(Date.now()));
+    const graceHasUnpaidPh = Boolean(graceUnpaidCount > 0 || (gracePeriodActive && !graceCycleNeedsRequest));
+    const todayCycle=todayCycleResult.rows[0]||null;
+    const completedTodayCycle=completedTodayResult.rows[0]||null;
+    const todayStreakCompleted=Boolean(todayCycle?.status==='COMPLETED' || completedTodayCycle);
+    const todayRequestedCount=graceCycle ? graceAllocatedCount : Number(todayCycle?.requested_count||0);
+    let remainingPhToRequest = todayCycle && !['PENDING','COMPLETED'].includes(todayCycle.status)
+      ? 0 : Math.max(0,total-todayRequestedCount);
+    if (!todayCycle && ((activeCycle?.status === 'RESTORATION' && !activeCycle?.restored_at) || activeCycle?.post_completion_upgrade_pending)) remainingPhToRequest = 0;
+    if (graceCycleNeedsRequest) {
+      // Case B: Member forgot to request yesterday's PH (or missed part of it).
+      // Allow requesting the missing PH(s) during today's Grace Period, frozen 11 PM–12 AM IST.
+      remainingPhToRequest = graceFreezeActive ? 0 : graceRemainingToRequest;
+    } else if (gracePeriodActive) {
+      // Case A: Yesterday's PH is already requested and unpaid — pay that one first.
+      remainingPhToRequest = 0;
+    }
+    if (todayStreakCompleted) {
+      // One completed streak per IST calendar day (whether regular or Grace Period).
+      // Locks Request PH and Upgrade until 12:00 AM IST.
+      remainingPhToRequest = 0;
+    }
     const zeroStreakFreezeActive = isZeroStreakMember && isZeroStreakFreezeWindow(Date.now());
     const todayPhAlreadyRequested = Boolean(
       todayRequestedCount > 0 ||
       ['PENDING','COMPLETED'].includes(todayCycle?.status) ||
-      todayStreakCompleted
+      todayStreakCompleted ||
+      gracePeriodActive
     );
     res.json({success:true,hasSubmittedFirstPh:Boolean(firstPhRequest.rows[0]?.has_submitted_first_ph),
     todayPhAlreadyRequested,todayStreakCompleted,
+    graceCycleNeedsRequest,graceFreezeActive,graceRemainingToRequest,graceHasUnpaidPh,
     zeroStreakNoGrace:isZeroStreakMember,zeroStreakFreezeActive,
     streak:(groups.rows.length||memberState.rowCount)?{
       daily_ph_commitment:memberState.rows[0]?.streak_active===false?0:total,successful_streak_count:Number(memberState.rows[0]?.overall_successful_streak_count||0),
@@ -522,6 +552,12 @@ router.post('/ph-streak/commit', async (req,res,next) => {
     if(!member.rowCount||member.rows[0].status!=='active') throw fail('Active member account required.',403);
     const pendingRestore=await client.query(`SELECT id FROM ph_streak_daily_cycles WHERE member_id=$1::uuid AND status='RESTORATION' AND restored_at IS NULL LIMIT 1 FOR UPDATE`,[req.auth.sub]);
     if(pendingRestore.rowCount) throw fail('Restore your streak before changing your daily PH commitment.',409);
+    const pendingGraceCycle=await client.query(`SELECT id FROM ph_streak_daily_cycles
+      WHERE member_id=$1::uuid AND status='PENDING'
+        AND cycle_date < (NOW() AT TIME ZONE 'Asia/Kolkata')::date
+        AND ((cycle_date + 2)::timestamp AT TIME ZONE 'Asia/Kolkata') > NOW()
+      LIMIT 1 FOR UPDATE`,[req.auth.sub]);
+    if(pendingGraceCycle.rowCount) throw fail('Complete your Grace Period PH first before upgrading your daily PH commitment.',409);
     const existing=await client.query(`SELECT COALESCE(SUM(ph_quantity),0)::int AS total,COUNT(*)::int AS groups
       FROM ph_streak_commitment_groups WHERE member_id=$1 AND status='ACTIVE'`,[req.auth.sub]);
     const total=Number(existing.rows[0].total||0);
@@ -2023,18 +2059,6 @@ router.post('/ph-requests/request-batch', async (req,res,next)=>{
       WHERE member_id=$1::uuid AND post_completion_upgrade_pending=TRUE AND restored_at IS NULL
         AND post_completion_upgrade_grace_deadline_at>NOW() LIMIT 1 FOR UPDATE`,[req.auth.sub]);
     if(pendingUpgrade.rowCount) throw fail('Your additional PH is still pending. Complete its payment before requesting the next daily PH cycle.',409);
-    if (!isZeroStreakUser) {
-      const activeGracePh=await client.query(`SELECT id FROM ph_requests
-        WHERE member_id=$1::uuid AND payment_sent_at IS NULL AND expired_at IS NULL
-          AND status <> 'EXPIRED'
-          AND metadata->>'memberSubmitted'='true' AND metadata->>'streakCycleStart' IS NOT NULL
-          AND COALESCE(metadata->>'zeroStreakNoGrace','false') <> 'true'
-          AND (metadata->>'streakCycleStart')::timestamptz + INTERVAL '24 hours' <= NOW()
-          AND (metadata->>'streakCycleStart')::timestamptz + INTERVAL '48 hours' > NOW()
-        LIMIT 1 FOR UPDATE`,[req.auth.sub]);
-      if(activeGracePh.rowCount) throw fail('Your previous PH is still unpaid in the grace period. Complete that PH payment to count your streak before requesting a new PH.',409);
-    }
-
     const completedToday=await client.query(`SELECT id FROM ph_streak_daily_cycles
       WHERE member_id=$1::uuid
         AND status='COMPLETED'
@@ -2047,10 +2071,39 @@ router.post('/ph-requests/request-batch', async (req,res,next)=>{
 
     const istCycle=await client.query(`SELECT (NOW() AT TIME ZONE 'Asia/Kolkata')::date::text AS cycle_date,
       (date_trunc('day',NOW() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata') AS cycle_start`);
-    const cycleDate=istCycle.rows[0].cycle_date;
-    const existingCycleResult=await client.query(`SELECT id,status,commitment_total,requested_quantity,completed_quantity,successful_cycle_number,
-        post_completion_upgrade_pending,post_completion_upgrade_streak_before
-      FROM ph_streak_daily_cycles WHERE member_id=$1::uuid AND cycle_date=$2::date FOR UPDATE`,[req.auth.sub,cycleDate]);
+    const todayCycleDate=istCycle.rows[0].cycle_date;
+    // Detect whether the member has an open missed Grace Period cycle from yesterday
+    // (regular users who forgot to request PH yesterday can still request before 11:00 PM IST).
+    const graceCycleQuery = !isZeroStreakUser
+      ? await client.query(`SELECT id, status, commitment_total, requested_quantity, completed_quantity, successful_cycle_number,
+            post_completion_upgrade_pending, post_completion_upgrade_streak_before,
+            cycle_date::text AS cycle_date,
+            (cycle_date::timestamp AT TIME ZONE 'Asia/Kolkata') AS cycle_start,
+            ((cycle_date + 2)::timestamp AT TIME ZONE 'Asia/Kolkata') AS grace_deadline_at
+          FROM ph_streak_daily_cycles
+          WHERE member_id=$1::uuid
+            AND status='PENDING'
+            AND cycle_date < $2::date
+            AND ((cycle_date + 2)::timestamp AT TIME ZONE 'Asia/Kolkata') > NOW()
+          ORDER BY cycle_date ASC
+          LIMIT 1 FOR UPDATE`, [req.auth.sub, todayCycleDate])
+      : { rows: [] };
+    const graceTargetCycle = graceCycleQuery.rows[0] || null;
+    const isGracePeriodRequest = Boolean(graceTargetCycle);
+    if (isGracePeriodRequest && isZeroStreakFreezeWindow(Date.now())) {
+      throw Object.assign(
+        new Error('Grace Period PH requests are frozen from 11:00 PM to 12:00 AM IST. Request before 11:00 PM IST to save your streak.'),
+        { status: 403, code: 'GRACE_FREEZE_WINDOW' }
+      );
+    }
+    const existingCycleResult = isGracePeriodRequest
+      ? { rows: [graceTargetCycle] }
+      : await client.query(`SELECT id,status,commitment_total,requested_quantity,completed_quantity,successful_cycle_number,
+          post_completion_upgrade_pending,post_completion_upgrade_streak_before
+        FROM ph_streak_daily_cycles WHERE member_id=$1::uuid AND cycle_date=$2::date FOR UPDATE`,[req.auth.sub,todayCycleDate]);
+    const cycleDate = isGracePeriodRequest ? graceTargetCycle.cycle_date : todayCycleDate;
+    const cycleStartValue = isGracePeriodRequest ? graceTargetCycle.cycle_start : istCycle.rows[0].cycle_start;
+    const graceDeadlineIso = isGracePeriodRequest ? new Date(graceTargetCycle.grace_deadline_at).toISOString() : null;
     const existingCycle=existingCycleResult.rows[0]||null;
     if(existingCycle && !['PENDING','COMPLETED'].includes(existingCycle.status))
       throw fail('Today’s PH cycle is in restoration or is no longer eligible for new PH requests.',409);
@@ -2076,9 +2129,12 @@ router.post('/ph-requests/request-batch', async (req,res,next)=>{
       for(let i=0;i<missing;i++) allocations.push(group.id);
     }
     const remainingQuantity=allocations.length;
-    if(!remainingQuantity) throw fail('All PH requests for today’s current commitment have already been submitted.',409);
+    if(!remainingQuantity){
+      if(isGracePeriodRequest) throw fail('Your Grace Period PH is already requested. Complete its payment before 12:00 AM IST to save your streak.',409);
+      throw fail('All PH requests for today’s current commitment have already been submitted.',409);
+    }
     if(quantity!==remainingQuantity)
-      throw fail(`You have ${remainingQuantity} remaining PH request(s) to submit for today’s commitment.`,409);
+      throw fail(`You have ${remainingQuantity} remaining PH request(s) to submit for ${isGracePeriodRequest ? 'your Grace Period cycle' : 'today’s commitment'}.`,409);
 
     const used=await client.query(`SELECT COUNT(*)::int AS total FROM ph_requests
       WHERE member_id=$1::uuid AND metadata->>'memberSubmitted'='true'
@@ -2115,7 +2171,10 @@ router.post('/ph-requests/request-batch', async (req,res,next)=>{
     }
 
     const requests=[];
-    const zeroStreakDeadlineIso = isZeroStreakUser ? new Date(getNextIstMidnightMs(Date.now())).toISOString() : null;
+    const effectiveDeadlineIso = isZeroStreakUser
+      ? new Date(getNextIstMidnightMs(Date.now())).toISOString()
+      : graceDeadlineIso;
+    const hasCustomDeadline = Boolean(effectiveDeadlineIso);
     for(let requestIndex=0;requestIndex<available.rows.length;requestIndex++){
       const item=available.rows[requestIndex];
       const groupId=allocations[requestIndex];
@@ -2131,10 +2190,14 @@ router.post('/ph-requests/request-batch', async (req,res,next)=>{
             metadata=metadata || jsonb_build_object('memberSubmitted',true,'practiceMode',false,
               'blockchainMode',true,'submittedAt',NOW(),'autoConfirmed',true,'queueReleasedAt',NOW(),
               'streakCycleId',$3::text,'streakCycleStart',$4::text,'streakGroupId',$5::text,
-              'zeroStreakNoGrace',$6::boolean)
+              'zeroStreakNoGrace',$8::boolean,'gracePeriodRequest',$9::boolean,
+              'graceCycleDate',$10::text,'graceDeadlineAt',$11::text)
         WHERE id=$1 AND member_id=$2::uuid AND status='Not Requested'
-        RETURNING id,status,amount,created_at,metadata`,
-        [item.ph_id,req.auth.sub,cycleId,istCycle.rows[0].cycle_start,groupId,isZeroStreakUser,zeroStreakDeadlineIso]);
+        RETURNING id,status,amount,created_at,metadata`, [
+          item.ph_id,req.auth.sub,cycleId,new Date(cycleStartValue).toISOString(),groupId,
+          hasCustomDeadline,effectiveDeadlineIso,isZeroStreakUser,isGracePeriodRequest,
+          isGracePeriodRequest ? cycleDate : null, isGracePeriodRequest ? graceDeadlineIso : null
+        ]);
       if(!request.rowCount) throw fail('A selected PH record is no longer available. Refresh and try again.',409);
       await client.query(`INSERT INTO ph_streak_cycle_requests(cycle_id,ph_id)
         VALUES($1::uuid,$2) ON CONFLICT(cycle_id,ph_id) DO NOTHING`,[cycleId,item.ph_id]);

@@ -31,6 +31,27 @@ const date = v => (v ? new Date(v).toLocaleString() : "—");
 const dateOnly = v => (v ? new Date(v).toLocaleDateString() : "—");
 const time = v => (v ? new Date(v).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "—");
 const short = v => (String(v || "").length > 14 ? `${String(v).slice(0, 8)}…${String(v).slice(-4)}` : (v || "—"));
+const formatGraceCountdown = (deadline, nowMs) => {
+  if (!deadline) return "—";
+  const diff = Math.floor((new Date(deadline).getTime() - nowMs) / 1000);
+  if (!Number.isFinite(diff)) return "—";
+  if (diff <= 0) return "Expired";
+  const h = Math.floor(diff / 3600);
+  const m = Math.floor((diff % 3600) / 60);
+  const s = diff % 60;
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+};
+
+function GracePhTag({ row, nowMs }) {
+  if (!row?.is_grace_ph) return null;
+  const deadline = row.grace_deadline_at || row.ph_payment_deadline_at;
+  return (
+    <span className="pg-ls-grace-tag" title="Grace Period PH — prioritize link assignment before 12:00 AM IST">
+      <Clock3 size={11} />
+      <span>GRACE PH · {formatGraceCountdown(deadline, nowMs)}</span>
+    </span>
+  );
+}
 
 function collectSearchText(value) {
   if (value == null) return "";
@@ -64,6 +85,11 @@ export default function LinkSwapWorkspace() {
   const [systemGhLoading, setSystemGhLoading] = useState(false);
   const [selectedPh, setSelectedPh] = useState([]);
   const [selectedGh, setSelectedGh] = useState([]);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
   const [modal, setModal] = useState(null);
   const [form, setForm] = useState({
     phId: "",
@@ -484,6 +510,7 @@ export default function LinkSwapWorkspace() {
                 <option value="">Select eligible PH request</option>
                 {data.phRequests.map(x => (
                   <option key={x.id} value={x.id}>
+                    {x.is_grace_ph ? `[GRACE PH · ${formatGraceCountdown(x.grace_deadline_at || x.ph_payment_deadline_at, nowMs)}] ` : ""}
                     {x.member_name || "Member"} · {x.system_id || x.user_code || x.referral_code || short(x.member_id)} · Available {money(x.unmatched_balance)}
                   </option>
                 ))}
@@ -537,6 +564,7 @@ export default function LinkSwapWorkspace() {
                   .filter(x => x.id !== modal.link.ph_id)
                   .map(x => (
                     <option key={x.id} value={x.id}>
+                      {x.is_grace_ph ? `[GRACE PH · ${formatGraceCountdown(x.grace_deadline_at || x.ph_payment_deadline_at, nowMs)}] ` : ""}
                       {x.member_name || "Member"} · {x.system_id || x.user_code || x.referral_code || short(x.member_id)} · Available {money(x.unmatched_balance)}
                     </option>
                   ))}
@@ -845,7 +873,7 @@ export default function LinkSwapWorkspace() {
                 </div>
                 <span>{filteredPh.length} available</span>
               </div>
-              <AssignmentQueueTable rows={filteredPh} kind="ph" selected={selectedPh}
+              <AssignmentQueueTable rows={filteredPh} kind="ph" selected={selectedPh} nowMs={nowMs}
                 onToggle={id=>toggleSelection(setSelectedPh,selectedPh,id)}/>
             </div>
 
@@ -978,9 +1006,10 @@ export default function LinkSwapWorkspace() {
       {tab === "ph" && (
         <QueueTable
           title="PH Queue — Senders"
-          description="Approved Provide Help requests with available unmatched balance."
+          description="Approved Provide Help requests with available unmatched balance. Yellow GRACE PH rows expire at 12:00 AM IST."
           rows={filteredPh}
           kind="ph"
+          nowMs={nowMs}
         />
       )}
 
@@ -1102,17 +1131,18 @@ export default function LinkSwapWorkspace() {
 }
 
 
-function AssignmentQueueTable({rows,kind,selected,onToggle}) {
+function AssignmentQueueTable({rows,kind,selected,onToggle,nowMs}) {
   const isPh=kind==="ph";
   return <div className="pg-ls-assignment-table-wrap">
     <table className="pg-ls-assignment-table">
       <thead><tr><th className="select-col">Select</th><th>Sr.</th><th>{isPh?"PH Sender":"GH Receiver"}</th><th>User ID</th><th>Wallet Address</th>{!isPh&&<th>GH Type</th>}<th>Requested</th><th>Available</th><th>Date / Time</th></tr></thead>
-      <tbody>{rows.map((row,index)=><tr key={row.id} className={selected.includes(row.id)?"is-selected":""}>
+      <tbody>{rows.map((row,index)=><tr key={row.id} className={`${selected.includes(row.id)?"is-selected":""}${isPh&&row.is_grace_ph?" pg-ls-grace-row":""}`}>
         <td className="select-col"><input type="checkbox" aria-label={`Select ${isPh?"PH":"GH"} ${row.id}`} checked={selected.includes(row.id)} onChange={()=>onToggle(row.id)}/></td>
         <td>{index+1}</td>
         <td>
           <b>{row.member_name||row.system_id||(isPh?"PH Member":"GH Receiver")}</b>
           <small>{isPh?short(row.id):`Sys: ${short(row.id)}`}</small>
+          {isPh&&row.is_grace_ph&&<GracePhTag row={row} nowMs={nowMs} />}
           {!isPh&&row.master_gh_id&&row.master_gh_id!==row.id&&<small>Master: {short(row.master_gh_id)}</small>}
         </td>
         <td>{row.system_id||row.user_code||row.referral_code||short(row.member_id)}</td>
@@ -1179,7 +1209,7 @@ function GHTypeBadge({ type }) {
   return <small className="pg-ls-gh-tag white">NORMAL PH USER GH</small>;
 }
 
-function QueueTable({ title, description, rows, kind }) {
+function QueueTable({ title, description, rows, kind, nowMs }) {
   return (
     <div className="pg-ls-table-card">
       <div className="pg-ls-card-title">
@@ -1207,11 +1237,12 @@ function QueueTable({ title, description, rows, kind }) {
           </thead>
           <tbody>
             {rows.map((x, index) => (
-              <tr key={x.id}>
+              <tr key={x.id} className={kind === "ph" && x.is_grace_ph ? "pg-ls-grace-row" : undefined}>
                 <td>{index + 1}</td>
                 <td>
                   <b>{x.member_name || "Member"}</b>
                   <small>{x.system_id || x.user_code || x.referral_code || short(x.member_id)}</small>
+                  {kind === "ph" && x.is_grace_ph && <GracePhTag row={x} nowMs={nowMs} />}
                   {kind === "gh" && <><GHTypeBadge type={x.gh_type}/>{x.metadata?.splitPart&&<small className="pg-ls-gh-wait-tag">MASTER {short(x.master_gh_id||x.metadata.memberRequestId)} · PART {x.metadata.splitPart}/2</small>}</>}
                 </td>
                 <td>

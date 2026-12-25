@@ -1327,3 +1327,26 @@
 .pg-ls-wallet-intel th { color:var(--mi-saffron-soft,#ffe08a); text-transform:uppercase; font-size:9px; letter-spacing:.5px; }
 .pg-ls-wallet-intel td small { display:block; margin-top:3px; color:var(--mi-ink-muted,#8a94bd); }
 .pg-ls-wallet-intel-note { margin:0; padding:10px 14px; color:var(--mi-ink-muted,#8a94bd); font-size:9px; border-top:1px solid rgba(92,61,30,.35); }
+
+/* Urgent Yellow GRACE PH tag & row tint inside Admin PH User List */
+.pg-ls-grace-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 5px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(250, 204, 21, 0.18);
+  border: 1px solid rgba(250, 204, 21, 0.72);
+  color: #fde047;
+  font: 800 9.5px var(--mi-font-mono, ui-monospace, monospace);
+  letter-spacing: 0.3px;
+  white-space: nowrap;
+  box-shadow: 0 0 12px rgba(250, 204, 21, 0.22);
+}
+tr.pg-ls-grace-row td {
+  background: rgba(250, 204, 21, 0.055) !important;
+}
+tr.pg-ls-grace-row td:first-child {
+  box-shadow: inset 3px 0 0 #facc15;
+}
