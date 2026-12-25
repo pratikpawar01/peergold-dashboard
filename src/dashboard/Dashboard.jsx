@@ -1805,17 +1805,16 @@ export default function Dashboard({ user, onLogout }) {
       }
       setPhStreakData((prev) => ({
         ...prev,
+        todayPhAlreadyRequested: true,
         todayRequestedCount: Number(prev.todayRequestedCount || 0) + requestedCount,
         remainingPhToRequest: Number(result.remainingPhToRequest ?? 0),
-        streakReinstatementPending: Boolean(result.streakReinstatementPending ?? prev.streakReinstatementPending)
+        streakReinstatementPending: false
       }));
 
       setPhRequestSuccess({
         quantity: requestedCount,
         requestId: result.requests?.[0]?.id || "",
-        message: result.streakReinstatementPending
-          ? "Additional PH requested. Your previously counted streak is now pending. Complete the payment by the grace deadline to reinstate it."
-          : (result.message || `${requestedCount} PH request(s) submitted successfully and released to Link Swap assignment.`)
+        message: result.message || `${requestedCount} PH request(s) submitted successfully and released to Link Swap assignment.`
       });
 
       // Show the approved requests at once, then confirm with the server.
@@ -2463,16 +2462,18 @@ export default function Dashboard({ user, onLogout }) {
   );
   const isTodayStreakDone = Boolean(
     phStreakData.todayCycle?.status === "COMPLETED" &&
-    !isGraceActive &&
-    !phStreakData.streakReinstatementPending
+    !isGraceActive
+  );
+  const todayPhAlreadyRequested = Boolean(
+    phStreakData.todayPhAlreadyRequested ||
+    Number(phStreakData.todayRequestedCount || 0) > 0 ||
+    ["PENDING", "COMPLETED"].includes(phStreakData.todayCycle?.status)
   );
   const hasUpcomingGrace = Boolean(
     phStreakData.timer?.grace_started_at &&
     istNow.getTime() < new Date(phStreakData.timer.grace_started_at).getTime()
   );
-  const streakUpgradeNoteText = phStreakData.todayCycle?.status === "PENDING"
-    ? "Complete your requested PH before upgrading again."
-    : "Upgrade before requesting PH to include the extra PH today. If you upgraded by mistake after completing today’s streak, don’t request it; it reverts at 12:00 AM.";
+  const streakUpgradeNoteText = "Today's PH can be upgraded only before requesting PH. Once requested, upgrade unlocks again at 12:00 AM IST.";
 
   const copyReferral = async () => {
     const inviteUrl = `${window.location.origin}/?ref=${encodeURIComponent(user?.referralCode || "")}`;
@@ -3046,26 +3047,6 @@ export default function Dashboard({ user, onLogout }) {
                       </button>
                     </div>
                   </div>
-                ) : !phStreakData.hasSubmittedFirstPh ? (
-                  <div className="inset-panel pg-ph-streak-commit-rn pg-ph-streak-upgrade pg-ph-streak-compact-commit pg-ph-streak-action-card">
-                    <div className="pg-ph-streak-upgrade-heading">
-                      <strong>Commitment Saved: {Number(phStreakData.streak?.daily_ph_commitment || phStreakCommitment)} PH</strong>
-                      <button
-                        ref={streakInfoBtnRef}
-                        type="button"
-                        className={`pg-streak-info-btn ${streakInfoOpen ? "is-open" : ""}`}
-                        aria-label="PH streak commitment information"
-                        aria-expanded={streakInfoOpen}
-                        title="More information"
-                        onClick={() => setStreakInfoOpen((open) => !open)}
-                      >
-                        i
-                      </button>
-                    </div>
-                    <small style={{ color: "var(--text-muted)", fontSize: "0.7rem", lineHeight: 1.3 }}>
-                      Request your first committed PH below to unlock streak upgrade.
-                    </small>
-                  </div>
                 ) : (
                   <div className="inset-panel pg-ph-streak-commit-rn pg-ph-streak-upgrade pg-ph-streak-compact-commit pg-ph-streak-action-card pg-ph-streak-upgrade-card">
                     <div className="pg-ph-streak-upgrade-heading">
@@ -3083,13 +3064,32 @@ export default function Dashboard({ user, onLogout }) {
                       </button>
                     </div>
                     <div className="pg-ph-streak-commit-controls">
-                      <select id="pg-ph-streak-count" aria-label="New daily total" value={phStreakCommitment} onChange={(e) => setPhStreakCommitment(e.target.value)}>
+                      <select
+                        id="pg-ph-streak-count"
+                        aria-label="New daily total"
+                        value={phStreakCommitment}
+                        onChange={(e) => setPhStreakCommitment(e.target.value)}
+                        disabled={todayPhAlreadyRequested}
+                      >
                         {Array.from({ length: 10 }, (_, i) => i + 1).filter((value) => value >= Number(phStreakData.streak.daily_ph_commitment)).map((value) => (
                           <option key={value} value={value}>{value} PH{value > 1 ? "s" : ""} daily</option>
                         ))}
                       </select>
-                      <button type="button" className="pg-gold-button" onClick={() => setShowUpgradeCommitConfirm(true)} disabled={phStreakBusy || phStreakData.streakReinstatementPending || phStreakData.todayCycle?.status === "PENDING" || Number(phStreakCommitment) <= Number(phStreakData.streak.daily_ph_commitment)}>
-                        Upgrade Streak
+                      <button
+                        type="button"
+                        className={`pg-gold-button${todayPhAlreadyRequested ? " pg-upgrade-locked-btn" : ""}`}
+                        onClick={() => {
+                          if (todayPhAlreadyRequested) {
+                            const lockedMsg = "Today's PH has already been requested. PH commitment can only be upgraded before requesting PH.";
+                            setPhStreakMessage(lockedMsg);
+                            showToast(lockedMsg, "warning");
+                            return;
+                          }
+                          setShowUpgradeCommitConfirm(true);
+                        }}
+                        disabled={phStreakBusy || (!todayPhAlreadyRequested && Number(phStreakCommitment) <= Number(phStreakData.streak.daily_ph_commitment))}
+                      >
+                        {todayPhAlreadyRequested ? "Locked Until 12 AM" : "Upgrade Streak"}
                       </button>
                     </div>
                   </div>
@@ -3114,7 +3114,7 @@ export default function Dashboard({ user, onLogout }) {
                     <div className="pg-streak-info-list">
                       <div className="pg-streak-info-item">
                         <span className="pg-streak-info-num">1st</span>
-                        <p>Before requesting PH, an upgrade increases today’s required PH total. After today’s streak is complete, an unrequested upgrade reverts at midnight; requesting the extra PH makes the streak pending until that payment is completed. Each increase adds an independent seven-success qualification group. Downgrades are not allowed.</p>
+                        <p>PH commitment can only be upgraded before requesting today’s PH. Once today’s PH is requested, the upgrade button locks until 12:00 AM IST. Each increase adds an independent seven-success qualification group. Downgrades are not allowed.</p>
                       </div>
                       <div className="pg-streak-info-item">
                         <span className="pg-streak-info-num">2nd</span>
@@ -3169,11 +3169,6 @@ export default function Dashboard({ user, onLogout }) {
                           <div className="pg-ph-streak-progress"><span style={{ width: `${cohort.qualified ? 100 : Math.min(100, cohort.successfulStreakCount / 7 * 100)}%` }} /></div>
                         </div>
                       ))}
-                    </div>
-                  )}
-                  {phStreakData.streakReinstatementPending && phStreakData.cycle?.status !== 'RESTORATION' && phStreakData.cycle?.status !== 'MISSED' && (
-                    <div className="pg-ph-streak-message" role="status">
-                      <strong>STREAK PENDING</strong> · Complete the additional PH payment before the grace deadline to reinstate your streak.
                     </div>
                   )}
                   <p className="pg-ph-streak-lock-note">

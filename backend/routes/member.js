@@ -402,40 +402,34 @@ router.get('/ph-streak', async (req,res,next) => {
     if (!todayCycle && ((activeCycle?.status === 'RESTORATION' && !activeCycle?.restored_at) || activeCycle?.post_completion_upgrade_pending)) remainingPhToRequest = 0;
     if (gracePeriodActive) remainingPhToRequest = 0;
     if (todayCycle?.status === 'COMPLETED') {
-      // A post-completion upgrade is optional until the user actually submits
-      // its extra PH request. Only unallocated PH in incremental groups is shown.
-      const incrementalRemaining = await pool.query(`SELECT COALESCE(SUM(GREATEST(g.ph_quantity-COALESCE(a.allocated,0),0)),0)::int AS remaining
-        FROM ph_streak_cycle_groups cg
-        JOIN ph_streak_commitment_groups g ON g.id=cg.group_id AND g.status='ACTIVE'
-        LEFT JOIN (
-          SELECT group_id,COUNT(*)::int AS allocated
-          FROM ph_streak_cycle_group_requests WHERE cycle_id=$1::uuid GROUP BY group_id
-        ) a ON a.group_id=g.id
-        WHERE cg.cycle_id=$1::uuid AND cg.is_incremental=TRUE`, [todayCycle.id]);
-      remainingPhToRequest = Number(incrementalRemaining.rows[0]?.remaining || 0);
+      // Post-request/post-completion upgrades are disabled: commitment can only
+      // be upgraded before requesting today's PH.
+      remainingPhToRequest = 0;
     }
-    // A user who already punched Streak #1 (completed >= 1 PH or reverted via
-    // same-day upgrade) is NOT a zero-streak tester: they keep the 24h Grace
-    // Period and Restore Streak window and are NOT frozen 11 PM - 12 AM.
+    // A user who already punched Streak #1 (completed >= 1 PH) is NOT a
+    // zero-streak tester: they keep the 24h Grace Period and Restore window.
     const isZeroStreakMember =
       Number(memberState.rows[0]?.overall_successful_streak_count || 0) === 0 &&
-      Number(todayCycle?.post_completion_upgrade_streak_before || 0) === 0 &&
-      !Boolean(todayCycle?.post_completion_upgrade_pending) &&
       Number(totals.rows[0]?.total_ph || 0) === 0;
     const zeroStreakFreezeActive = isZeroStreakMember && isZeroStreakFreezeWindow(Date.now());
+    const todayPhAlreadyRequested = Boolean(
+      todayRequestedCount > 0 ||
+      ['PENDING','COMPLETED'].includes(todayCycle?.status)
+    );
     res.json({success:true,hasSubmittedFirstPh:Boolean(firstPhRequest.rows[0]?.has_submitted_first_ph),
+    todayPhAlreadyRequested,
     zeroStreakNoGrace:isZeroStreakMember,zeroStreakFreezeActive,
     streak:(groups.rows.length||memberState.rowCount)?{
       daily_ph_commitment:memberState.rows[0]?.streak_active===false?0:total,successful_streak_count:Number(memberState.rows[0]?.overall_successful_streak_count||0),
       restoration_attempts:restorationAttempts,streak_active:memberState.rows[0]?.streak_active!==false,
       total_ph_count:Number(totals.rows[0]?.total_ph||0),total_ph_usdt:Number(totals.rows[0]?.total_ph_value||0),
       last_break_stage:Number(activeCycle?.break_stage||memberState.rows[0]?.last_break_stage||0),
-      completed_ph_count:Number(todayCycle?.completed_quantity||0),status:(todayCycle?.status==='RESTORATION'||current.rows[0]?.status==='RESTORATION')?'RESTORATION':((todayCycle?.post_completion_upgrade_pending||current.rows[0]?.post_completion_upgrade_pending)?'UPGRADE_PENDING':(todayCycle?.status||current.rows[0]?.status||'ACTIVE')),restoration_deadline_at:current.rows[0]?.restoration_deadline_at||null
+      completed_ph_count:Number(todayCycle?.completed_quantity||0),status:(todayCycle?.status==='RESTORATION'||current.rows[0]?.status==='RESTORATION')?'RESTORATION':(todayCycle?.status||current.rows[0]?.status||'ACTIVE'),restoration_deadline_at:current.rows[0]?.restoration_deadline_at||null
     }:null,groups:groups.rows.map(g=>({...g,ph_quantity:Number(g.ph_quantity),successful_streak_count:Number(g.successful_streak_count)})),
     streakStarted:groups.rows.length>0,lockedDailyPhCommitment:total||null,
     history:history.rows.reverse(),cycle:current.rows[0]||null,todayCycle,
-    streakReinstatementPending:Boolean(todayCycle?.post_completion_upgrade_pending || current.rows[0]?.post_completion_upgrade_pending),
-    streakReinstatementDeadline:todayCycle?.post_completion_upgrade_grace_deadline_at || current.rows[0]?.post_completion_upgrade_grace_deadline_at || null,
+    streakReinstatementPending:false,
+    streakReinstatementDeadline:null,
     todayRequestedCount,remainingPhToRequest,gracePeriodActive,cycleHistory:cycleHistory.rows.reverse(),
     timer:{...timer.rows[0],buffer_deadline_at:timer.rows[0]?.grace_deadline_at||null},
     restoration:{walletAddress:restorationWalletResult?.address||null,attempts:restorationAttempts,fee:restorationFee,availableAt:activeCycle?.restore_available_at||null,expiresAt:activeCycle?.restore_expires_at||null,available:restoreWindowOpen,breakStage:Number(activeCycle?.break_stage||0),totalStreak:Number(activeCycle?.break_stage||0),totalPH:Number(activeCycle?.break_total_ph||0),totalPHUsdt:Number(activeCycle?.break_total_ph_value||0)}});
@@ -454,15 +448,23 @@ router.post('/ph-streak/commit', async (req,res,next) => {
     if(!member.rowCount||member.rows[0].status!=='active') throw fail('Active member account required.',403);
     const pendingRestore=await client.query(`SELECT id FROM ph_streak_daily_cycles WHERE member_id=$1::uuid AND status='RESTORATION' AND restored_at IS NULL LIMIT 1 FOR UPDATE`,[req.auth.sub]);
     if(pendingRestore.rowCount) throw fail('Restore your streak before changing your daily PH commitment.',409);
-    const pendingUpgrade=await client.query(`SELECT id FROM ph_streak_daily_cycles
-      WHERE member_id=$1::uuid AND post_completion_upgrade_pending=TRUE AND restored_at IS NULL
-        AND post_completion_upgrade_grace_deadline_at>NOW() LIMIT 1 FOR UPDATE`,[req.auth.sub]);
-    if(pendingUpgrade.rowCount) throw fail('Complete the additional PH payment or let its grace period finish before upgrading again.',409);
     const existing=await client.query(`SELECT COALESCE(SUM(ph_quantity),0)::int AS total,COUNT(*)::int AS groups
       FROM ph_streak_commitment_groups WHERE member_id=$1 AND status='ACTIVE'`,[req.auth.sub]);
     const total=Number(existing.rows[0].total||0);
     if(requested<total) throw fail(`Your current commitment is ${total} PH. Downgrades are not allowed.`,409);
     if(requested===total && total>0){await client.query('COMMIT');return res.json({success:true,dailyPhCommitment:total,alreadyCommitted:true,message:'Your current PH commitment is already active.'});}
+
+    // Single universal rule for both zero-streak and regular users:
+    // PH commitment can ONLY be upgraded BEFORE requesting today's PH.
+    const todayCycle=await client.query(`SELECT c.id,c.status,COUNT(DISTINCT cr.ph_id)::int AS requested_count
+      FROM ph_streak_daily_cycles c
+      LEFT JOIN ph_streak_cycle_requests cr ON cr.cycle_id=c.id
+      WHERE c.member_id=$1::uuid AND c.cycle_date=(NOW() AT TIME ZONE 'Asia/Kolkata')::date
+      GROUP BY c.id LIMIT 1`,[req.auth.sub]);
+    if(todayCycle.rowCount && (Number(todayCycle.rows[0].requested_count||0)>0 || ['PENDING','COMPLETED'].includes(todayCycle.rows[0].status))){
+      throw fail("Today's PH has already been requested. PH commitment can only be upgraded before requesting PH.",409);
+    }
+
     const increase=requested-total;
     const allGroups=await client.query(`SELECT COALESCE(MAX(group_number),0)::int AS max_group FROM ph_streak_commitment_groups WHERE member_id=$1`,[req.auth.sub]);
     const groupNumber=Number(allGroups.rows[0].max_group||0)+1;
@@ -479,33 +481,10 @@ router.post('/ph-streak/commit', async (req,res,next) => {
     await client.query(`INSERT INTO ph_streak_event_history(member_id,group_id,event_key,event_type,ph_quantity,status,details)
       VALUES($1::uuid,$2::uuid,$3,'STREAK_STARTED',$4,'ACTIVE',$5::jsonb) ON CONFLICT(event_key) DO NOTHING`,
       [req.auth.sub,groupId,`streak-group-started:${groupId}`,increase,JSON.stringify({groupNumber,dailyCommitment:requested,startsNewGeneration:total===0})]);
-    // If today's original cycle was already completed, attach this newly created
-    // qualification group to that same date as an incremental-only group. Its PH
-    // completion can advance this group, but must never award a second daily streak.
-    const todayCycle=await client.query(`SELECT id,status FROM ph_streak_daily_cycles
-      WHERE member_id=$1::uuid AND cycle_date=(NOW() AT TIME ZONE 'Asia/Kolkata')::date FOR UPDATE`,[req.auth.sub]);
-    if(todayCycle.rowCount && todayCycle.rows[0].status==='PENDING')
-      throw fail('Complete your already-requested PH before upgrading. To include extra PH in today’s streak, upgrade before requesting PH.',409);
-    const temporaryPostCompletionUpgrade = Boolean(todayCycle.rowCount && todayCycle.rows[0].status==='COMPLETED');
-    if(temporaryPostCompletionUpgrade){
-      await client.query(`INSERT INTO ph_streak_cycle_groups(cycle_id,group_id,is_incremental)
-        VALUES($1::uuid,$2::uuid,TRUE) ON CONFLICT(cycle_id,group_id) DO UPDATE SET is_incremental=TRUE`,
-        [todayCycle.rows[0].id,groupId]);
-      await client.query(`UPDATE ph_streak_daily_cycles SET commitment_total=$2::smallint
-        WHERE id=$1::uuid AND status='COMPLETED'`,[todayCycle.rows[0].id,requested]);
-      const expiresAt = await client.query(`SELECT ((date_trunc('day',NOW() AT TIME ZONE 'Asia/Kolkata') + INTERVAL '1 day') AT TIME ZONE 'Asia/Kolkata') AS expires_at`);
-      await client.query(`INSERT INTO ph_streak_upgrade_intents(
-          id,member_id,cycle_id,group_id,previous_commitment,upgraded_commitment,status,expires_at
-        ) VALUES($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::smallint,$6::smallint,'PENDING',$7::timestamptz)
-        ON CONFLICT(group_id) DO NOTHING`,
-        [crypto.randomUUID(),req.auth.sub,todayCycle.rows[0].id,groupId,total,requested,expiresAt.rows[0].expires_at]);
-    }
     await client.query('COMMIT');
     res.status(total?200:201).json({success:true,groupId,dailyPhCommitment:requested,addedPH:increase,
-      temporaryPostCompletionUpgrade,
-      message:temporaryPostCompletionUpgrade
-        ? `Temporary upgrade to ${requested} PH. If you do not request the additional PH before 12:00 AM IST, the upgrade will automatically revert. Your completed streak is protected.`
-        : total?`Commitment increased to ${requested} PH. Your additional ${increase} PH qualification group starts its own 7-success track.`:`Your initial commitment of ${requested} PH per day is active.`});
+      temporaryPostCompletionUpgrade:false,
+      message:total?`Commitment increased to ${requested} PH. Your additional ${increase} PH qualification group starts its own 7-success track.`:`Your initial commitment of ${requested} PH per day is active.`});
   } catch(error){try{await client.query('ROLLBACK')}catch(_){} next(error);} finally{client.release();}
 });
 
@@ -1955,52 +1934,9 @@ router.post('/ph-requests/request-batch', async (req,res,next)=>{
           JSON.stringify({phRequestId:item.ph_id,pinId:item.pin_id,groupNumber:Number(groups.rows.find(g=>g.id===groupId)?.group_number||0)})]);
       requests.push(request.rows[0]);
     }
-    let streakReinstatementPending = Boolean(existingCycle?.post_completion_upgrade_pending);
-    if (existingCycle?.status === 'COMPLETED' && !existingCycle.post_completion_upgrade_pending) {
-      const upgradeIntent = await client.query(`SELECT id FROM ph_streak_upgrade_intents
-        WHERE member_id=$1::uuid AND cycle_id=$2::uuid AND status='REQUESTED' LIMIT 1`,[req.auth.sub,cycleId]);
-      if (upgradeIntent.rowCount) {
-        const streakBefore = Number(existingCycle.successful_cycle_number || streakState.rows[0]?.overall_successful_streak_count || 0);
-        const currentStateCount = Number(streakState.rows[0]?.overall_successful_streak_count || 0);
-        const toIsoDateKey = (value) => {
-          if (!value) return null;
-          if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}/.test(value.trim())) return value.trim().slice(0, 10);
-          const d = value instanceof Date ? value : new Date(value);
-          if (Number.isNaN(d.getTime())) return null;
-          return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-        };
-        const currentStateDate = toIsoDateKey(streakState.rows[0]?.last_successful_cycle_date);
-        const targetCycleDate = toIsoDateKey(cycleDate);
-        if (streakBefore < 1 || currentStateCount !== streakBefore || !currentStateDate || currentStateDate !== targetCycleDate)
-          throw fail('Your completed streak state changed. Refresh PH Activity before requesting the upgraded PH.',409);
-        const graceDeadline = await client.query(`SELECT ((($1::date + 2)::timestamp) AT TIME ZONE 'Asia/Kolkata') AS deadline`,[cycleDate]);
-        await client.query(`UPDATE ph_streak_daily_cycles SET post_completion_upgrade_pending=TRUE,
-            post_completion_upgrade_streak_before=$2::int,post_completion_upgrade_requested_at=NOW(),
-            post_completion_upgrade_grace_deadline_at=$3::timestamptz,break_stage=$2::int
-          WHERE id=$1::uuid AND status='COMPLETED' AND post_completion_upgrade_pending=FALSE`,
-          [cycleId,streakBefore,graceDeadline.rows[0].deadline]);
-        // Suspend the just-counted day immediately. Preserve the prior completed
-        // streak stage so successful PH or the existing restoration workflow can reinstate it.
-        const previousCycle = await client.query(`SELECT MAX(cycle_date)::text AS cycle_date
-          FROM ph_streak_daily_cycles WHERE member_id=$1::uuid AND status='COMPLETED'
-            AND cycle_date<$2::date AND successful_cycle_number=$3::int-1`,[req.auth.sub,cycleDate,streakBefore]);
-        await client.query(`UPDATE ph_streak_member_state SET
-            overall_successful_streak_count=GREATEST(0,$2::int-1),
-            last_successful_cycle_date=$3::date,updated_at=NOW()
-          WHERE member_id=$1::uuid AND overall_successful_streak_count=$2::int AND last_successful_cycle_date=$4::date`,
-          [req.auth.sub,streakBefore,previousCycle.rows[0]?.cycle_date||null,cycleDate]);
-        const suspendedState = await client.query(`SELECT overall_successful_streak_count,last_successful_cycle_date
-          FROM ph_streak_member_state WHERE member_id=$1::uuid`,[req.auth.sub]);
-        if (Number(suspendedState.rows[0]?.overall_successful_streak_count||0) !== Math.max(0,streakBefore-1))
-          throw fail('Could not safely suspend the completed streak for the additional PH request. Please refresh and retry.',409);
-        await client.query(`INSERT INTO ph_streak_event_history(member_id,cycle_id,event_key,event_type,streak_number,ph_quantity,status,details)
-          VALUES($1::uuid,$2::uuid,$3,'STREAK_SUSPENDED_FOR_EXTRA_PH',$4,$5,'PENDING',$6::jsonb)
-          ON CONFLICT(event_key) DO NOTHING`,[req.auth.sub,cycleId,`streak-upgrade-suspended:${cycleId}`,streakBefore,quantity,
-          JSON.stringify({reason:'POST_COMPLETION_EXTRA_PH_REQUESTED',graceStartsAt:graceDeadline.rows[0].deadline,
-            graceDeadlineAt:graceDeadline.rows[0].deadline,originalStreakStage:streakBefore,originalPHHistoryPreserved:true})]);
-        streakReinstatementPending = true;
-      }
-    }
+    // Streak-revert system removed: post-request/post-completion upgrades are
+    // blocked upfront, so requesting today's PH never reverts a counted streak.
+    const streakReinstatementPending = false;
     const remainingPins = await client.query(`SELECT COUNT(*)::int AS available FROM pin_purchases WHERE member_id=$1::uuid AND status='AVAILABLE'`, [req.auth.sub]);
     await client.query('COMMIT');
     await require('../services/telegram/notificationService').flushQueueSafely({ limit: 12 });
@@ -2009,9 +1945,7 @@ router.post('/ph-requests/request-batch', async (req,res,next)=>{
       phRequestsToday:Number(used.rows[0].total||0)+requests.length,
       phRequestsRemaining:Math.max(0,platformSettings.dailyPhLimit-Number(used.rows[0].total||0)-requests.length),
       remainingPhToRequest:0,
-      message:streakReinstatementPending
-        ? `Additional PH requested. Complete payment by the end of the grace period to reinstate your streak.`
-        : `${requests.length} remaining PH request(s) submitted and released to Link Swap assignment.`});
+      message:`${requests.length} remaining PH request(s) submitted and released to Link Swap assignment.`});
   }catch(error){try{await client.query('ROLLBACK')}catch(_){} next(error);}
   finally{client.release();}
 });

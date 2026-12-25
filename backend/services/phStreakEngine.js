@@ -180,36 +180,9 @@ async function recordVerifiedPH(client, { ph, memberId, transactionHash, verifie
       await releaseQualifiedGroupGH(client,{memberId,group,cycleId,successNumber:next});
     }
     if (cycle.post_completion_upgrade_pending === true) {
-      const pendingProgress = await client.query(`SELECT
-          COALESCE(SUM(g.ph_quantity),0)::int AS required,
-          COUNT(*) FILTER (WHERE cr.completed_at IS NOT NULL)::int AS completed
-        FROM ph_streak_cycle_groups cg
-        JOIN ph_streak_commitment_groups g ON g.id=cg.group_id AND g.status='ACTIVE'
-        LEFT JOIN ph_streak_cycle_group_requests cgr ON cgr.cycle_id=cg.cycle_id AND cgr.group_id=cg.group_id
-        LEFT JOIN ph_streak_cycle_requests cr ON cr.cycle_id=cgr.cycle_id AND cr.ph_id=cgr.ph_id
-        WHERE cg.cycle_id=$1::uuid AND cg.is_incremental=TRUE`,[cycleId]);
-      const requiredExtra = Number(pendingProgress.rows[0]?.required || 0);
-      const completedExtra = Number(pendingProgress.rows[0]?.completed || 0);
-      if (requiredExtra > 0 && completedExtra >= requiredExtra) {
-        const streakToRestore = Number(cycle.post_completion_upgrade_streak_before || cycle.successful_cycle_number || 0);
-        await client.query(`UPDATE ph_streak_member_state SET
-            overall_successful_streak_count=GREATEST(overall_successful_streak_count,$2::int),
-            last_successful_cycle_date=$3::date,streak_active=TRUE,updated_at=NOW()
-          WHERE member_id=$1::uuid`,[memberId,streakToRestore,toIsoDateKey(cycle.cycle_date)]);
-        await client.query(`UPDATE ph_streak_daily_cycles SET status='COMPLETED',post_completion_upgrade_pending=FALSE,
-            post_completion_upgrade_completed_at=NOW(),restoration_deadline_at=NULL,restore_available_at=NULL,restore_expires_at=NULL
-          WHERE id=$1::uuid AND post_completion_upgrade_pending=TRUE`,[cycleId]);
-        await client.query(`UPDATE ph_streak_upgrade_intents SET status='COMPLETED'
-          WHERE cycle_id=$1::uuid AND status='REQUESTED'`,[cycleId]);
-        await client.query(`INSERT INTO ph_streak_event_history(member_id,cycle_id,event_key,event_type,streak_number,ph_quantity,status,details)
-          VALUES($1::uuid,$2::uuid,$3,'STREAK_REINSTATED_AFTER_EXTRA_PH',$4,$5,'COMPLETED',$6::jsonb)
-          ON CONFLICT(event_key) DO NOTHING`,[memberId,cycleId,`streak-upgrade-reinstated:${cycleId}`,streakToRestore,requiredExtra,
-          JSON.stringify({requiredExtraPH:requiredExtra,completedExtraPH:completedExtra,originalStreakStage:streakToRestore,
-            dailyStreakCreditedOnce:true,verifiedAt:new Date(minedAtMs).toISOString()})]);
-      }
-      return { tracked:true, completed, required:Number(cycle.commitment_total), incremental:true,
-        dailyStreakCredited:false, streakReinstated:requiredExtra>0 && completedExtra>=requiredExtra,
-        extraCompleted:completedExtra,extraRequired:requiredExtra };
+      // Legacy safety cleanup only: streak-revert system is retired.
+      await client.query(`UPDATE ph_streak_daily_cycles SET status='COMPLETED',post_completion_upgrade_pending=FALSE
+        WHERE id=$1::uuid AND post_completion_upgrade_pending=TRUE`,[cycleId]);
     }
     return { tracked:true, completed, required:Number(cycle.commitment_total), incremental:true, dailyStreakCredited:false };
   }

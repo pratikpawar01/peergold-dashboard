@@ -4892,6 +4892,13 @@ body {
   white-space: nowrap;
 }
 
+.pg-shell .pg-upgrade-locked-btn {
+  opacity: 0.62 !important;
+  filter: grayscale(0.45);
+  border-color: rgba(255, 186, 43, 0.28) !important;
+  cursor: pointer !important;
+}
+
 .pg-shell .pg-streak-arc-panel {
   display: grid;
   place-items: center;
