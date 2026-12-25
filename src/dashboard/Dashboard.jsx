@@ -1811,8 +1811,14 @@ export default function Dashboard({ user, onLogout }) {
       setPhMessage("Commit your daily PH count before submitting PH requests.");
       return;
     }
-    if (isGraceActive || phStreakData.gracePeriodActive) {
-      setPhMessage("Your previous PH is still unpaid in the grace period. Complete that PH payment to count your streak before requesting a new PH.");
+    const graceNeedsReq = Boolean(phStreakData.graceCycleNeedsRequest && Number(phStreakData.graceRemainingToRequest || 0) > 0);
+    const istHourNow = new Date(istNow.getTime() + 330 * 60 * 1000).getUTCHours();
+    if ((isGraceActive || phStreakData.gracePeriodActive) && !graceNeedsReq) {
+      setPhMessage("Your Grace Period PH is already requested. Complete that payment before 12:00 AM IST to save your streak.");
+      return;
+    }
+    if ((isGraceActive || phStreakData.gracePeriodActive) && graceNeedsReq && (istHourNow === 23 || phStreakData.graceFreezeActive)) {
+      setPhMessage("Grace Period PH requests are frozen from 11:00 PM to 12:00 AM IST. Request before 11:00 PM IST to save your streak.");
       return;
     }
     if (!Number.isInteger(quantity) || quantity < 1) {
@@ -1857,6 +1863,9 @@ export default function Dashboard({ user, onLogout }) {
         todayPhAlreadyRequested: true,
         todayRequestedCount: Number(prev.todayRequestedCount || 0) + requestedCount,
         remainingPhToRequest: Number(result.remainingPhToRequest ?? 0),
+        graceCycleNeedsRequest: false,
+        graceRemainingToRequest: 0,
+        graceHasUnpaidPh: Boolean(prev.gracePeriodActive || isGraceActive || prev.graceHasUnpaidPh),
         streakReinstatementPending: false
       }));
 
