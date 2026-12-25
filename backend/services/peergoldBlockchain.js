@@ -61,12 +61,12 @@ class FailoverJsonRpcProvider extends AbstractProvider {
     this.invalidEndpoints = new Set();
     this.failedUntil = new Map();
     this.cooldownMs = 30_000;
-    const configuredTimeout=Number(process.env.PEERGOLD_RPC_TIMEOUT_MS || 7_000);
-    const timeout=Number.isFinite(configuredTimeout)?Math.max(5_000,Math.min(60_000,configuredTimeout)):7_000;
+    const configuredTimeout=Number(process.env.PEERGOLD_RPC_TIMEOUT_MS || 4_500);
+    const timeout=Number.isFinite(configuredTimeout)?Math.max(3_500,Math.min(60_000,configuredTimeout)):4_500;
     this.rpcProviders = urls.map((url) => {
       const request = new FetchRequest(url);
       request.timeout = timeout;
-      return new JsonRpcProvider(request, chainId, { staticNetwork: true, batchMaxCount: 1 });
+      return new JsonRpcProvider(request, chainId, { staticNetwork: true, batchMaxCount: 10 });
     });
   }
 
@@ -299,25 +299,70 @@ async function signPHBatchAuthorizations({ accountAddress, ownerAddress, instruc
   if (!Array.isArray(instructions) || instructions.length < 1 || instructions.length > 10) {
     throw Object.assign(new Error("A batch must contain between 1 and 10 fully matched PH requests."), { status: 400 });
   }
+  const provider = getProvider();
+  const cfg = config();
+  const privateKey = String(process.env.PEERGOLD_ADMIN_PRIVATE_KEY || "").trim();
+  if (!/^0x[0-9a-fA-F]{64}$/.test(privateKey)) {
+    throw Object.assign(new Error("PEERGOLD_ADMIN_PRIVATE_KEY is not configured for the testnet backend signer."), { status: 503 });
+  }
+  const normalizedAccount = getAddress(accountAddress);
+  const normalizedOwner = getAddress(ownerAddress);
+  const signer = new Wallet(privateKey, provider);
+  const factory = getFactory(provider);
+  const account = new Contract(normalizedAccount, ACCOUNT_ABI, provider);
+
+  // Run all on-chain integrity checks ONCE in parallel instead of repeating 5x per PH.
+  const [, currentAdmin, chainOwner, chainToken, mappedAccount] = await Promise.all([
+    assertNetwork(provider),
+    factory.admin(),
+    account.owner(),
+    account.token(),
+    factory.accountOf(normalizedOwner),
+  ]);
+  if (signer.address.toLowerCase() !== currentAdmin.toLowerCase()) {
+    throw Object.assign(new Error("Backend PH signer does not match the current Factory admin. Check PEERGOLD_ADMIN_PRIVATE_KEY."), { status: 503 });
+  }
+  if (chainOwner.toLowerCase() !== normalizedOwner.toLowerCase() ||
+      chainToken.toLowerCase() !== cfg.tokenAddress.toLowerCase() ||
+      mappedAccount.toLowerCase() !== normalizedAccount.toLowerCase()) {
+    throw Object.assign(new Error("Individual PEERGOLD account does not match the verified member wallet and configured token."), { status: 409 });
+  }
+
+  const domain = { name: "PEERGOLD User Account", version: "1", chainId: 97, verifyingContract: normalizedAccount };
+  const types = {
+    PHAuthorization: [
+      { name: "phRequestId", type: "bytes32" },
+      { name: "owner", type: "address" },
+      { name: "recipientA", type: "address" },
+      { name: "recipientB", type: "address" },
+      { name: "amountPerRecipient", type: "uint256" },
+      { name: "deadline", type: "uint256" },
+    ],
+  };
+
+  // Sign all instructions purely in memory (0 extra RPC calls inside loop).
   const signed = [];
   for (const instruction of instructions) {
-    const result = await signPHAuthorization({
-      accountAddress,
-      ownerAddress,
-      phRequestId: instruction.phRequestId,
-      recipientA: instruction.recipientA,
-      recipientB: instruction.recipientB,
-      deadline: instruction.deadline,
+    const phRequestBytes32 = keccak256(toUtf8Bytes(String(instruction.phRequestId)));
+    const recipientA = getAddress(instruction.recipientA);
+    const recipientB = getAddress(instruction.recipientB);
+    const signature = await signer.signTypedData(domain, types, {
+      phRequestId: phRequestBytes32,
+      owner: normalizedOwner,
+      recipientA,
+      recipientB,
+      amountPerRecipient: 10_000_000n,
+      deadline: BigInt(instruction.deadline),
     });
     signed.push({
       phRequestId: instruction.phRequestId,
-      phRequestBytes32: result.phRequestBytes32,
-      recipientA: getAddress(instruction.recipientA),
-      recipientB: getAddress(instruction.recipientB),
+      phRequestBytes32,
+      recipientA,
+      recipientB,
       deadline: Number(instruction.deadline),
-      signature: result.signature,
-      tokenAddress: config().tokenAddress,
-      factoryAddress: config().factoryAddress,
+      signature,
+      tokenAddress: cfg.tokenAddress,
+      factoryAddress: cfg.factoryAddress,
       chainId: 97,
     });
   }
@@ -360,19 +405,25 @@ async function verifySystemFeeTransfer({ txHash, senderAddress, recipientAddress
 
 async function verifyPHTransaction({ txHash, accountAddress, ownerAddress, phRequestBytes32, recipientA, recipientB, tokenAddress }) {
   const provider = getProvider();
-  await assertNetwork(provider);
-  const account = new Contract(getAddress(accountAddress), ACCOUNT_ABI, provider);
-  const [accountOwnerAddress, accountTokenAddress] = await Promise.all([account.owner(), account.token()]);
-  if (getAddress(accountOwnerAddress).toLowerCase() !== getAddress(ownerAddress).toLowerCase()) {
+  const normalizedAccount = getAddress(accountAddress);
+  const normalizedOwner = getAddress(ownerAddress);
+  const account = new Contract(normalizedAccount, ACCOUNT_ABI, provider);
+  // Wave 1: run network check, account checks & receipt lookup in parallel.
+  const [, accountOwnerAddress, accountTokenAddress, receipt] = await Promise.all([
+    assertNetwork(provider),
+    account.owner(),
+    account.token(),
+    provider.getTransactionReceipt(txHash),
+  ]);
+  if (getAddress(accountOwnerAddress).toLowerCase() !== normalizedOwner.toLowerCase()) {
     throw Object.assign(new Error("The PH smart account owner does not match the verified member wallet."), { status: 403 });
   }
   const expectedTokenAddress = getAddress(tokenAddress || accountTokenAddress);
   if (getAddress(accountTokenAddress).toLowerCase() !== expectedTokenAddress.toLowerCase()) {
     throw Object.assign(new Error("The PH smart account token does not match the token used for this payment."), { status: 409 });
   }
-  const receipt = await provider.getTransactionReceipt(txHash);
   if (!receipt || receipt.status !== 1) throw Object.assign(new Error("PH transaction is not confirmed successfully on BNB Testnet."), { status: 400 });
-  if (receipt.to?.toLowerCase() !== getAddress(accountAddress).toLowerCase() || receipt.from.toLowerCase() !== getAddress(ownerAddress).toLowerCase()) {
+  if (receipt.to?.toLowerCase() !== normalizedAccount.toLowerCase() || receipt.from.toLowerCase() !== normalizedOwner.toLowerCase()) {
     throw Object.assign(new Error("Transaction sender or destination does not match this PEERGOLD PH request."), { status: 400 });
   }
   const transfers = [];
@@ -382,12 +433,12 @@ async function verifyPHTransaction({ txHash, accountAddress, ownerAddress, phReq
     if (log.address.toLowerCase() === expectedTokenAddress.toLowerCase()) {
       try {
         const parsed = tokenInterface.parseLog(log);
-        if (parsed?.name === "Transfer" && parsed.args.from.toLowerCase() === getAddress(ownerAddress).toLowerCase()) {
+        if (parsed?.name === "Transfer" && parsed.args.from.toLowerCase() === normalizedOwner.toLowerCase()) {
           transfers.push({ to: parsed.args.to, amount: parsed.args.value });
         }
       } catch { /* Ignore unrelated token logs. */ }
     }
-    if (log.address.toLowerCase() === getAddress(accountAddress).toLowerCase()) {
+    if (log.address.toLowerCase() === normalizedAccount.toLowerCase()) {
       try {
         const parsed = accountInterface.parseLog(log);
         if (parsed?.name === "PHRecipientPaid") paidEvents.push(parsed);
@@ -404,43 +455,53 @@ async function verifyPHTransaction({ txHash, accountAddress, ownerAddress, phReq
   }
   if (paidEvents.length !== 2 || paidEvents.some((event, index) =>
     event.args.phRequestId.toLowerCase() !== phRequestBytes32.toLowerCase() ||
-    event.args.sender.toLowerCase() !== getAddress(ownerAddress).toLowerCase() ||
+    event.args.sender.toLowerCase() !== normalizedOwner.toLowerCase() ||
     event.args.recipient.toLowerCase() !== expectedRecipients[index] ||
     event.args.amount !== 10_000_000n || Number(event.args.splitIndex) !== index + 1)) {
     throw Object.assign(new Error("PEERGOLD account payment events do not match the approved PH instruction."), { status: 400 });
   }
   if (!executedEvent || executedEvent.args.phRequestId.toLowerCase() !== phRequestBytes32.toLowerCase() ||
-      executedEvent.args.sender.toLowerCase() !== getAddress(ownerAddress).toLowerCase() ||
+      executedEvent.args.sender.toLowerCase() !== normalizedOwner.toLowerCase() ||
       executedEvent.args.recipientA.toLowerCase() !== expectedA || executedEvent.args.recipientB.toLowerCase() !== expectedB ||
       executedEvent.args.totalAmount !== 20_000_000n) {
     throw Object.assign(new Error("PEERGOLD payment completion event is missing or does not match this PH request."), { status: 400 });
   }
-  if (!(await account.executedPH(phRequestBytes32))) throw Object.assign(new Error("The PH request reference is not marked executed by the account."), { status: 400 });
-  const minedBlock = await provider.getBlock(receipt.blockNumber);
+  // Wave 2: verify executedPH flag & block timestamp in parallel.
+  const [isExecuted, minedBlock] = await Promise.all([
+    account.executedPH(phRequestBytes32),
+    provider.getBlock(receipt.blockNumber),
+  ]);
+  if (!isExecuted) throw Object.assign(new Error("The PH request reference is not marked executed by the account."), { status: 400 });
   if (!minedBlock) throw Object.assign(new Error("The confirmed PH block timestamp is not available yet. Retry verification with the same transaction hash."), { status: 503 });
   return { blockNumber: receipt.blockNumber, blockTimestamp: Number(minedBlock.timestamp), transactionHash: receipt.hash };
 }
 
 async function verifyBatchPHTransaction({ txHash, accountAddress, ownerAddress, instructions, tokenAddress }) {
+  if (!Array.isArray(instructions) || instructions.length < 1 || instructions.length > 10) {
+    throw Object.assign(new Error("Invalid PH batch verification instructions."), { status: 400 });
+  }
   const provider = getProvider();
-  await assertNetwork(provider);
-  const account = new Contract(getAddress(accountAddress), ACCOUNT_ABI, provider);
-  const [accountOwnerAddress, accountTokenAddress] = await Promise.all([account.owner(), account.token()]);
-  if (getAddress(accountOwnerAddress).toLowerCase() !== getAddress(ownerAddress).toLowerCase()) {
+  const normalizedAccount = getAddress(accountAddress);
+  const normalizedOwner = getAddress(ownerAddress);
+  const account = new Contract(normalizedAccount, ACCOUNT_ABI, provider);
+  // Wave 1: run network check, account checks & receipt lookup in parallel.
+  const [, accountOwnerAddress, accountTokenAddress, receipt] = await Promise.all([
+    assertNetwork(provider),
+    account.owner(),
+    account.token(),
+    provider.getTransactionReceipt(txHash),
+  ]);
+  if (getAddress(accountOwnerAddress).toLowerCase() !== normalizedOwner.toLowerCase()) {
     throw Object.assign(new Error("The PH batch smart account owner does not match the verified member wallet."), { status: 403 });
   }
   const expectedTokenAddress = getAddress(tokenAddress || accountTokenAddress);
   if (getAddress(accountTokenAddress).toLowerCase() !== expectedTokenAddress.toLowerCase()) {
     throw Object.assign(new Error("The PH smart account token does not match the token used for this batch."), { status: 409 });
   }
-  if (!Array.isArray(instructions) || instructions.length < 1 || instructions.length > 10) {
-    throw Object.assign(new Error("Invalid PH batch verification instructions."), { status: 400 });
-  }
-  const receipt = await provider.getTransactionReceipt(txHash);
   if (!receipt || receipt.status !== 1) throw Object.assign(new Error("PH batch transaction is not confirmed successfully on BNB Testnet."), { status: 400 });
-  const normalizedAccount = getAddress(accountAddress).toLowerCase();
-  const normalizedOwner = getAddress(ownerAddress).toLowerCase();
-  if (receipt.to?.toLowerCase() !== normalizedAccount || receipt.from.toLowerCase() !== normalizedOwner) {
+  const normalizedAccountLower = normalizedAccount.toLowerCase();
+  const normalizedOwnerLower = normalizedOwner.toLowerCase();
+  if (receipt.to?.toLowerCase() !== normalizedAccountLower || receipt.from.toLowerCase() !== normalizedOwnerLower) {
     throw Object.assign(new Error("Batch transaction sender or destination does not match this PEERGOLD account."), { status: 400 });
   }
 
@@ -459,12 +520,12 @@ async function verifyBatchPHTransaction({ txHash, accountAddress, ownerAddress, 
     if (log.address.toLowerCase() === expectedTokenAddress.toLowerCase()) {
       try {
         const parsed = tokenInterface.parseLog(log);
-        if (parsed?.name === "Transfer" && parsed.args.from.toLowerCase() === normalizedOwner) {
+        if (parsed?.name === "Transfer" && parsed.args.from.toLowerCase() === normalizedOwnerLower) {
           transfers.push({ to: parsed.args.to.toLowerCase(), amount: parsed.args.value });
         }
       } catch { /* Ignore unrelated token logs. */ }
     }
-    if (log.address.toLowerCase() === normalizedAccount) {
+    if (log.address.toLowerCase() === normalizedAccountLower) {
       try {
         const parsed = accountInterface.parseLog(log);
         if (parsed?.name === "PHRecipientPaid") paidEvents.push(parsed);
@@ -484,7 +545,7 @@ async function verifyBatchPHTransaction({ txHash, accountAddress, ownerAddress, 
     const phIndex = Math.floor(index / 2);
     const splitIndex = (index % 2) + 1;
     return event.args.phRequestId.toLowerCase() !== expectedIds[phIndex] ||
-      event.args.sender.toLowerCase() !== normalizedOwner ||
+      event.args.sender.toLowerCase() !== normalizedOwnerLower ||
       event.args.recipient.toLowerCase() !== expectedRecipients[index] ||
       event.args.amount !== 10_000_000n || Number(event.args.splitIndex) !== splitIndex;
   })) {
@@ -493,7 +554,7 @@ async function verifyBatchPHTransaction({ txHash, accountAddress, ownerAddress, 
 
   if (executedEvents.length !== instructions.length || executedEvents.some((event, index) =>
     event.args.phRequestId.toLowerCase() !== expectedIds[index] ||
-    event.args.sender.toLowerCase() !== normalizedOwner ||
+    event.args.sender.toLowerCase() !== normalizedOwnerLower ||
     event.args.recipientA.toLowerCase() !== expectedRecipients[index * 2] ||
     event.args.recipientB.toLowerCase() !== expectedRecipients[index * 2 + 1] ||
     event.args.totalAmount !== 20_000_000n)) {
@@ -504,15 +565,18 @@ async function verifyBatchPHTransaction({ txHash, accountAddress, ownerAddress, 
   const batchEvent = batchEvents[0];
   const emittedIds = Array.from(batchEvent.args.phRequestIds, (id) => id.toLowerCase());
   if (emittedIds.length !== expectedIds.length || emittedIds.some((id, index) => id !== expectedIds[index]) ||
-      batchEvent.args.sender.toLowerCase() !== normalizedOwner ||
+      batchEvent.args.sender.toLowerCase() !== normalizedOwnerLower ||
       Number(batchEvent.args.phCount) !== instructions.length ||
       batchEvent.args.totalAmount !== BigInt(instructions.length) * 20_000_000n) {
     throw Object.assign(new Error("The PH batch summary event does not match the requested PH count and total."), { status: 400 });
   }
 
-  const executed = await Promise.all(instructions.map((item) => account.executedPH(item.phRequestBytes32)));
+  // Wave 2: verify all executedPH flags & block timestamp in parallel.
+  const [executed, minedBlock] = await Promise.all([
+    Promise.all(instructions.map((item) => account.executedPH(item.phRequestBytes32))),
+    provider.getBlock(receipt.blockNumber),
+  ]);
   if (executed.some((value) => !value)) throw Object.assign(new Error("One or more PH request references are not marked executed by the account."), { status: 400 });
-  const minedBlock = await provider.getBlock(receipt.blockNumber);
   if (!minedBlock) throw Object.assign(new Error("The confirmed PH batch block timestamp is not available yet. Retry verification with the same transaction hash."), { status: 503 });
   return { blockNumber: receipt.blockNumber, blockTimestamp: Number(minedBlock.timestamp), transactionHash: receipt.hash, phCount: instructions.length, recipientCount: expectedTransferCount, totalAmount: instructions.length * 20 };
 }

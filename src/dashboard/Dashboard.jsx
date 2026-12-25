@@ -2091,21 +2091,15 @@ export default function Dashboard({ user, onLogout }) {
       if (!activeAccountAddress || !sameAddress(activeAccountAddress, mappedAccount)) {
         throw new Error(`Individual account mismatch: backend ${activeAccountAddress || "not linked"}; Factory ${mappedAccount || "not mapped"}. Refresh wallet/account linkage before sending PH.`);
       }
-      const [accountOwner, accountToken, accountPreflight, decimalsRaw, balance, allowance] = await Promise.all([
+      const [accountOwner, accountToken, decimalsRaw, balance, allowance] = await Promise.all([
         peergoldReadClient.readContract({ address: activeAccountAddress, abi: USER_ACCOUNT_ABI, functionName: "owner" }),
         peergoldReadClient.readContract({ address: activeAccountAddress, abi: USER_ACCOUNT_ABI, functionName: "token" }),
-        apiRequest("/wallet/contract-account/preflight", { method: "POST", body: JSON.stringify({ accountAddress: activeAccountAddress }) }),
         peergoldReadClient.readContract({ address: PEERGOLD_TOKEN_ADDRESS, abi: TOKEN_ABI, functionName: "decimals" }),
         peergoldReadClient.readContract({ address: PEERGOLD_TOKEN_ADDRESS, abi: TOKEN_ABI, functionName: "balanceOf", args: [connectedWalletAddress] }),
         peergoldReadClient.readContract({ address: PEERGOLD_TOKEN_ADDRESS, abi: TOKEN_ABI, functionName: "allowance", args: [connectedWalletAddress, activeAccountAddress] })
       ]);
       if (!sameAddress(accountOwner, connectedWalletAddress)) throw new Error(`Individual account owner mismatch: on-chain owner ${accountOwner} is not the connected wallet. No approval or PH payment was sent.`);
       if (!sameAddress(accountToken, PEERGOLD_TOKEN_ADDRESS)) throw new Error(`Individual account token mismatch: account uses ${accountToken}, not the configured MockUSDT ${PEERGOLD_TOKEN_ADDRESS}. No approval or PH payment was sent.`);
-      if (!accountPreflight.signerReady || !sameAddress(accountPreflight.factoryAddress, PEERGOLD_FACTORY_ADDRESS) ||
-         !sameAddress(accountPreflight.tokenAddress, PEERGOLD_TOKEN_ADDRESS) || !sameAddress(accountPreflight.accountAddress, activeAccountAddress) ||
-         !sameAddress(accountPreflight.ownerAddress, connectedWalletAddress) || Number(accountPreflight.chainId) !== PEERGOLD_CHAIN_ID) {
-        throw new Error("Backend signer, Factory, token or individual account failed preflight. No token approval or PH payment was sent.");
-      }
       setSmartAccountAddress(activeAccountAddress);
 
       const totalUnits = BigInt(phRequestIds.length) * 20_000_000n;
@@ -2113,8 +2107,10 @@ export default function Dashboard({ user, onLogout }) {
       if (decimals !== 6) throw new Error(`MockUSDT returned ${decimals} decimals; PEERGOLD requires 6. No PH payment was sent.`);
       if (balance < totalUnits) throw new Error(`Your wallet needs ${(Number(totalUnits) / 1_000_000).toFixed(2)} mUSDT for this batch.`);
       if (allowance < totalUnits) {
-        setPhMessage(`Approve ${(Number(totalUnits) / 1_000_000).toFixed(2)} mUSDT for your verified individual PEERGOLD account…`);
-        const approvalHash = await walletClient.writeContract({ account: connectedWalletAddress, address: PEERGOLD_TOKEN_ADDRESS, abi: TOKEN_ABI, functionName: "approve", args: [activeAccountAddress, totalUnits] });
+        // Approve up to 1,000 mUSDT to the member's OWN verified smart account so repeat PH sends skip re-approval.
+        const approveUnits = totalUnits > 1_000_000_000n ? totalUnits : 1_000_000_000n;
+        setPhMessage(`Approve ${(Number(approveUnits) / 1_000_000).toFixed(2)} mUSDT for your verified individual PEERGOLD account…`);
+        const approvalHash = await walletClient.writeContract({ account: connectedWalletAddress, address: PEERGOLD_TOKEN_ADDRESS, abi: TOKEN_ABI, functionName: "approve", args: [activeAccountAddress, approveUnits] });
         const approvalReceipt = await peergoldReadClient.waitForTransactionReceipt({ hash: approvalHash });
         if (approvalReceipt.status !== "success") throw new Error("MockUSDT approval transaction reverted. No PH batch was sent.");
         approvalConfirmed = true;
@@ -2154,14 +2150,19 @@ export default function Dashboard({ user, onLogout }) {
       setPendingPhBatchConfirmation(pending);
       setPhVerifyStep(3);
       try { sessionStorage.setItem(PH_BATCH_PENDING_STORAGE_KEY, JSON.stringify(pending)); } catch { /* server-side transaction record remains authoritative */ }
-      let batchSubmittedOk = false;
-      try {
-        await apiRequest("/member/ph-requests/batch/submit-tx", { method: "POST", body: JSON.stringify({ batchId: prepared.batchId, phRequestIds, txHash: submittedTxHash }) });
-        batchSubmittedOk = true;
-      } catch (submitError) {
-        setPhMessage(`Batch transaction submitted, but the server has not recorded its hash yet: ${submitError.message}. Keep this transaction hash and do not send again.`);
+      // Run submit-tx & receipt polling concurrently to cut verification latency.
+      const submitPromise = apiRequest("/member/ph-requests/batch/submit-tx", {
+        method: "POST",
+        body: JSON.stringify({ batchId: prepared.batchId, phRequestIds, txHash: submittedTxHash })
+      }).then(() => ({ ok: true })).catch((submitError) => ({ ok: false, error: submitError }));
+      const [submitOutcome, receipt] = await Promise.all([
+        submitPromise,
+        peergoldReadClient.waitForTransactionReceipt({ hash: submittedTxHash })
+      ]);
+      const batchSubmittedOk = submitOutcome.ok;
+      if (!batchSubmittedOk) {
+        setPhMessage(`Batch transaction submitted, but the server has not recorded its hash yet: ${submitOutcome.error?.message || "retrying"}. Keep this transaction hash and do not send again.`);
       }
-      const receipt = await peergoldReadClient.waitForTransactionReceipt({ hash: submittedTxHash });
       if (receipt.status !== "success") {
         try { await apiRequest("/member/ph-requests/batch/fail-tx", { method: "POST", body: JSON.stringify({ batchId: prepared.batchId, phRequestIds, txHash: submittedTxHash }) }); } catch (releaseError) {
           setPhMessage(`The batch transaction reverted, but reservation release is still pending: ${releaseError.message}. Retry verification; do not send again yet.`);
@@ -2254,13 +2255,14 @@ export default function Dashboard({ user, onLogout }) {
       ]);
       if (balance < 20_000_000n) throw new Error("Your wallet needs at least 20 mUSDT. Ask the testnet administrator to mint MockUSDT to this test wallet.");
       if (allowance < 20_000_000n) {
-        setPhMessage("Please approve 20 mUSDT for your individual PEERGOLD account in your wallet…");
+        // Approve 1,000 mUSDT to the member's OWN verified smart account so repeat PH sends skip re-approval.
+        setPhMessage("Please approve 1,000 mUSDT for your individual PEERGOLD account in your wallet…");
         const approvalHash = await walletClient.writeContract({
           account: connectedWalletAddress,
           address: PEERGOLD_TOKEN_ADDRESS,
           abi: TOKEN_ABI,
           functionName: "approve",
-          args: [activeAccountAddress, 20_000_000n]
+          args: [activeAccountAddress, 1_000_000_000n]
         });
         const approvalReceipt = await peergoldReadClient.waitForTransactionReceipt({ hash: approvalHash });
         if (approvalReceipt.status !== "success") throw new Error("MockUSDT approval transaction reverted.");
@@ -2281,18 +2283,20 @@ export default function Dashboard({ user, onLogout }) {
       submittedSingleTxHash = txHash;
       setPendingPhConfirmation({ id: phSendRequest.id, txHash });
       setPhVerifyStep(3);
-      let submittedHashRecorded = false;
-      try {
-        await apiRequest(`/member/ph-requests/${encodeURIComponent(phSendRequest.id)}/submit-tx`, {
-          method: "POST",
-          body: JSON.stringify({ txHash })
-        });
-        submittedHashRecorded = true;
-      } catch (submitError) {
-        setPhMessage(`Transaction submitted, but the server has not recorded its hash yet: ${submitError.message}. Keep this transaction hash and do not send again.`);
+      // Run submit-tx & receipt polling concurrently to cut verification latency.
+      setPhMessage("PH transaction submitted. Verifying on BNB Testnet…");
+      const singleSubmitPromise = apiRequest(`/member/ph-requests/${encodeURIComponent(phSendRequest.id)}/submit-tx`, {
+        method: "POST",
+        body: JSON.stringify({ txHash })
+      }).then(() => ({ ok: true })).catch((submitError) => ({ ok: false, error: submitError }));
+      const [singleSubmitOutcome, phReceipt] = await Promise.all([
+        singleSubmitPromise,
+        peergoldReadClient.waitForTransactionReceipt({ hash: txHash })
+      ]);
+      const submittedHashRecorded = singleSubmitOutcome.ok;
+      if (!submittedHashRecorded) {
+        setPhMessage(`Transaction submitted, but the server has not recorded its hash yet: ${singleSubmitOutcome.error?.message || "retrying"}. Keep this transaction hash and do not send again.`);
       }
-      if (submittedHashRecorded) setPhMessage("PH transaction submitted. Verifying on BNB Testnet…");
-      const phReceipt = await peergoldReadClient.waitForTransactionReceipt({ hash: txHash });
       if (phReceipt.status !== "success") {
         setPendingPhConfirmation(null);
         setPhVerifyStep(0);
