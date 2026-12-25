@@ -1591,9 +1591,12 @@ tr.pg-ls-grace-row td:first-child {
   transform: scale(1.07);
 }
 .pg-ls-pair-box:active { transform: scale(0.94); }
-.pg-ls-pair-box.is-assigned {
-  color: #0b0720;
-  border-color: transparent;
+.pg-ls-pair-box.is-assigned,
+.pg-admin-shell .pg-ls-pair-box.is-assigned,
+.pg-admin-shell button.pg-ls-pair-box.is-assigned {
+  color: #000000 !important;
+  font-weight: 900 !important;
+  border-color: transparent !important;
 }
 
 .pg-ls-group-sr {
