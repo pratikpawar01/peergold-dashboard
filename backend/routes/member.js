@@ -368,6 +368,21 @@ router.get('/ph-streak', async (req,res,next) => {
         AND COALESCE(c.successful_cycle_number,0) > 0
       ORDER BY c.completed_at DESC, c.cycle_date DESC
       LIMIT 180`,[req.auth.sub]);
+    const commitmentHistory = await pool.query(`SELECT id,
+        ph_quantity::int AS added_ph,
+        COALESCE(NULLIF(details->>'dailyCommitment','')::int, ph_quantity::int) AS daily_commitment,
+        CASE
+          WHEN COALESCE(details->>'startsNewGeneration','false') = 'true'
+            OR COALESCE(NULLIF(details->>'groupNumber','')::int, 0) = 1
+            THEN 'COMMIT'
+          ELSE 'UPGRADE'
+        END AS action_type,
+        created_at
+      FROM ph_streak_event_history
+      WHERE member_id=$1::uuid
+        AND event_type='STREAK_STARTED'
+      ORDER BY created_at ASC, id ASC
+      LIMIT 200`,[req.auth.sub]);
     const timer = await pool.query(`SELECT NOW() AS server_now,
       ((date_trunc('day', NOW() AT TIME ZONE 'Asia/Kolkata') + INTERVAL '1 day') AT TIME ZONE 'Asia/Kolkata') AS regular_deadline_at,
       COALESCE(
@@ -474,7 +489,7 @@ router.get('/ph-streak', async (req,res,next) => {
     history:history.rows.reverse(),cycle:current.rows[0]||null,todayCycle,
     streakReinstatementPending:false,
     streakReinstatementDeadline:null,
-    todayRequestedCount,remainingPhToRequest,gracePeriodActive,cycleHistory:cycleHistory.rows.reverse(),
+    todayRequestedCount,remainingPhToRequest,gracePeriodActive,cycleHistory:cycleHistory.rows.reverse(),commitmentHistory:commitmentHistory.rows,
     timer:{...timer.rows[0],buffer_deadline_at:timer.rows[0]?.grace_deadline_at||null},
     restoration:{walletAddress:restorationWalletResult?.address||null,attempts:restorationAttempts,fee:restorationFee,availableAt:activeCycle?.restore_available_at||null,expiresAt:activeCycle?.restore_expires_at||null,available:restoreWindowOpen,breakStage:Number(activeCycle?.break_stage||0),totalStreak:Number(activeCycle?.break_stage||0),totalPH:Number(activeCycle?.break_total_ph||0),totalPHUsdt:Number(activeCycle?.break_total_ph_value||0)}});
   } catch(error) { next(error); }

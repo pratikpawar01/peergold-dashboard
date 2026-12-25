@@ -110,8 +110,8 @@ const StreakArcBadge = ({ count = 0, variant = "gold", onClick }) => {
       type="button"
       className={`pg-streak-arc-square is-${variant}`}
       onClick={onClick}
-      aria-label={`${displayCount} successful streak${displayCount === 1 ? "" : "s"}. View full progress`}
-      title="View full streak progress"
+      aria-label={`${displayCount} successful streak${displayCount === 1 ? "" : "s"}. View streak history`}
+      title="View streak history"
     >
       <svg className="pg-streak-arc-svg" viewBox="0 0 200 200" aria-hidden="true">
         <defs>
@@ -748,7 +748,8 @@ export default function Dashboard({ user, onLogout }) {
   const phBatchLock = useRef(false);
   const [phFilter, setPhFilter] = useState("Pending");
   const [phTab, setPhTab] = useState("Activity");
-  const [phStreakData, setPhStreakData] = useState({ streak: null, streakStarted: false, lockedDailyPhCommitment: null, history: [], cycleHistory: [], groups: [], cycle: null, todayCycle: null, todayRequestedCount: 0, remainingPhToRequest: 0, streakReinstatementPending: false, streakReinstatementDeadline: null });
+  const [phStreakData, setPhStreakData] = useState({ streak: null, streakStarted: false, lockedDailyPhCommitment: null, history: [], cycleHistory: [], commitmentHistory: [], groups: [], cycle: null, todayCycle: null, todayRequestedCount: 0, remainingPhToRequest: 0, streakReinstatementPending: false, streakReinstatementDeadline: null });
+  const [phStreakTab, setPhStreakTab] = useState("Activity");
   const [phStreakCommitment, setPhStreakCommitment] = useState("1");
   const [phStreakBusy, setPhStreakBusy] = useState(false);
   const [phStreakMessage, setPhStreakMessage] = useState("");
@@ -758,9 +759,7 @@ export default function Dashboard({ user, onLogout }) {
   const streakInfoPopoverRef = useRef(null);
   const [showInitialCommitConfirm, setShowInitialCommitConfirm] = useState(false);
   const [showUpgradeCommitConfirm, setShowUpgradeCommitConfirm] = useState(false);
-  const [showFullStreakProgress, setShowFullStreakProgress] = useState(false);
   const [selectedStreakTile, setSelectedStreakTile] = useState(null);
-  const [streakCalPage, setStreakCalPage] = useState(1);
   const [showStreakRestoreModal, setShowStreakRestoreModal] = useState(false);
   const [streakRestoreBusy, setStreakRestoreBusy] = useState(false);
   const [streakRestoreMessage, setStreakRestoreMessage] = useState("");
@@ -1032,7 +1031,7 @@ export default function Dashboard({ user, onLogout }) {
     const closeOverlays = (event) => {
       if (event.key !== "Escape") return;
       if (streakInfoOpen) setStreakInfoOpen(false);
-      if (showFullStreakProgress) setShowFullStreakProgress(false);
+      if (selectedStreakTile) setSelectedStreakTile(null);
       if (drawerOpen) setDrawerOpen(false);
       if (pinConfirmOpen) cancelPinPurchase().catch(() => {});
       if (phSendRequest && !smartAccountBusy && phVerifyStep === 0 && !pendingPhBatchConfirmation?.txHash && !(pendingPhConfirmation && pendingPhConfirmation.id === phSendRequest.id)) setPhSendRequest(null);
@@ -1040,7 +1039,7 @@ export default function Dashboard({ user, onLogout }) {
     };
     window.addEventListener("keydown", closeOverlays);
     return () => window.removeEventListener("keydown", closeOverlays);
-  }, [streakInfoOpen, showFullStreakProgress, showStreakRestoreModal, streakRestoreBusy, drawerOpen, pinConfirmOpen, phSendRequest]);
+  }, [streakInfoOpen, selectedStreakTile, showStreakRestoreModal, streakRestoreBusy, drawerOpen, pinConfirmOpen, phSendRequest]);
 
   const updateStreakInfoPosition = useCallback(() => {
     const btn = streakInfoBtnRef.current;
@@ -1195,6 +1194,7 @@ export default function Dashboard({ user, onLogout }) {
           lockedDailyPhCommitment: data.lockedDailyPhCommitment || null,
           history: Array.isArray(data.history) ? data.history : [],
           cycleHistory: Array.isArray(data.cycleHistory) ? data.cycleHistory : [],
+          commitmentHistory: Array.isArray(data.commitmentHistory) ? data.commitmentHistory : [],
           groups: Array.isArray(data.groups) ? data.groups : [],
           cycle: data.cycle || null,
           todayCycle: data.todayCycle || null,
@@ -2871,7 +2871,7 @@ export default function Dashboard({ user, onLogout }) {
             <HaloShell halo="imperial-dual" className="pg-ph-streak-card" innerClassName="pg-rn-stack pg-rn-stack-lg" sweep sweepDelay="sweep-d2" aria-labelledby="pg-ph-streak-title">
               <div className="between">
                 <div className="row" style={{ gap: 14 }}>
-                  <CrownBadge sizeClass="crown-badge-flame" asButton onClick={() => setShowFullStreakProgress(true)} ariaLabel="Open full streak progress">
+                  <CrownBadge sizeClass="crown-badge-flame">
                     <FlameIcon size={26} />
                   </CrownBadge>
                   <div>
@@ -2885,6 +2885,29 @@ export default function Dashboard({ user, onLogout }) {
                 </span>
               </div>
 
+              <div className="pg-ph-tabs seg" role="tablist" aria-label="PH Streak views">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={phStreakTab === "Activity"}
+                  className={phStreakTab === "Activity" ? "is-active" : ""}
+                  onClick={() => setPhStreakTab("Activity")}
+                >
+                  Streak Activity
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={phStreakTab === "History"}
+                  className={phStreakTab === "History" ? "is-active" : ""}
+                  onClick={() => setPhStreakTab("History")}
+                >
+                  Streak History
+                </button>
+              </div>
+
+              {phStreakTab === "Activity" && (
+              <>
               {isRestoreWindowOpen ? (() => {
                 const rFee = Number(phStreakData.restoration?.fee || 5);
                 const rTotalStreak = Number(phStreakData.restoration?.totalStreak || phStreakData.restoration?.breakStage || phStreakData.streak?.successful_streak_count || 0);
@@ -2900,8 +2923,8 @@ export default function Dashboard({ user, onLogout }) {
                           · Restore your streak to resume timers
                         </span>
                       </div>
-                      <button type="button" className="btn-outline btn-sm" onClick={() => setShowFullStreakProgress(true)}>
-                        View full progress <Icon name="arrow-up-right" size={14} />
+                      <button type="button" className="btn-outline btn-sm" onClick={() => setPhStreakTab("History")}>
+                        View history <Icon name="arrow-up-right" size={14} />
                       </button>
                     </div>
                     <div className="pg-sr-box">
@@ -2951,7 +2974,7 @@ export default function Dashboard({ user, onLogout }) {
                         <strong>Recent streak progress</strong>
                         <small>Latest 7 cycles</small>
                       </div>
-                      <button type="button" className="btn-outline btn-sm pg-streak-view-btn" onClick={() => setShowFullStreakProgress(true)}>
+                      <button type="button" className="btn-outline btn-sm pg-streak-view-btn" onClick={() => setPhStreakTab("History")}>
                         View all <Icon name="arrow-up-right" size={12} />
                       </button>
                     </div>
@@ -2985,7 +3008,7 @@ export default function Dashboard({ user, onLogout }) {
                     <StreakArcBadge
                       count={Number(phStreakData.streak?.successful_streak_count || 0)}
                       variant="gold"
-                      onClick={() => setShowFullStreakProgress(true)}
+                      onClick={() => setPhStreakTab("History")}
                     />
                   </div>
                 </div>
@@ -3209,6 +3232,174 @@ export default function Dashboard({ user, onLogout }) {
                   </p>
                 </div>
               )}
+              </>
+              )}
+
+              {phStreakTab === "History" && (() => {
+                const countedCycles = (phStreakData.cycleHistory || []).filter(
+                  (c) => c && c.status === "COMPLETED" && c.completed_at && Number(c.successful_cycle_number || 0) > 0
+                );
+                const commitRows = Array.isArray(phStreakData.commitmentHistory) ? phStreakData.commitmentHistory : [];
+                const formatCountedDate = (iso) => {
+                  const d = new Date(iso);
+                  if (Number.isNaN(d.getTime())) return "—";
+                  return d.toLocaleDateString("en-IN", { day: "2-digit", month: "short", timeZone: "Asia/Kolkata" });
+                };
+                const formatCompletedDateTime = (iso) => {
+                  const d = new Date(iso);
+                  if (Number.isNaN(d.getTime())) return "—";
+                  const datePart = d.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
+                  const timePart = d.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true, timeZone: "Asia/Kolkata" }).toUpperCase();
+                  return `${datePart}, ${timePart}`;
+                };
+                const formatFullDate = (iso) => {
+                  const d = new Date(iso);
+                  if (Number.isNaN(d.getTime())) return "—";
+                  return d.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
+                };
+                const getTypeMeta = (raw) => {
+                  const t = String(raw || "COMPLETED").toUpperCase();
+                  if (t === "RESTORED") return { cls: "is-restored", label: "Restored", flame: "#E35A7A", inner: "#FECDD3" };
+                  if (t === "GRACE") return { cls: "is-grace", label: "Grace Completed", flame: "#F08448", inner: "#FDE2C8" };
+                  return { cls: "is-done", label: "Completed", flame: "#F5B83D", inner: "#FFF1B8" };
+                };
+                const renderFlame = (color, inner, size = 18) => (
+                  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                    <path
+                      d="M12.6 2.5c.3 2.7-.8 4.4-2.1 5.8-.7.8-1.4 1.6-1.7 2.7-.7-.6-1-1.5-1.1-2.5C5.9 10.1 5 12.1 5 14.3 5 18.2 8.1 21.5 12 21.5s7-3.3 7-7.2c0-4.1-2.4-7.9-6.4-11.8z"
+                      fill={color}
+                      stroke={color}
+                      strokeWidth="1.4"
+                      strokeLinejoin="round"
+                    />
+                    <path
+                      d="M12 19.3c1.9 0 3.3-1.4 3.3-3.2 0-1.6-1.1-3-2.7-4.4-.2 1.2-.8 1.9-1.5 2.5-.6.5-1.1 1.1-1.1 2 0 1.7 1.1 3.1 2 3.1z"
+                      fill={inner}
+                    />
+                  </svg>
+                );
+
+                return (
+                  <div className="pg-sh-history-tab pg-rn-stack" style={{ gap: 14 }}>
+                    <div className="inset-panel pg-sh-cal-panel">
+                      <div className="between" style={{ gap: 8, marginBottom: 10 }}>
+                        <div>
+                          <strong className="pg-sh-subhead">Completed Streak Squares</strong>
+                          <small className="pg-sh-subhint">Tap any square for details · Swipe sideways for more</small>
+                        </div>
+                        <span className="badge b-warn">{countedCycles.length} {countedCycles.length === 1 ? "STREAK" : "STREAKS"}</span>
+                      </div>
+
+                      {countedCycles.length > 0 ? (
+                        <>
+                          <div className="pg-sh-cal-slider-wrap">
+                            <div
+                              className={`pg-sh-cal-grid${countedCycles.length <= 4 ? " is-single-col" : ""}`}
+                              role="list"
+                              aria-label="Completed streak calendar"
+                              style={{
+                                gridTemplateRows: `repeat(${Math.min(4, countedCycles.length)}, minmax(60px, auto))`
+                              }}
+                            >
+                              {countedCycles.map((cycle) => {
+                                const meta = getTypeMeta(cycle.completion_type);
+                                const streakNum = Number(cycle.successful_cycle_number || 0);
+                                return (
+                                  <button
+                                    key={cycle.id}
+                                    type="button"
+                                    role="listitem"
+                                    className={`pg-sh-cal-tile ${meta.cls}`}
+                                    onClick={() => setSelectedStreakTile({
+                                      streakNum,
+                                      countedDate: formatFullDate(cycle.completed_at),
+                                      completedAtText: formatCompletedDateTime(cycle.completed_at),
+                                      quantity: Number(cycle.completed_quantity || cycle.commitment_total || 0),
+                                      value: Number(cycle.total_ph_value || (Number(cycle.completed_quantity || cycle.commitment_total || 0) * 20)),
+                                      meta
+                                    })}
+                                    aria-label={`Streak ${streakNum}, ${formatCountedDate(cycle.completed_at)}, ${meta.label}`}
+                                  >
+                                    <span className="pg-sh-cal-flame">{renderFlame(meta.flame, meta.inner, 18)}</span>
+                                    <strong className="pg-sh-cal-num">#{streakNum}</strong>
+                                    <small className="pg-sh-cal-date">{formatCountedDate(cycle.completed_at)}</small>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+
+                          <div className="pg-sh-cal-footer">
+                            <div className="pg-sh-cal-legend">
+                              <span><i className="is-done" />Completed</span>
+                              <span><i className="is-grace" />Grace</span>
+                              <span><i className="is-restored" />Restored</span>
+                            </div>
+                          </div>
+                        </>
+                      ) : (
+                        <div className="pg-empty-state">
+                          <b>No counted streaks yet</b>
+                          <p>Your completed streak squares will appear here with the counted date after your first PH cycle completes.</p>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="inset-panel pg-sh-commit-panel">
+                      <div className="between" style={{ gap: 8, marginBottom: 10 }}>
+                        <div>
+                          <strong className="pg-sh-subhead">PH Commitment &amp; Upgrade History</strong>
+                          <small className="pg-sh-subhint">Every initial commitment and daily PH upgrade</small>
+                        </div>
+                        <span className="badge b-ind">{commitRows.length} {commitRows.length === 1 ? "ENTRY" : "ENTRIES"}</span>
+                      </div>
+
+                      <div className="table-scroll pg-sh-commit-table-wrap">
+                        <table className="pg-table pg-sh-commit-table">
+                          <thead>
+                            <tr>
+                              <th>Sr. No.</th>
+                              <th>PH Count</th>
+                              <th>Status</th>
+                              <th>Date &amp; Time</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {commitRows.length > 0 ? commitRows.map((row, idx) => {
+                              const isUpgrade = String(row.action_type || "").toUpperCase() === "UPGRADE";
+                              const addedPh = Number(row.added_ph || 0);
+                              const dailyPh = Number(row.daily_commitment || addedPh || 0);
+                              return (
+                                <tr key={row.id || idx}>
+                                  <td className="mono">{idx + 1}</td>
+                                  <td className="mono">
+                                    <strong>{dailyPh} PH</strong>
+                                    {isUpgrade && addedPh > 0 && (
+                                      <small className="pg-sh-commit-delta"> (+{addedPh})</small>
+                                    )}
+                                  </td>
+                                  <td>
+                                    <span className={`pg-sh-commit-pill ${isUpgrade ? "is-upgrade" : "is-commit"}`}>
+                                      {isUpgrade ? "Upgrade" : "Commit"}
+                                    </span>
+                                  </td>
+                                  <td>{formatCompletedDateTime(row.created_at)}</td>
+                                </tr>
+                              );
+                            }) : (
+                              <tr>
+                                <td colSpan="4" style={{ textAlign: "center", color: "var(--text-muted)", padding: "18px" }}>
+                                  Your PH commitment and upgrade records will appear here.
+                                </td>
+                              </tr>
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
 
               <TelegramConnectCard />
             </HaloShell>
@@ -3521,232 +3712,78 @@ export default function Dashboard({ user, onLogout }) {
                 </div>
               );
             })(), document.querySelector(".pg-shell") || document.body)}
-            {showFullStreakProgress && (
-              <div className="pg-streak-modal-backdrop" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget) setShowFullStreakProgress(false); }}>
-                <HaloShell halo="imperial-dual" className="pg-rn-modal-host" innerClassName="pg-rn-modal-inner" role="dialog" aria-modal="true" aria-labelledby="pg-streak-modal-title">
-                  <div className="between">
-                    <div>
-                      <p className="pg-eyebrow">YOUR CONSISTENCY JOURNEY</p>
-                      <h3 id="pg-streak-modal-title" className="pg-rn-h2">Full streak progress</h3>
-                      <p className="pg-subheading">Each verified PH payment is shown once in your streak history.</p>
-                    </div>
-                    <button type="button" className="btn-outline btn-sm" aria-label="Close progress" onClick={() => setShowFullStreakProgress(false)}>
-                      <Icon name="x" size={16} /> Close
-                    </button>
-                  </div>
-                  <div className="pg-rn-grid-3">
-                    <div className="inset-panel">
-                      <p className="pg-eyebrow">CURRENT</p>
-                      <div className="mono" style={{ fontSize: "1.25rem", fontWeight: 800, color: "#FFBA2B" }}>{Number(phStreakData.streak?.successful_streak_count || 0)}</div>
-                    </div>
-                    <div className="inset-panel">
-                      <p className="pg-eyebrow">COMMITMENT</p>
-                      <div className="mono" style={{ fontSize: "1.25rem", fontWeight: 800 }}>{Number(phStreakData.streak?.daily_ph_commitment || phStreakCommitment)} PH</div>
-                    </div>
-                    <div className="inset-panel">
-                      <p className="pg-eyebrow">RECORDS</p>
-                      <div className="mono" style={{ fontSize: "1.25rem", fontWeight: 800 }}>{phStreakData.history.length}</div>
-                    </div>
-                  </div>
-                  <div className="pg-streak-modal-list">
-                    {phStreakData.history.length ? phStreakData.history.slice().reverse().map((row, index) => (
-                      <article key={row.id || index}>
-                        <span className="pg-streak-event-icon"><FlameIcon size={18} /></span>
-                        <div style={{ flex: 1, minWidth: 0 }}>
-                          <strong>Streak {Number(row.streak_number || 0) > 0 ? `#${Number(row.streak_number)}` : "pending"} · {row.status || "Recorded"}</strong>
-                          <p>{new Date(row.created_at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} · {Number(row.ph_quantity || 0)} PH · {Number(row.ph_value || 0).toFixed(2)} USDT</p>
-                          {row.transaction_hash && (
-                            <a href={`https://testnet.bscscan.com/tx/${row.transaction_hash}`} target="_blank" rel="noreferrer">
-                              View transaction <Icon name="external-link" size={12} />
-                            </a>
-                          )}
+            {selectedStreakTile && typeof document !== "undefined" && createPortal(
+              <div
+                className="pg-sh-modal-backdrop"
+                role="presentation"
+                onMouseDown={(event) => { if (event.target === event.currentTarget) setSelectedStreakTile(null); }}
+              >
+                <div className={`pg-sh-modal-card ${selectedStreakTile.meta.cls}`} role="dialog" aria-modal="true" aria-labelledby="pg-sh-modal-title">
+                  <button
+                    type="button"
+                    className="pg-sh-modal-close"
+                    aria-label="Close streak details"
+                    onClick={() => setSelectedStreakTile(null)}
+                  >
+                    ×
+                  </button>
+                  <p className="pg-sh-modal-eyebrow">STREAK DETAILS</p>
+                  <div className="pg-sh-modal-inner">
+                    <div className="pg-sh-modal-head">
+                      <div className="pg-sh-modal-head-left">
+                        <span className={`pg-sh-modal-icon ${selectedStreakTile.meta.cls}`}>
+                          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                            <path
+                              d="M12.6 2.5c.3 2.7-.8 4.4-2.1 5.8-.7.8-1.4 1.6-1.7 2.7-.7-.6-1-1.5-1.1-2.5C5.9 10.1 5 12.1 5 14.3 5 18.2 8.1 21.5 12 21.5s7-3.3 7-7.2c0-4.1-2.4-7.9-6.4-11.8z"
+                              fill={selectedStreakTile.meta.flame}
+                              stroke={selectedStreakTile.meta.flame}
+                              strokeWidth="1.4"
+                              strokeLinejoin="round"
+                            />
+                            <path
+                              d="M12 19.3c1.9 0 3.3-1.4 3.3-3.2 0-1.6-1.1-3-2.7-4.4-.2 1.2-.8 1.9-1.5 2.5-.6.5-1.1 1.1-1.1 2 0 1.7 1.1 3.1 2 3.1z"
+                              fill={selectedStreakTile.meta.inner}
+                            />
+                          </svg>
+                        </span>
+                        <div>
+                          <h3 id="pg-sh-modal-title">Streak #{selectedStreakTile.streakNum}</h3>
+                          <small>{selectedStreakTile.countedDate}</small>
                         </div>
-                      </article>
-                    )) : (
-                      <div className="pg-empty-state">
-                        <b>No streak events yet</b>
-                        <p>Your verified streak events will appear here after your first completed PH.</p>
                       </div>
-                    )}
+                      <span className={`pg-sh-modal-pill ${selectedStreakTile.meta.cls}`}>
+                        {selectedStreakTile.meta.label}
+                      </span>
+                    </div>
+
+                    <div className="pg-sh-modal-grid">
+                      <div className="pg-sh-modal-stat">
+                        <span>PH Quantity</span>
+                        <strong>{selectedStreakTile.quantity} PH</strong>
+                      </div>
+                      <div className="pg-sh-modal-stat">
+                        <span>PH Value</span>
+                        <strong className={`pg-sh-modal-val ${selectedStreakTile.meta.cls}`}>
+                          {selectedStreakTile.value.toFixed(2)} USDT
+                        </strong>
+                      </div>
+                      <div className="pg-sh-modal-stat is-full">
+                        <span>Completed</span>
+                        <strong>{selectedStreakTile.completedAtText}</strong>
+                      </div>
+                    </div>
                   </div>
-                </HaloShell>
-              </div>
+                  <button
+                    type="button"
+                    className="pg-sh-modal-done"
+                    onClick={() => setSelectedStreakTile(null)}
+                  >
+                    Done
+                  </button>
+                </div>
+              </div>,
+              document.body
             )}
-
-            {(() => {
-              const countedCycles = (phStreakData.cycleHistory || []).filter(
-                (c) => c && c.status === "COMPLETED" && c.completed_at && Number(c.successful_cycle_number || 0) > 0
-              );
-              const perPage = 28;
-              const totalPages = Math.max(1, Math.ceil(countedCycles.length / perPage));
-              const safePage = Math.min(Math.max(1, streakCalPage), totalPages);
-              const pageItems = countedCycles.slice((safePage - 1) * perPage, safePage * perPage);
-              const formatCountedDate = (iso) => {
-                const d = new Date(iso);
-                if (Number.isNaN(d.getTime())) return "—";
-                return d.toLocaleDateString("en-IN", { day: "2-digit", month: "short", timeZone: "Asia/Kolkata" });
-              };
-              const getTypeMeta = (raw) => {
-                const t = String(raw || "COMPLETED").toUpperCase();
-                if (t === "RESTORED") return { cls: "is-restored", label: "Restored", flame: "#E35A7A", inner: "#FECDD3" };
-                if (t === "GRACE") return { cls: "is-grace", label: "Grace Completed", flame: "#F08448", inner: "#FDE2C8" };
-                return { cls: "is-done", label: "Completed", flame: "#F5B83D", inner: "#FFF1B8" };
-              };
-              const formatCompletedDateTime = (iso) => {
-                const d = new Date(iso);
-                if (Number.isNaN(d.getTime())) return "—";
-                const datePart = d.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
-                const timePart = d.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true, timeZone: "Asia/Kolkata" }).toUpperCase();
-                return `${datePart}, ${timePart}`;
-              };
-              const formatFullDate = (iso) => {
-                const d = new Date(iso);
-                if (Number.isNaN(d.getTime())) return "—";
-                return d.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
-              };
-              const renderFlame = (color, inner, size = 18) => (
-                <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                  <path
-                    d="M12.6 2.5c.3 2.7-.8 4.4-2.1 5.8-.7.8-1.4 1.6-1.7 2.7-.7-.6-1-1.5-1.1-2.5C5.9 10.1 5 12.1 5 14.3 5 18.2 8.1 21.5 12 21.5s7-3.3 7-7.2c0-4.1-2.4-7.9-6.4-11.8z"
-                    fill={color}
-                    stroke={color}
-                    strokeWidth="1.4"
-                    strokeLinejoin="round"
-                  />
-                  <path
-                    d="M12 19.3c1.9 0 3.3-1.4 3.3-3.2 0-1.6-1.1-3-2.7-4.4-.2 1.2-.8 1.9-1.5 2.5-.6.5-1.1 1.1-1.1 2 0 1.7 1.1 3.1 2 3.1z"
-                    fill={inner}
-                  />
-                </svg>
-              );
-
-              return (
-                <>
-                  <HaloShell halo="indigo-saffron" className="pg-section-block pg-streak-history-section" innerClassName="pg-rn-stack">
-                    <div className="between" style={{ gap: 10 }}>
-                      <div>
-                        <p className="pg-eyebrow" style={{ marginBottom: 2 }}>COUNTED STREAKS</p>
-                        <h2 className="pg-rn-h2">Streak History</h2>
-                      </div>
-                      <span className="badge b-warn">{countedCycles.length} {countedCycles.length === 1 ? "STREAK" : "STREAKS"}</span>
-                    </div>
-
-                    {pageItems.length > 0 ? (
-                      <>
-                        <div className="pg-sh-cal-grid" role="list" aria-label="Completed streak calendar">
-                          {pageItems.map((cycle) => {
-                            const meta = getTypeMeta(cycle.completion_type);
-                            const streakNum = Number(cycle.successful_cycle_number || 0);
-                            return (
-                              <button
-                                key={cycle.id}
-                                type="button"
-                                role="listitem"
-                                className={`pg-sh-cal-tile ${meta.cls}`}
-                                onClick={() => setSelectedStreakTile({
-                                  streakNum,
-                                  countedDate: formatFullDate(cycle.completed_at),
-                                  completedAtText: formatCompletedDateTime(cycle.completed_at),
-                                  quantity: Number(cycle.completed_quantity || cycle.commitment_total || 0),
-                                  value: Number(cycle.total_ph_value || (Number(cycle.completed_quantity || cycle.commitment_total || 0) * 20)),
-                                  meta
-                                })}
-                                aria-label={`Streak ${streakNum}, ${formatCountedDate(cycle.completed_at)}, ${meta.label}`}
-                              >
-                                <span className="pg-sh-cal-flame">{renderFlame(meta.flame, meta.inner, 18)}</span>
-                                <strong className="pg-sh-cal-num">#{streakNum}</strong>
-                                <small className="pg-sh-cal-date">{formatCountedDate(cycle.completed_at)}</small>
-                              </button>
-                            );
-                          })}
-                        </div>
-
-                        <div className="pg-sh-cal-footer">
-                          <div className="pg-sh-cal-legend">
-                            <span><i className="is-done" />Completed</span>
-                            <span><i className="is-grace" />Grace</span>
-                            <span><i className="is-restored" />Restored</span>
-                          </div>
-                          {totalPages > 1 && (
-                            <div className="pg-sh-cal-pager">
-                              <button type="button" className="btn-outline btn-sm" disabled={safePage <= 1} onClick={() => setStreakCalPage(safePage - 1)}>Prev</button>
-                              <span className="mono">{safePage}/{totalPages}</span>
-                              <button type="button" className="btn-outline btn-sm" disabled={safePage >= totalPages} onClick={() => setStreakCalPage(safePage + 1)}>Next</button>
-                            </div>
-                          )}
-                        </div>
-                      </>
-                    ) : (
-                      <div className="pg-empty-state">
-                        <b>No counted streaks yet</b>
-                        <p>Your completed streak squares will appear here with the counted date after your first PH cycle completes.</p>
-                      </div>
-                    )}
-                  </HaloShell>
-
-                  {selectedStreakTile && typeof document !== "undefined" && createPortal(
-                    <div
-                      className="pg-sh-modal-backdrop"
-                      role="presentation"
-                      onMouseDown={(event) => { if (event.target === event.currentTarget) setSelectedStreakTile(null); }}
-                    >
-                      <div className={`pg-sh-modal-card ${selectedStreakTile.meta.cls}`} role="dialog" aria-modal="true" aria-labelledby="pg-sh-modal-title">
-                        <button
-                          type="button"
-                          className="pg-sh-modal-close"
-                          aria-label="Close streak details"
-                          onClick={() => setSelectedStreakTile(null)}
-                        >
-                          ×
-                        </button>
-                        <p className="pg-sh-modal-eyebrow">STREAK DETAILS</p>
-                        <div className="pg-sh-modal-inner">
-                          <div className="pg-sh-modal-head">
-                            <div className="pg-sh-modal-head-left">
-                              <span className={`pg-sh-modal-icon ${selectedStreakTile.meta.cls}`}>
-                                {renderFlame(selectedStreakTile.meta.flame, selectedStreakTile.meta.inner, 20)}
-                              </span>
-                              <div>
-                                <h3 id="pg-sh-modal-title">Streak #{selectedStreakTile.streakNum}</h3>
-                                <small>{selectedStreakTile.countedDate}</small>
-                              </div>
-                            </div>
-                            <span className={`pg-sh-modal-pill ${selectedStreakTile.meta.cls}`}>
-                              {selectedStreakTile.meta.label}
-                            </span>
-                          </div>
-
-                          <div className="pg-sh-modal-grid">
-                            <div className="pg-sh-modal-stat">
-                              <span>PH Quantity</span>
-                              <strong>{selectedStreakTile.quantity} PH</strong>
-                            </div>
-                            <div className="pg-sh-modal-stat">
-                              <span>PH Value</span>
-                              <strong className={`pg-sh-modal-val ${selectedStreakTile.meta.cls}`}>
-                                {selectedStreakTile.value.toFixed(2)} USDT
-                              </strong>
-                            </div>
-                            <div className="pg-sh-modal-stat is-full">
-                              <span>Completed</span>
-                              <strong>{selectedStreakTile.completedAtText}</strong>
-                            </div>
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          className="pg-sh-modal-done"
-                          onClick={() => setSelectedStreakTile(null)}
-                        >
-                          Done
-                        </button>
-                      </div>
-                    </div>,
-                    document.body
-                  )}
-                </>
-              );
-            })()}
 
             <HaloShell halo="indigo-saffron" className="pg-section-block pg-special-ph" innerClassName="pg-rn-stack">
               <div className="between">
