@@ -709,7 +709,7 @@ export default function Dashboard({ user, onLogout }) {
   const { switchChainAsync } = useSwitchChain();
   const memberPageStorageKey = `pg-member-active-page:${user?.userId || user?.id || user?.email || "session"}`;
   const streakRestoreStorageKey = `pg-streak-restore-tx:${user?.userId || user?.id || user?.email || "session"}`;
-  const memberPages = ["Home", "GH Activity", "My Team", "PIN Shop", "Profile", "Pin Wallet", "Help & Support"];
+  const memberPages = ["Home", "GH Activity", "My Team", "PIN Shop", "Profile", "Pin Wallet", "Settings", "Help & Support"];
   const [page, setPage] = useState(() => {
     try {
       const savedPage = sessionStorage.getItem(memberPageStorageKey);
@@ -784,6 +784,15 @@ export default function Dashboard({ user, onLogout }) {
   const [showUpgradeCommitConfirm, setShowUpgradeCommitConfirm] = useState(false);
   const [selectedStreakTile, setSelectedStreakTile] = useState(null);
   const [showStreakRestoreModal, setShowStreakRestoreModal] = useState(false);
+  const [pwCurrent, setPwCurrent] = useState("");
+  const [pwNew, setPwNew] = useState("");
+  const [pwConfirm, setPwConfirm] = useState("");
+  const [pwShowCurrent, setPwShowCurrent] = useState(false);
+  const [pwShowNew, setPwShowNew] = useState(false);
+  const [pwShowConfirm, setPwShowConfirm] = useState(false);
+  const [pwBusy, setPwBusy] = useState(false);
+  const [pwError, setPwError] = useState("");
+  const [pwSuccess, setPwSuccess] = useState("");
   const [streakRestoreBusy, setStreakRestoreBusy] = useState(false);
   const [streakRestoreMessage, setStreakRestoreMessage] = useState("");
   const [streakRestoreSuccess, setStreakRestoreSuccess] = useState(false);
@@ -5866,6 +5875,148 @@ export default function Dashboard({ user, onLogout }) {
           </>
         )}
 
+        {/* SETTINGS PAGE */}
+        {page === "Settings" && (
+          <HaloShell halo="indigo-saffron" className="pg-settings-card" innerClassName="pg-rn-stack pg-rn-stack-lg">
+            <div className="between" style={{ gap: 12 }}>
+              <div className="row" style={{ gap: 12, flexWrap: "nowrap" }}>
+                <CrownBadge>
+                  <Icon name="lock" size={20} />
+                </CrownBadge>
+                <div>
+                  <p className="pg-eyebrow" style={{ marginBottom: 2 }}>ACCOUNT SECURITY</p>
+                  <h2 className="pg-rn-h2">Change Password</h2>
+                  <p className="pg-subheading">Update your login password securely. Use 8–72 characters.</p>
+                </div>
+              </div>
+            </div>
+
+            <form
+              className="pg-settings-pw-form"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setPwError("");
+                setPwSuccess("");
+                if (!pwCurrent || !pwNew || !pwConfirm) {
+                  setPwError("Fill in current password, new password, and confirm password.");
+                  return;
+                }
+                if (pwNew.length < 8 || pwNew.length > 72) {
+                  setPwError("New password must be between 8 and 72 characters.");
+                  return;
+                }
+                if (pwNew !== pwConfirm) {
+                  setPwError("New password and confirm password do not match.");
+                  return;
+                }
+                if (pwCurrent === pwNew) {
+                  setPwError("New password must be different from your current password.");
+                  return;
+                }
+                setPwBusy(true);
+                try {
+                  const data = await apiRequest("/auth/change-password", {
+                    method: "POST",
+                    body: JSON.stringify({
+                      currentPassword: pwCurrent,
+                      newPassword: pwNew,
+                      confirmPassword: pwConfirm
+                    })
+                  });
+                  setPwCurrent("");
+                  setPwNew("");
+                  setPwConfirm("");
+                  setPwShowCurrent(false);
+                  setPwShowNew(false);
+                  setPwShowConfirm(false);
+                  const msg = data.message || "Password changed successfully.";
+                  setPwSuccess(msg);
+                  showToast(msg, "saffron");
+                } catch (err) {
+                  setPwError(err?.message || "Unable to change password. Please try again.");
+                } finally {
+                  setPwBusy(false);
+                }
+              }}
+            >
+              <label className="pg-settings-field">
+                <span>Current Password</span>
+                <div className="pg-settings-pw-input-wrap">
+                  <input
+                    type={pwShowCurrent ? "text" : "password"}
+                    value={pwCurrent}
+                    onChange={(e) => setPwCurrent(e.target.value)}
+                    placeholder="Enter current password"
+                    autoComplete="current-password"
+                    disabled={pwBusy}
+                  />
+                  <button
+                    type="button"
+                    className="pg-settings-eye-btn"
+                    aria-label={pwShowCurrent ? "Hide current password" : "Show current password"}
+                    onClick={() => setPwShowCurrent((v) => !v)}
+                  >
+                    {pwShowCurrent ? "Hide" : "Show"}
+                  </button>
+                </div>
+              </label>
+
+              <label className="pg-settings-field">
+                <span>New Password</span>
+                <div className="pg-settings-pw-input-wrap">
+                  <input
+                    type={pwShowNew ? "text" : "password"}
+                    value={pwNew}
+                    onChange={(e) => setPwNew(e.target.value)}
+                    placeholder="Enter new password (8–72 characters)"
+                    autoComplete="new-password"
+                    disabled={pwBusy}
+                  />
+                  <button
+                    type="button"
+                    className="pg-settings-eye-btn"
+                    aria-label={pwShowNew ? "Hide new password" : "Show new password"}
+                    onClick={() => setPwShowNew((v) => !v)}
+                  >
+                    {pwShowNew ? "Hide" : "Show"}
+                  </button>
+                </div>
+              </label>
+
+              <label className="pg-settings-field">
+                <span>Confirm Password</span>
+                <div className="pg-settings-pw-input-wrap">
+                  <input
+                    type={pwShowConfirm ? "text" : "password"}
+                    value={pwConfirm}
+                    onChange={(e) => setPwConfirm(e.target.value)}
+                    placeholder="Re-enter new password"
+                    autoComplete="new-password"
+                    disabled={pwBusy}
+                  />
+                  <button
+                    type="button"
+                    className="pg-settings-eye-btn"
+                    aria-label={pwShowConfirm ? "Hide confirm password" : "Show confirm password"}
+                    onClick={() => setPwShowConfirm((v) => !v)}
+                  >
+                    {pwShowConfirm ? "Hide" : "Show"}
+                  </button>
+                </div>
+              </label>
+
+              {pwError && <p className="pg-settings-msg is-error" role="alert">{pwError}</p>}
+              {pwSuccess && <p className="pg-settings-msg is-success" role="status">{pwSuccess}</p>}
+
+              <div className="pg-settings-actions">
+                <button type="submit" className="pg-gold-button" disabled={pwBusy}>
+                  {pwBusy ? "Updating…" : "Update Password"}
+                </button>
+              </div>
+            </form>
+          </HaloShell>
+        )}
+
         {/* SUPPORT CENTER */}
         {page === "Help & Support" && <SupportCenter user={user} />}
 
@@ -6107,10 +6258,19 @@ export default function Dashboard({ user, onLogout }) {
             ))}
             <p className="pg-drawer-section-label">MORE</p>
             {[["settings", "Settings"], ["help", "Help & Support"], ["shield", "Privacy Policy"], ["help", "Terms & Conditions"]].map(([icon, label]) => (
-              <button type="button" className="pg-drawer-link" key={label} onClick={() => { setDrawerOpen(false); if (label === "Help & Support") changePage("Help & Support"); else showToast(`${label} opened`, "indigo"); }}>
+              <button
+                type="button"
+                className={`pg-drawer-link${page === label ? " is-current" : ""}`}
+                key={label}
+                onClick={() => {
+                  setDrawerOpen(false);
+                  if (label === "Settings" || label === "Help & Support") changePage(label);
+                  else showToast(`${label} opened`, "indigo");
+                }}
+              >
                 <Icon name={icon} size={17} />
                 <span>{label}</span>
-                <Icon name="arrow" size={14} />
+                {page === label ? <span className="pg-drawer-current">CURRENT</span> : <Icon name="arrow" size={14} />}
               </button>
             ))}
             <button

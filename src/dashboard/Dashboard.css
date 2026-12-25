@@ -5535,3 +5535,90 @@ body {
   font-weight: 800;
   cursor: pointer;
 }
+
+/* ============================================================================
+   SETTINGS — CHANGE PASSWORD SECTION
+   ============================================================================ */
+.pg-shell .pg-settings-card {
+  max-width: 640px;
+}
+.pg-shell .pg-settings-pw-form {
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+}
+.pg-shell .pg-settings-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.pg-shell .pg-settings-field > span {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: #E2E8F0;
+  letter-spacing: 0.02em;
+}
+.pg-shell .pg-settings-pw-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.pg-shell .pg-settings-pw-input-wrap input {
+  width: 100%;
+  padding: 10px 62px 10px 12px;
+  border-radius: 10px;
+  background: rgba(9, 7, 26, 0.86);
+  border: 1px solid rgba(114, 91, 255, 0.36);
+  color: #F8FAFC;
+  font-size: 0.84rem;
+  outline: none;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+.pg-shell .pg-settings-pw-input-wrap input:focus {
+  border-color: #FFBA2B;
+  box-shadow: 0 0 0 2px rgba(255, 186, 43, 0.18);
+}
+.pg-shell .pg-settings-eye-btn {
+  position: absolute;
+  right: 8px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #CBD5E1;
+  font-size: 0.66rem;
+  font-weight: 700;
+  padding: 4px 8px;
+  min-height: 0 !important;
+  border-radius: 7px;
+  cursor: pointer;
+}
+.pg-shell .pg-settings-eye-btn:hover {
+  color: #FFFFFF;
+  border-color: rgba(255, 186, 43, 0.5);
+}
+.pg-shell .pg-settings-msg {
+  margin: 0;
+  padding: 9px 12px;
+  border-radius: 10px;
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+.pg-shell .pg-settings-msg.is-error {
+  background: rgba(244, 63, 94, 0.14);
+  border: 1px solid rgba(244, 63, 94, 0.45);
+  color: #FECDD3;
+}
+.pg-shell .pg-settings-msg.is-success {
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(52, 211, 153, 0.48);
+  color: #A7F3D0;
+}
+.pg-shell .pg-settings-actions {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 2px;
+}
+@media (max-width: 520px) {
+  .pg-shell .pg-settings-actions .pg-gold-button {
+    width: 100%;
+  }
+}

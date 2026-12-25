@@ -1027,4 +1027,86 @@ router.get("/me", requireAuth, async (req, res, next) => {
   }
 });
 
+// --------------------------------------------------
+// CHANGE PASSWORD (AUTHENTICATED MEMBER)
+// --------------------------------------------------
+
+router.post("/change-password", requireAuth, passwordResetVerifyLimiter, async (req, res, next) => {
+  try {
+    const currentPassword = String(req.body?.currentPassword || "");
+    const newPassword = String(req.body?.newPassword || "");
+    const confirmPassword = String(req.body?.confirmPassword || "");
+
+    if (!currentPassword || !newPassword || !confirmPassword) {
+      return res.status(400).json({
+        success: false,
+        message: "Fill in current password, new password, and confirm password."
+      });
+    }
+    if (newPassword.length < 8 || newPassword.length > 72) {
+      return res.status(400).json({
+        success: false,
+        message: "New password must be between 8 and 72 characters."
+      });
+    }
+    if (newPassword !== confirmPassword) {
+      return res.status(400).json({
+        success: false,
+        message: "New password and confirm password do not match."
+      });
+    }
+    if (currentPassword === newPassword) {
+      return res.status(400).json({
+        success: false,
+        message: "New password must be different from your current password."
+      });
+    }
+
+    const result = await pool.query(
+      `SELECT id, password_hash, status FROM members WHERE id=$1 LIMIT 1`,
+      [req.auth.sub]
+    );
+    const row = result.rows[0];
+    if (!row) {
+      return res.status(404).json({
+        success: false,
+        message: "Account not found."
+      });
+    }
+    if (row.status !== "active") {
+      return res.status(403).json({
+        success: false,
+        message: "This account is blocked. Contact support."
+      });
+    }
+
+    const matches = await bcrypt.compare(currentPassword, row.password_hash);
+    if (!matches) {
+      return res.status(401).json({
+        success: false,
+        message: "Current password is incorrect."
+      });
+    }
+
+    const newHash = await bcrypt.hash(newPassword, 10);
+    const updated = await pool.query(
+      `UPDATE members SET password_hash=$2, updated_at=NOW() WHERE id=$1 RETURNING id`,
+      [row.id, newHash]
+    );
+    if (!updated.rowCount) {
+      return res.status(500).json({
+        success: false,
+        message: "Unable to update password. Please try again."
+      });
+    }
+
+    return res.json({
+      success: true,
+      message: "Password changed successfully."
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
 module.exports = router;
