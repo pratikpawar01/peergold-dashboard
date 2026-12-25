@@ -5946,7 +5946,7 @@ export default function Dashboard({ user, onLogout }) {
                 <div>
                   <p className="pg-eyebrow" style={{ marginBottom: 2 }}>ACCOUNT SECURITY</p>
                   <h2 className="pg-rn-h2">Change Password</h2>
-                  <p className="pg-subheading">Update your login password securely. Use 8–72 characters.</p>
+                  <p className="pg-subheading">Update your login password securely. Use 8–16 characters.</p>
                 </div>
               </div>
             </div>
@@ -5961,8 +5961,8 @@ export default function Dashboard({ user, onLogout }) {
                   setPwError("Fill in current password, new password, and confirm password.");
                   return;
                 }
-                if (pwNew.length < 8 || pwNew.length > 72) {
-                  setPwError("New password must be between 8 and 72 characters.");
+                if (pwNew.length < 8 || pwNew.length > 16) {
+                  setPwError("New password must be between 8 and 16 characters.");
                   return;
                 }
                 if (pwNew !== pwConfirm) {
@@ -6028,7 +6028,8 @@ export default function Dashboard({ user, onLogout }) {
                     type={pwShowNew ? "text" : "password"}
                     value={pwNew}
                     onChange={(e) => setPwNew(e.target.value)}
-                    placeholder="Enter new password (8–72 characters)"
+                    placeholder="Enter new password (8–16 characters)"
+                    maxLength={16}
                     autoComplete="new-password"
                     disabled={pwBusy}
                   />

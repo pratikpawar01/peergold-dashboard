@@ -1067,10 +1067,10 @@ router.post("/change-password", requireAuth, passwordResetVerifyLimiter, async (
         message: "Fill in current password, new password, and confirm password."
       });
     }
-    if (newPassword.length < 8 || newPassword.length > 72) {
+    if (newPassword.length < 8 || newPassword.length > 16) {
       return res.status(400).json({
         success: false,
-        message: "New password must be between 8 and 72 characters."
+        message: "New password must be between 8 and 16 characters."
       });
     }
     if (newPassword !== confirmPassword) {
