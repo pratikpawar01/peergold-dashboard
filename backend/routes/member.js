@@ -336,11 +336,38 @@ router.get('/ph-streak', async (req,res,next) => {
         AND (completed_at AT TIME ZONE 'Asia/Kolkata')::date=(NOW() AT TIME ZONE 'Asia/Kolkata')::date
       ORDER BY completed_at DESC
       LIMIT 1`,[req.auth.sub]);
-    const cycleHistory = await pool.query(`SELECT id,cycle_date::text AS cycle_date,successful_cycle_number,commitment_total,
-        requested_quantity,completed_quantity,status,completed_at
-      FROM ph_streak_daily_cycles
-      WHERE member_id=$1 AND status='COMPLETED' AND post_completion_upgrade_pending=FALSE
-      ORDER BY cycle_date DESC LIMIT 30`,[req.auth.sub]);
+    const cycleHistory = await pool.query(`SELECT c.id,
+        c.cycle_date::text AS cycle_date,
+        c.successful_cycle_number,
+        c.commitment_total,
+        c.requested_quantity,
+        c.completed_quantity,
+        c.status,
+        c.completed_at,
+        c.restored_at,
+        COALESCE((
+          SELECT SUM(p.amount)
+          FROM ph_streak_cycle_requests cr
+          JOIN ph_requests p ON p.id=cr.ph_id
+          WHERE cr.cycle_id=c.id AND p.payment_sent_at IS NOT NULL
+        ), c.completed_quantity * 20)::numeric AS total_ph_value,
+        CASE
+          WHEN c.restored_at IS NOT NULL THEN 'RESTORED'
+          WHEN EXISTS (
+            SELECT 1 FROM ph_streak_event_history eh
+            WHERE eh.cycle_id=c.id AND eh.event_type='PH_COMPLETED' AND eh.status='BUFFER_COMPLETED'
+          ) OR (c.completed_at IS NOT NULL AND (c.completed_at AT TIME ZONE 'Asia/Kolkata')::date > c.cycle_date)
+            THEN 'GRACE'
+          ELSE 'COMPLETED'
+        END AS completion_type
+      FROM ph_streak_daily_cycles c
+      WHERE c.member_id=$1::uuid
+        AND c.status='COMPLETED'
+        AND c.post_completion_upgrade_pending=FALSE
+        AND c.completed_at IS NOT NULL
+        AND COALESCE(c.successful_cycle_number,0) > 0
+      ORDER BY c.completed_at DESC, c.cycle_date DESC
+      LIMIT 180`,[req.auth.sub]);
     const timer = await pool.query(`SELECT NOW() AS server_now,
       ((date_trunc('day', NOW() AT TIME ZONE 'Asia/Kolkata') + INTERVAL '1 day') AT TIME ZONE 'Asia/Kolkata') AS regular_deadline_at,
       COALESCE(

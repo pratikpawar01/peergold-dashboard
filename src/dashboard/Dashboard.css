@@ -5085,3 +5085,319 @@ body {
     opacity: 0;
   }
 }
+
+/* ============================================================================
+   DEDICATED STREAK HISTORY CALENDAR — OBSIDIAN SAFFRON (COUNTED STREAKS ONLY)
+   ============================================================================ */
+.pg-shell .pg-sh-cal-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(72px, 1fr));
+  gap: 8px;
+}
+
+.pg-shell .pg-sh-cal-tile {
+  position: relative;
+  border-radius: 11px;
+  padding: 8px 4px 7px;
+  min-height: 66px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  cursor: pointer;
+  color: #F8FAFC;
+  transition: transform 0.14s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+}
+.pg-shell .pg-sh-cal-tile:hover {
+  transform: translateY(-2px);
+}
+.pg-shell .pg-sh-cal-tile:active {
+  transform: scale(0.96);
+}
+
+.pg-shell .pg-sh-cal-tile.is-done {
+  background:
+    radial-gradient(circle at 50% 22%, rgba(229, 165, 36, 0.18), transparent 64%),
+    linear-gradient(180deg, rgba(22, 16, 46, 0.96), rgba(9, 7, 22, 0.98));
+  border: 1px solid rgba(229, 165, 36, 0.56);
+  box-shadow: inset 0 1px 0 rgba(255, 226, 155, 0.14), 0 0 10px rgba(229, 165, 36, 0.12);
+}
+.pg-shell .pg-sh-cal-tile.is-grace {
+  background:
+    radial-gradient(circle at 50% 22%, rgba(232, 119, 58, 0.2), transparent 64%),
+    linear-gradient(180deg, rgba(30, 16, 36, 0.96), rgba(10, 7, 20, 0.98));
+  border: 1px solid rgba(232, 119, 58, 0.6);
+  box-shadow: inset 0 1px 0 rgba(253, 186, 116, 0.14), 0 0 10px rgba(232, 119, 58, 0.13);
+}
+.pg-shell .pg-sh-cal-tile.is-restored {
+  background:
+    radial-gradient(circle at 50% 22%, rgba(217, 70, 104, 0.22), transparent 64%),
+    linear-gradient(180deg, rgba(32, 13, 30, 0.96), rgba(11, 6, 18, 0.98));
+  border: 1px solid rgba(217, 70, 104, 0.6);
+  box-shadow: inset 0 1px 0 rgba(253, 164, 175, 0.14), 0 0 10px rgba(217, 70, 104, 0.14);
+}
+
+.pg-shell .pg-sh-cal-flame {
+  display: grid;
+  place-items: center;
+  line-height: 0;
+}
+.pg-shell .pg-sh-cal-num {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 800;
+  line-height: 1.05;
+  color: #F8FAFC;
+}
+.pg-shell .pg-sh-cal-date {
+  font-size: 0.58rem;
+  line-height: 1.05;
+  color: #B4B0C9;
+  white-space: nowrap;
+}
+
+.pg-shell .pg-sh-cal-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding-top: 2px;
+}
+.pg-shell .pg-sh-cal-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  font-size: 0.66rem;
+  color: #CBD5E1;
+}
+.pg-shell .pg-sh-cal-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.pg-shell .pg-sh-cal-legend i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  display: inline-block;
+}
+.pg-shell .pg-sh-cal-legend i.is-done { background: #F5B83D; }
+.pg-shell .pg-sh-cal-legend i.is-grace { background: #F08448; }
+.pg-shell .pg-sh-cal-legend i.is-restored { background: #E35A7A; }
+
+.pg-shell .pg-sh-cal-pager {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.68rem;
+  color: #CBD5E1;
+}
+
+@media (max-width: 520px) {
+  .pg-shell .pg-sh-cal-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .pg-shell .pg-sh-cal-tile {
+    min-height: 62px;
+    padding: 7px 3px 6px;
+    border-radius: 10px;
+  }
+  .pg-shell .pg-sh-cal-num {
+    font-size: 0.68rem;
+  }
+  .pg-shell .pg-sh-cal-date {
+    font-size: 0.55rem;
+  }
+}
+
+/* Option A Glassmorphic Popup Modal (rendered in document.body via createPortal) */
+@keyframes pgShModalPop {
+  from { opacity: 0; transform: translateY(8px) scale(0.97); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.pg-sh-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 260;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(4, 3, 14, 0.78);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+}
+
+.pg-sh-modal-card {
+  position: relative;
+  width: min(350px, 100%);
+  padding: 18px;
+  border-radius: 16px;
+  background:
+    radial-gradient(110% 75% at 12% 0%, rgba(114, 91, 255, 0.16), transparent 56%),
+    radial-gradient(90% 65% at 92% 100%, rgba(217, 92, 0, 0.12), transparent 58%),
+    linear-gradient(170deg, #09061a 0%, #100b2c 55%, #080517 100%);
+  border: 1px solid rgba(229, 165, 36, 0.48);
+  box-shadow: 0 24px 56px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  color: #F8FAFC;
+  font-family: var(--font-sans, 'Plus Jakarta Sans', sans-serif);
+  animation: pgShModalPop 0.18s ease;
+}
+.pg-sh-modal-card.is-grace { border-color: rgba(232, 119, 58, 0.54); }
+.pg-sh-modal-card.is-restored { border-color: rgba(217, 70, 104, 0.54); }
+
+.pg-sh-modal-close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: #E2E8F0;
+  font-size: 1rem;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  padding: 0;
+}
+.pg-sh-modal-close:hover { background: rgba(255, 255, 255, 0.14); }
+
+.pg-sh-modal-eyebrow {
+  margin: 0 0 10px;
+  font-size: 0.62rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  color: #F5B83D;
+}
+.pg-sh-modal-card.is-grace .pg-sh-modal-eyebrow { color: #F08448; }
+.pg-sh-modal-card.is-restored .pg-sh-modal-eyebrow { color: #E35A7A; }
+
+.pg-sh-modal-inner {
+  border-radius: 12px;
+  padding: 13px;
+  background: rgba(6, 4, 18, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.pg-sh-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 11px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+}
+.pg-sh-modal-head-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.pg-sh-modal-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  background: rgba(229, 165, 36, 0.14);
+  border: 1px solid rgba(229, 165, 36, 0.45);
+}
+.pg-sh-modal-icon.is-grace {
+  background: rgba(232, 119, 58, 0.16);
+  border-color: rgba(232, 119, 58, 0.48);
+}
+.pg-sh-modal-icon.is-restored {
+  background: rgba(217, 70, 104, 0.16);
+  border-color: rgba(217, 70, 104, 0.48);
+}
+
+.pg-sh-modal-head h3 {
+  margin: 0;
+  font-size: 0.92rem;
+  font-weight: 800;
+  color: #FFFFFF;
+  line-height: 1.15;
+}
+.pg-sh-modal-head small {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.68rem;
+  color: #B4B0C9;
+}
+
+.pg-sh-modal-pill {
+  padding: 4px 9px;
+  border-radius: 999px;
+  font-size: 0.62rem;
+  font-weight: 700;
+  white-space: nowrap;
+  background: rgba(229, 165, 36, 0.16);
+  color: #FCD34D;
+  border: 1px solid rgba(229, 165, 36, 0.48);
+}
+.pg-sh-modal-pill.is-grace {
+  background: rgba(232, 119, 58, 0.18);
+  color: #FDBA74;
+  border-color: rgba(232, 119, 58, 0.5);
+}
+.pg-sh-modal-pill.is-restored {
+  background: rgba(217, 70, 104, 0.18);
+  color: #FDA4AF;
+  border-color: rgba(217, 70, 104, 0.5);
+}
+
+.pg-sh-modal-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding-top: 11px;
+}
+.pg-sh-modal-stat {
+  border-radius: 9px;
+  padding: 9px 10px;
+  background: rgba(255, 255, 255, 0.045);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.pg-sh-modal-stat.is-full {
+  grid-column: span 2;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.pg-sh-modal-stat span {
+  font-size: 0.64rem;
+  color: #94A3B8;
+}
+.pg-sh-modal-stat strong {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #FFFFFF;
+}
+.pg-sh-modal-val.is-done { color: #FCD34D; }
+.pg-sh-modal-val.is-grace { color: #FDBA74; }
+.pg-sh-modal-val.is-restored { color: #FDA4AF; }
+
+.pg-sh-modal-done {
+  margin-top: 12px;
+  width: 100%;
+  padding: 9px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 240, 190, 0.75);
+  background: linear-gradient(135deg, #FFE29B, #FFBA2B 50%, #D95C00);
+  color: #120E36;
+  font-size: 0.76rem;
+  font-weight: 800;
+  cursor: pointer;
+}
