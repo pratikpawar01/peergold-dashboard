@@ -12,5 +12,32 @@
 .pg-tg-controls{display:flex;gap:10px;flex-wrap:wrap}.pg-tg-controls button.secondary{background:rgba(255,255,255,.07);border-color:rgba(170,180,210,.22)}
 .pg-tg-alert{padding:12px 14px;border-radius:10px;font-size:.83rem;overflow-wrap:anywhere}.pg-tg-alert.error{color:#ffaaaa;background:rgba(190,52,65,.12);border:1px solid rgba(190,52,65,.25)}.pg-tg-alert.success{color:#75e5b1;background:rgba(39,170,112,.1);border:1px solid rgba(39,170,112,.25)}
 .pg-tg-admin button:disabled{opacity:.5;cursor:not-allowed}
-@media(max-width:900px){.pg-tg-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.pg-tg-connection-grid{grid-template-columns:1fr}}
-@media(max-width:560px){.pg-tg-admin{padding:12px}.pg-tg-hero,.pg-tg-panel{padding:14px}.pg-tg-stats{grid-template-columns:1fr 1fr}.pg-tg-controls>*{width:100%}.pg-tg-panel-head input{width:100%;min-width:0}}
+.pg-tg-kind-tabs{display:flex;gap:8px;flex-wrap:wrap}
+.pg-tg-kind-tabs button{padding:7px 13px;font-size:.78rem}
+.pg-tg-kind-tabs button.is-active{background:linear-gradient(135deg,#ffba2b,#d95c00);border-color:rgba(255,224,138,.6);color:#140d04}
+.pg-tg-kind-tabs button.secondary{background:rgba(255,255,255,.06);border-color:rgba(170,180,210,.22);color:#cfd6ea}
+.pg-tg-broadcast-grid{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(260px,.85fr);gap:16px;align-items:start}
+.pg-tg-broadcast-form{display:grid;gap:12px}
+.pg-tg-broadcast-form label{display:grid;gap:6px;min-width:0}
+.pg-tg-broadcast-form label>span{font-size:.76rem;color:#c3cbe0;font-weight:600}
+.pg-tg-broadcast-form label>span small{color:#8b96b2;font-weight:500}
+.pg-tg-broadcast-form input,.pg-tg-broadcast-form select,.pg-tg-broadcast-form textarea{width:100%;box-sizing:border-box;border:1px solid rgba(170,180,210,.22);border-radius:10px;background:#10182a;color:#fff;padding:10px 12px;font-family:inherit;font-size:.84rem}
+.pg-tg-broadcast-form textarea{resize:vertical;min-height:92px}
+.pg-tg-bc-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.pg-tg-bc-image-box{display:grid;gap:10px;padding:12px;border-radius:12px;background:rgba(8,14,28,.55);border:1px dashed rgba(177,157,255,.28)}
+.pg-tg-bc-file-chip{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:.76rem;color:#75e5b1}
+.pg-tg-bc-file-chip button{padding:6px 10px;font-size:.74rem}
+.pg-tg-bc-check{display:flex!important;grid-template-columns:none!important;align-items:center;gap:9px;font-size:.78rem;color:#b8c1d8}
+.pg-tg-bc-check input{width:16px!important;height:16px!important;accent-color:#ffba2b;flex-shrink:0}
+.pg-tg-preview-card{border:1px solid rgba(177,157,255,.24);border-radius:14px;background:#0c1322;padding:12px;display:grid;gap:10px}
+.pg-tg-preview-top{font-size:.66rem;letter-spacing:.12em;font-weight:800;color:#9ea9c9}
+.pg-tg-preview-bubble{border-radius:14px 14px 14px 4px;background:#1b263b;overflow:hidden;border:1px solid rgba(255,255,255,.08)}
+.pg-tg-preview-bubble img{display:block;width:100%;max-height:220px;object-fit:cover;background:#090d16}
+.pg-tg-preview-copy{padding:12px;display:grid;gap:6px;font-size:.82rem;color:#e6ecf8;line-height:1.45}
+.pg-tg-preview-copy b{color:#ffca58;font-size:.75rem;letter-spacing:.03em}
+.pg-tg-preview-copy h4{margin:0;color:#fff;font-size:.94rem}
+.pg-tg-preview-copy p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;color:#d6deee}
+.pg-tg-preview-copy small{color:#8fa0bf;font-style:italic;font-size:.7rem}
+.pg-tg-bc-badge{display:inline-block;padding:3px 8px;border-radius:999px;font-size:.68rem;font-weight:800;background:rgba(255,186,43,.14);color:#ffd266;border:1px solid rgba(255,186,43,.32)}
+@media(max-width:900px){.pg-tg-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.pg-tg-connection-grid{grid-template-columns:1fr}.pg-tg-broadcast-grid{grid-template-columns:1fr}}
+@media(max-width:560px){.pg-tg-admin{padding:12px}.pg-tg-hero,.pg-tg-panel{padding:14px}.pg-tg-stats{grid-template-columns:1fr 1fr}.pg-tg-controls>*{width:100%}.pg-tg-panel-head input{width:100%;min-width:0}.pg-tg-bc-row{grid-template-columns:1fr}}

@@ -88,13 +88,18 @@ async function processAutomaticAssignments({ limit = 40, actor = "automation" } 
        AND p.payment_sent_at IS NULL AND p.expired_at IS NULL
        AND (p.ph_payment_deadline_at IS NULL OR p.ph_payment_deadline_at>NOW())
        AND (p.metadata->>'streakCycleStart' IS NULL OR
-            (p.metadata->>'streakCycleStart')::timestamptz + INTERVAL '48 hours' > NOW())
+            (p.metadata->>'streakCycleStart')::timestamptz +
+              CASE WHEN p.metadata->>'zeroStreakNoGrace' = 'true' THEN INTERVAL '24 hours' ELSE INTERVAL '48 hours' END > NOW())
        AND m.status='active'
        AND NULLIF(m.verified_wallet_address,'') IS NOT NULL
      ORDER BY
-       CASE WHEN p.metadata->>'streakCycleStart' IS NOT NULL
-         THEN (p.metadata->>'streakCycleStart')::timestamptz + INTERVAL '48 hours'
-         ELSE p.created_at + INTERVAL '48 hours' END ASC,
+       COALESCE(
+         p.ph_payment_deadline_at,
+         CASE WHEN p.metadata->>'streakCycleStart' IS NOT NULL
+           THEN (p.metadata->>'streakCycleStart')::timestamptz +
+             CASE WHEN p.metadata->>'zeroStreakNoGrace' = 'true' THEN INTERVAL '24 hours' ELSE INTERVAL '48 hours' END
+           ELSE p.created_at + INTERVAL '48 hours' END
+       ) ASC,
        p.created_at ASC
      LIMIT $2`,
     [PH_AMOUNT, safeLimit]
@@ -242,6 +247,11 @@ async function processAutomaticAssignments({ limit = 40, actor = "automation" } 
         [PH_AMOUNT, ph.id, paymentDeadline]
       );
       await client.query("COMMIT");
+      // Keep the in-memory GH balances synced so subsequent PH rows in this same
+      // batch don't collide on an already-consumed 10 USDT GH slice and roll back.
+      for (const usedGh of chosen) {
+        usedGh.unmatched_balance = Math.max(0, Number(usedGh.unmatched_balance || 0) - GH_SLICE);
+      }
       // One PH is fully assigned by this two-link split; do not reuse it in this cycle.
     } catch (error) {
       await client.query("ROLLBACK").catch(() => {});

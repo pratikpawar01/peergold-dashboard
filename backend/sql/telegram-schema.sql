@@ -238,9 +238,63 @@ BEGIN
   ON CONFLICT(event_key) DO NOTHING;
   GET DIAGNOSTICS inserted_count = ROW_COUNT;
   queued_count := queued_count + inserted_count;
+
+  -- Hourly pending PH reminder (every 1h after GH link is assigned until paid/expired)
+  INSERT INTO telegram_notification_queue(event_key,member_id,event_type,payload)
+  SELECT
+    'ph-hourly-pending:' || sub.ph_id || ':h' || sub.hour_number,
+    sub.member_id,
+    'PH_HOURLY_PENDING_REMINDER',
+    jsonb_build_object(
+      'phId', sub.ph_id,
+      'amount', sub.amount,
+      'hourNumber', sub.hour_number,
+      'firstAssignedAt', sub.first_assigned_at
+    )
+  FROM (
+    SELECT
+      p.id AS ph_id,
+      p.member_id,
+      p.amount,
+      MIN(l.created_at) AS first_assigned_at,
+      FLOOR(EXTRACT(EPOCH FROM (NOW() - MIN(l.created_at))) / 3600)::int AS hour_number
+    FROM ph_requests p
+    JOIN help_links l ON l.ph_id = p.id AND l.status IN ('PENDING','SLIP_UPLOADED')
+    JOIN members m ON m.id = p.member_id AND m.status = 'active'
+    WHERE p.payment_sent_at IS NULL
+      AND p.payment_tx_hash IS NULL
+      AND p.expired_at IS NULL
+      AND p.status NOT IN ('EXPIRED','Completed','COMPLETED','Payment Sent','Rejected By Admin')
+      AND (p.ph_payment_deadline_at IS NULL OR p.ph_payment_deadline_at > NOW())
+    GROUP BY p.id, p.member_id, p.amount
+    HAVING MIN(l.created_at) <= NOW() - INTERVAL '1 hour'
+  ) sub
+  WHERE sub.hour_number >= 1
+  ON CONFLICT(event_key) DO NOTHING;
+  GET DIAGNOSTICS inserted_count = ROW_COUNT;
+  queued_count := queued_count + inserted_count;
   RETURN queued_count;
 END;
 $$ LANGUAGE plpgsql;
+
+CREATE TABLE IF NOT EXISTS telegram_broadcasts (
+  id BIGSERIAL PRIMARY KEY,
+  kind VARCHAR(20) NOT NULL DEFAULT 'NOTICE' CHECK (kind IN ('BANNER','OFFER','NOTICE')),
+  title VARCHAR(140) NOT NULL DEFAULT '',
+  message TEXT NOT NULL DEFAULT '',
+  image_url TEXT,
+  has_uploaded_image BOOLEAN NOT NULL DEFAULT FALSE,
+  target_type VARCHAR(20) NOT NULL DEFAULT 'ALL' CHECK (target_type IN ('ALL','UID')),
+  target_uid VARCHAR(64),
+  include_muted BOOLEAN NOT NULL DEFAULT FALSE,
+  total_recipients INTEGER NOT NULL DEFAULT 0,
+  sent_count INTEGER NOT NULL DEFAULT 0,
+  failed_count INTEGER NOT NULL DEFAULT 0,
+  status VARCHAR(20) NOT NULL DEFAULT 'SENT',
+  created_by VARCHAR(160),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS telegram_broadcasts_created_idx ON telegram_broadcasts(created_at DESC);
 
 
 CREATE TABLE IF NOT EXISTS telegram_webhook_updates (

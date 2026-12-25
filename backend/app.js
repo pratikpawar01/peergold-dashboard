@@ -32,7 +32,23 @@ app.use(cors({
   methods: ["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
   allowedHeaders: ["Content-Type", "Authorization", "X-Connected-Wallet", "X-Wallet-Session", "X-Captcha-Session"],
 }));
-app.use(express.json({ limit: "1mb" }));
+const jsonSmall = express.json({ limit: "1mb" });
+const jsonBroadcast = express.json({ limit: "6mb" });
+app.use((req, res, next) => {
+  if (req.path === "/api/admin/telegram/broadcasts" && req.method === "POST") {
+    return jsonBroadcast(req, res, next);
+  }
+  return jsonSmall(req, res, next);
+});
+
+// Low-latency background Telegram pulse (throttled to once every 60s per warm
+// instance, non-blocking) so pending/hourly reminders drain within ~1-2 min.
+app.use("/api", (req, _res, next) => {
+  if (!req.path.startsWith("/cron/") && req.path !== "/health") {
+    require("./services/telegram/notificationService").maybePulseTelegramQueue();
+  }
+  next();
+});
 
 app.get("/", (_req, res) => res.json({ success: true, message: "PEERGOLD backend is running." }));
 app.get("/api/health", async (_req, res) => {
@@ -88,7 +104,7 @@ app.all("/api/cron/telegram-notifications", async (req, res) => {
   try {
     const service = require("./services/telegram/notificationService");
     const remindersQueued = await service.enqueueReminders();
-    const delivery = await service.processNotificationQueue({ limit: 50 });
+    const delivery = await service.processNotificationQueue({ limit: 500, concurrency: 20 });
     res.json({ success:true, remindersQueued, delivery });
   } catch (error) {
     console.error("[TELEGRAM SCHEDULER] Failed:", error.message);
