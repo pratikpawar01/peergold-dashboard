@@ -1962,7 +1962,8 @@ export default function Dashboard({ user, onLogout }) {
   const consumedPinRecords = pinRecords.filter((pin) => String(pin.status || "").toUpperCase() !== "AVAILABLE");
   const pagedAvailablePinRecords = availablePinRecords.slice((pinAvailablePage - 1) * PAGE_SIZE, pinAvailablePage * PAGE_SIZE);
   const pagedConsumedPinRecords = consumedPinRecords.slice((pinConsumedPage - 1) * PAGE_SIZE, pinConsumedPage * PAGE_SIZE);
-  const pagedPinTransfers = pinTransfers.slice((pinTransferPage - 1) * PAGE_SIZE, pinTransferPage * PAGE_SIZE);
+  const sentPinTransfers = pinTransfers.filter((row) => row.direction === "SENT");
+  const pagedPinTransfers = sentPinTransfers.slice((pinTransferPage - 1) * PAGE_SIZE, pinTransferPage * PAGE_SIZE);
   const pagedPinUseHistory = pinUseHistory.slice((pinUsePage - 1) * PAGE_SIZE, pinUsePage * PAGE_SIZE);
   const receivedPinTransfers = pinTransfers.filter((row) => row.direction === "RECEIVED");
   const pagedReceivedPinTransfers = receivedPinTransfers.slice((pinReceivedPage - 1) * PAGE_SIZE, pinReceivedPage * PAGE_SIZE);
@@ -5330,7 +5331,7 @@ export default function Dashboard({ user, onLogout }) {
                   <input
                     value={pinTransferUserId}
                     onChange={(e) => { setPinTransferUserId(e.target.value); setPinTransferRecipient(null); }}
-                    placeholder="Enter PEERGOLD User ID"
+                    placeholder="Enter User ID"
                     required
                   />
                 </label>
@@ -5996,15 +5997,14 @@ export default function Dashboard({ user, onLogout }) {
               <div style={{ marginBottom: 8 }}>
                 
                 <h3 className="pg-rn-h3">PIN Transfer History</h3>
-                <p className="pg-subheading">A permanent record of PINs sent to and received from other PEERGOLD members.</p>
+                <p className="pg-subheading">A permanent record of PINs sent to other members.</p>
               </div>
               <div className="table-scroll pg-pin-transfer-history-wrap">
                 <table className="pg-table pg-pin-wallet-table">
                   <thead>
                     <tr>
                       <th>Sr. No.</th>
-                      <th>Direction</th>
-                      <th>Counterparty UID</th>
+                      <th>Recipient UID</th>
                       <th>Name</th>
                       <th>Quantity</th>
                       <th>Date &amp; Time</th>
@@ -6016,7 +6016,6 @@ export default function Dashboard({ user, onLogout }) {
                     {pagedPinTransfers.map((row, i) => (
                       <tr key={row.transfer_id || row.id}>
                         <td>{(pinTransferPage - 1) * PAGE_SIZE + i + 1}</td>
-                        <td><span className={`pg-pin-transfer-status ${row.direction === "SENT" ? "is-sent" : "is-received"}`}>{row.direction || "—"}</span></td>
                         <td className="mono">{row.counterparty_user_id || "—"}</td>
                         <td>{row.counterparty_name || "Member"}</td>
                         <td>{Number(row.quantity || 0)}</td>
@@ -6025,11 +6024,11 @@ export default function Dashboard({ user, onLogout }) {
                         <td>{row.status || "SUCCESS"}</td>
                       </tr>
                     ))}
-                    {!pinTransfers.length && <tr className="pg-history-empty-row"><td colSpan={8}>No transfer records yet.</td></tr>}
+                    {!sentPinTransfers.length && <tr className="pg-history-empty-row"><td colSpan={7}>No transfer records yet.</td></tr>}
                   </tbody>
                 </table>
               </div>
-              <Pagination page={pinTransferPage} total={pinTransfers.length} onChange={setPinTransferPage} />
+              <Pagination page={pinTransferPage} total={sentPinTransfers.length} onChange={setPinTransferPage} />
             </div>
 
             <div>
