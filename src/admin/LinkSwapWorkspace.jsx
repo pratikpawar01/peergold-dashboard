@@ -1182,8 +1182,8 @@ export default function LinkSwapWorkspace() {
               <button type="button" role="tab" aria-selected={linkHistoryTab === "active"} className={linkHistoryTab === "active" ? "active" : ""} onClick={() => setLinkHistoryTab("active")}>Active Assignments <b>{data.links.filter(x => !x.ph_completed_at).length}</b></button>
               <button type="button" role="tab" aria-selected={linkHistoryTab === "history"} className={linkHistoryTab === "history" ? "active" : ""} onClick={() => setLinkHistoryTab("history")}>History <b>{data.links.filter(x => Boolean(x.ph_completed_at)).length}</b></button>
             </div>
-            <div className="pg-ls-table-wrap">
-              <table>
+            <div className="pg-ls-table-wrap pg-ls-history-scroll">
+              <table className="pg-ls-history-table">
                 <thead>
                   <tr>
                     <th>Link ID</th>
@@ -1209,12 +1209,20 @@ export default function LinkSwapWorkspace() {
                           <small>{short(l.ph_id)}</small>
                         </td>
                         <td>
-                          {l.receiver_name || "Receiver"}
-                          <small>{l.system_id || "—"}</small>
-                          <small className="gold-text">Sys: {short(l.gh_id)}</small>
-                          {l.master_gh_id && l.master_gh_id !== l.gh_id && <small>Master: {short(l.master_gh_id)}</small>}
-                          {l.gh_type && <GHTypeBadge type={l.gh_type} />}
-                          {l.wallet_address && <small>{short(l.wallet_address)}</small>}
+                          <div className="pg-ls-gh-grid3x2">
+                            <b className="pg-ls-gh-gcell-name">{l.receiver_name || "Receiver"}</b>
+                            <span className="pg-ls-gh-gcell-uid">{l.system_id || "—"}</span>
+                            <span className="gold-text">Sys: {short(l.gh_id)}</span>
+                            <span className="pg-ls-gh-gcell-muted">
+                              {l.master_gh_id && l.master_gh_id !== l.gh_id ? `Master: ${short(l.master_gh_id)}` : "Master: —"}
+                            </span>
+                            <span className="pg-ls-gh-gcell-badge">
+                              {l.gh_type ? <GHTypeBadge type={l.gh_type} /> : "—"}
+                            </span>
+                            <span className="pg-ls-gh-gcell-wallet" title={l.wallet_address || ""}>
+                              {l.wallet_address ? short(l.wallet_address) : "—"}
+                            </span>
+                          </div>
                         </td>
                         <td className="amount">{money(l.amount)}</td>
                         <td>
@@ -1429,19 +1437,21 @@ function GroupedPhList({ groups, labelMap, onToggle, nowMs }) {
   return (
     <div className="pg-ls-group-scroll">
       {groups.map(group => (
-        <div key={group.key} className={`pg-ls-group-card ${group.isGrace ? "is-grace" : ""}`}>
-          <div className="pg-ls-group-head">
-            <div className="pg-ls-group-identity">
-              <b>{group.name}</b>
-              <span className="pg-ls-group-uid">{group.uid}</span>
-              {group.isGrace && <span className="pg-ls-group-pill grace">GRACE</span>}
+        <div key={group.key} className={`pg-ls-group-card is-ph-card ${group.isGrace ? "is-grace" : ""}`}>
+          <div className="pg-ls-group-head is-ph-head">
+            <div className="pg-ls-ph-head-top">
+              <div className="pg-ls-group-identity">
+                <b>{group.name}</b>
+                <span className="pg-ls-group-uid">{group.uid}</span>
+                {group.isGrace && <span className="pg-ls-group-pill grace">GRACE</span>}
+              </div>
+              <div className="pg-ls-group-meta">
+                <span>{compactDateTime(group.requestedAt)}</span>
+                <b>{group.items.length} PH · {money(group.totalAmount)}</b>
+              </div>
             </div>
-            <span className="pg-ls-group-wallet" title={group.wallet || "Wallet not registered"}>
+            <div className="pg-ls-group-wallet is-ph-wallet" title={group.wallet || "Wallet not registered"}>
               {group.wallet || "Wallet not registered"}
-            </span>
-            <div className="pg-ls-group-meta">
-              <span>{compactDateTime(group.requestedAt)}</span>
-              <b>{group.items.length} PH · {money(group.totalAmount)}</b>
             </div>
           </div>
           <div className="pg-ls-group-rows">
