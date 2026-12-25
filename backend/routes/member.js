@@ -1081,11 +1081,15 @@ router.get('/activity', async (req, res, next) => {
                   WHERE l.sender_id=$1::uuid AND l.status NOT IN ('SWAPPED','EXPIRED')
                   ORDER BY l.created_at DESC`, [memberId]);
       pinTransfers = await db.query(`SELECT b.transfer_id AS id,b.transfer_id,b.quantity,b.transferred_at,b.status,
-          CASE WHEN b.sender_member_id=$1::uuid THEN COALESCE(NULLIF(rm.user_code,''),NULLIF(rm.referral_code,''))
+          CASE WHEN b.metadata->>'source'='ADMIN_SYSTEM_PIN' THEN 'SYSTEM'
+               WHEN b.sender_member_id=$1::uuid THEN COALESCE(NULLIF(rm.user_code,''),NULLIF(rm.referral_code,''))
                ELSE COALESCE(NULLIF(sm.user_code,''),NULLIF(sm.referral_code,'')) END AS counterparty_user_id,
-          CASE WHEN b.sender_member_id=$1::uuid THEN COALESCE(NULLIF(rm.full_name,''),'Member')
+          CASE WHEN b.metadata->>'source'='ADMIN_SYSTEM_PIN' THEN 'PeerOrbit'
+               WHEN b.sender_member_id=$1::uuid THEN COALESCE(NULLIF(rm.full_name,''),'Member')
                ELSE COALESCE(NULLIF(sm.full_name,''),'Member') END AS counterparty_name,
-          CASE WHEN b.sender_member_id=$1::uuid THEN 'SENT' ELSE 'RECEIVED' END AS direction
+          CASE WHEN b.metadata->>'source'='ADMIN_SYSTEM_PIN' THEN 'RECEIVED'
+               WHEN b.sender_member_id=$1::uuid THEN 'SENT'
+               ELSE 'RECEIVED' END AS direction
         FROM pin_transfer_batches b
         JOIN members sm ON sm.id=b.sender_member_id
         JOIN members rm ON rm.id=b.receiver_member_id
@@ -1123,7 +1127,7 @@ router.get('/activity', async (req, res, next) => {
         GROUP BY p.id ORDER BY p.payment_sent_at ${historySort} LIMIT $2::int OFFSET $3::int`,[memberId,historyPageSize,historyOffset]);
       pinWalletSummary = await db.query(`SELECT
         (SELECT COALESCE(SUM(quantity),0)::int FROM pin_purchase_orders WHERE member_id=$1::uuid AND status IN ('COMPLETED','SUCCESS','PRACTICE_CREATED')) AS purchased,
-        (SELECT COALESCE(SUM(quantity),0)::int FROM pin_transfer_batches WHERE sender_member_id=$1::uuid AND status='SUCCESS') AS transferred,
+        (SELECT COALESCE(SUM(quantity),0)::int FROM pin_transfer_batches WHERE sender_member_id=$1::uuid AND status='SUCCESS' AND COALESCE(metadata->>'source','')<>'ADMIN_SYSTEM_PIN') AS transferred,
         (SELECT COUNT(*)::int FROM pin_purchases WHERE member_id=$1::uuid AND status='AVAILABLE') AS available,
         (SELECT COUNT(*)::int FROM pin_purchases WHERE member_id=$1::uuid AND status IN ('CONSUMED','BURNED')) AS used_burned`,[memberId]);
     } finally {

@@ -688,7 +688,8 @@ router.get('/pin-purchases', requireDepartment('pin_management'), async (req, re
         FROM pin_purchase_orders po LEFT JOIN members m ON m.id=po.member_id
         ORDER BY po.created_at DESC LIMIT 500`),
       pool.query(`SELECT b.transfer_id,b.quantity,b.transferred_at,b.status,
-        COALESCE(sm.user_code,sm.referral_code,'—') AS sender_user_id,COALESCE(sm.full_name,'Member') AS sender_name,
+        CASE WHEN b.metadata->>'source'='ADMIN_SYSTEM_PIN' THEN 'SYSTEM' ELSE COALESCE(sm.user_code,sm.referral_code,'—') END AS sender_user_id,
+        CASE WHEN b.metadata->>'source'='ADMIN_SYSTEM_PIN' THEN 'PeerOrbit' ELSE COALESCE(sm.full_name,'Member') END AS sender_name,
         COALESCE(rm.user_code,rm.referral_code,'—') AS receiver_user_id,COALESCE(rm.full_name,'Member') AS receiver_name
         FROM pin_transfer_batches b LEFT JOIN members sm ON sm.id=b.sender_member_id
         LEFT JOIN members rm ON rm.id=b.receiver_member_id ORDER BY b.transferred_at DESC LIMIT 500`),
@@ -824,15 +825,30 @@ router.post('/system-pins/assign', requireDepartment('pin_management'), async (r
       ON CONFLICT DO NOTHING
     `, [targetMember.id, pinCodes, refIds, pinMetas]);
 
+    // 5. Record in pin_transfer_batches so it appears in the user's Pin Wallet -> PIN Received History (Sender: PeerOrbit).
+    const transferId = `TRN-${crypto.randomBytes(4).toString('hex').slice(0, 7).toUpperCase()}`;
+    await client.query(`
+      INSERT INTO pin_transfer_batches(transfer_id,sender_member_id,receiver_member_id,quantity,status,metadata)
+      VALUES($1,$2::uuid,$2::uuid,$3,'SUCCESS',$4::jsonb)
+    `, [transferId, targetMember.id, available.rowCount, JSON.stringify({
+      source: 'ADMIN_SYSTEM_PIN',
+      senderLabel: 'PeerOrbit',
+      senderUserId: 'SYSTEM',
+      assignedBy: req.auth.email,
+      freeReward: true,
+      pinCodes
+    })]);
+
     await client.query('COMMIT');
-    await audit(req.auth.email, 'system_pins_assigned', targetMember.user_code || targetMember.referral_code, { quantity, pinIds: ids, pinCodes, creditedToInventory: true });
+    await audit(req.auth.email, 'system_pins_assigned', targetMember.user_code || targetMember.referral_code, { quantity, transferId, pinIds: ids, pinCodes, creditedToInventory: true });
     res.json({
       success:true,
+      transferId,
       user:{ userId:targetMember.user_code||targetMember.referral_code, name:targetMember.full_name },
       assignedCount:available.rowCount,
       creditedToInventory:true,
       pins:pinCodes,
-      message:`${available.rowCount} free PIN(s) assigned and credited to ${targetMember.full_name}'s PIN inventory.`
+      message:`${available.rowCount} free PIN(s) assigned and credited to ${targetMember.full_name}'s PIN inventory (Ref: ${transferId}).`
     });
   } catch (error) { await client.query('ROLLBACK').catch(()=>{}); next(error); }
   finally { client.release(); }
