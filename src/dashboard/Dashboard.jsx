@@ -725,6 +725,11 @@ export default function Dashboard({ user, onLogout }) {
   const [ghRequests, setGhRequests] = useState([]);
   const [ghActivity, setGhActivity] = useState([]);
   const [ghHistory, setGhHistory] = useState([]);
+  const [workingGhActivity, setWorkingGhActivity] = useState([]);
+  const [workingGhHistory, setWorkingGhHistory] = useState([]);
+  const [workingGhView, setWorkingGhView] = useState("Active");
+  const [workingGhActivePage, setWorkingGhActivePage] = useState(1);
+  const [workingIncomeInfoOpen, setWorkingIncomeInfoOpen] = useState(false);
   const [totalProfitUsdt, setTotalProfitUsdt] = useState(0);
   const [ghView, setGhView] = useState("Active");
   const [ghDetailsRow, setGhDetailsRow] = useState(null);
@@ -1370,6 +1375,8 @@ export default function Dashboard({ user, onLogout }) {
       })));
       setGhActivity(Array.isArray(data.ghActivity) ? data.ghActivity : []);
       setGhHistory(Array.isArray(data.ghHistory) ? data.ghHistory : []);
+      setWorkingGhActivity(Array.isArray(data.workingIncomeGhActivity) ? data.workingIncomeGhActivity : []);
+      setWorkingGhHistory(Array.isArray(data.workingIncomeGhHistory) ? data.workingIncomeGhHistory : []);
       setTotalProfitUsdt(Number(data.totalProfitUsdt || 0));
       setPhRequestsToday(Number(data.phRequestsToday ?? data.pinCountToday ?? 0));
       setDailyPhLimit(Number(data.dailyPhLimit || 10));
@@ -4503,102 +4510,6 @@ export default function Dashboard({ user, onLogout }) {
               })()}
             </div>
 
-            {ghDetailsRow && createPortal((() => {
-              const payments = Array.isArray(ghDetailsRow.payments) ? ghDetailsRow.payments : [];
-              const copyHash = async (hash) => {
-                try {
-                  await navigator.clipboard.writeText(hash);
-                  setGhTxCopied(hash);
-                  showToast("Transaction hash copied!");
-                  window.setTimeout(() => setGhTxCopied(""), 1800);
-                } catch { /* ignore */ }
-              };
-              const isCompleted = String(ghDetailsRow.status || "").toUpperCase() === "COMPLETED";
-              return (
-                <div className="pg-ghr-modal-backdrop" onClick={() => setGhDetailsRow(null)}>
-                  <div className="pg-ghr-modal" role="dialog" aria-modal="true" aria-labelledby="pg-ghr-modal-title" onClick={(e) => e.stopPropagation()}>
-                    <div className="pg-ghr-modal-head">
-                      <div>
-                        <div className="pg-ghr-modal-title-row">
-                          <FlameIcon size={16} />
-                          <h3 id="pg-ghr-modal-title">{ghDetailsRow.streakBased ? `GH for Streak ${ghDetailsRow.sourceStreakNumber || "—"}` : "GH Payment Details"}</h3>
-                        </div>
-                        <div className="pg-ghr-modal-meta mono">
-                          <span>PH: <b>{ghDetailsRow.phId || "—"}</b></span>
-                          <span>GH: <b>{ghDetailsRow.masterGhId || ghDetailsRow.id || "—"}</b></span>
-                          <span>Total: <b className="pg-ghr-amount">{Number(ghDetailsRow.amount || 0).toFixed(2)} USDT</b></span>
-                        </div>
-                      </div>
-                      <button type="button" className="pg-ghr-modal-close" aria-label="Close details" onClick={() => setGhDetailsRow(null)}>
-                        <Icon name="close" size={16} />
-                      </button>
-                    </div>
-
-                    <div className="pg-ghr-table-scroll">
-                      <table className="pg-ghr-table">
-                        <thead>
-                          <tr>
-                            <th>PH User ID</th>
-                            <th>Amount</th>
-                            <th>Date &amp; Time Received</th>
-                            <th>Transaction Hash</th>
-                            <th>Status</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {payments.length ? payments.map((p, idx) => {
-                            const hasHash = isBscScanHash(p.txHash);
-                            const pStatus = String(p.status || "MATCHED").toUpperCase();
-                            return (
-                              <tr key={`${p.phUserId}-${p.txHash || idx}`}>
-                                <td className="mono">{p.phUserId || "—"}</td>
-                                <td className="mono pg-ghr-amount">{Number(p.amount || 0).toFixed(2)} USDT</td>
-                                <td>{formatDateTimeNoTz(p.receivedAt)}</td>
-                                <td className="mono">
-                                  {hasHash ? (
-                                    <span className="pg-ghr-hash-wrap">
-                                      <a href={`https://testnet.bscscan.com/tx/${p.txHash}`} target="_blank" rel="noopener noreferrer">
-                                        {shortWalletValue(p.txHash)}
-                                      </a>
-                                      <button type="button" className="pg-ghr-copy-btn" onClick={() => copyHash(p.txHash)} aria-label="Copy transaction hash">
-                                        {ghTxCopied === p.txHash ? <Icon name="check" size={12} /> : <Icon name="copy" size={12} />}
-                                      </button>
-                                    </span>
-                                  ) : (p.txHash ? shortWalletValue(p.txHash) : "—")}
-                                </td>
-                                <td>
-                                  <span className={`pg-ghr-status ${pStatus === "COMPLETED" ? "is-completed" : pStatus === "SUBMITTED" ? "is-matched" : "is-pending"}`}>
-                                    {pStatus === "COMPLETED" ? "Completed" : pStatus === "SUBMITTED" ? "Sent" : "Matched"}
-                                  </span>
-                                </td>
-                              </tr>
-                            );
-                          }) : (
-                            <tr>
-                              <td colSpan={5} className="pg-ghr-table-empty">
-                                Waiting for PH assignment · Remaining: {Number(ghDetailsRow.unmatchedAmount || ghDetailsRow.amount || 0).toFixed(2)} USDT
-                              </td>
-                            </tr>
-                          )}
-                        </tbody>
-                      </table>
-                    </div>
-
-                    <div className="pg-ghr-modal-foot">
-                      <span className="pg-ghr-modal-note">
-                        {isCompleted
-                          ? "All payments were automatically verified on-chain by wallet address and transaction hash."
-                          : "GH completes automatically once BNB Testnet verifies the receiver wallet address and transaction hash."}
-                      </span>
-                      <button type="button" className="pg-ghr-view-btn" onClick={() => setGhDetailsRow(null)}>
-                        Close
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              );
-            })(), document.querySelector(".pg-shell") || document.body)}
-
             {ghMessage && <p className="pg-wallet-message" role="status">{ghMessage}</p>}
             <p className="pg-notice">
               <Icon name="shield" size={15} /> GH eligibility is linked to verified PH streak completion. New GH entitlements follow the seven-day initial PH streak and six-success release cycle.
@@ -4657,11 +4568,28 @@ export default function Dashboard({ user, onLogout }) {
               <div className="between">
                 <div>
                   <p className="pg-eyebrow">WORKING INCOME</p>
-                  <h3 className="pg-rn-h2">Working Income Withdrawal</h3>
-                  <p className="pg-subheading">Every 20 USDT of eligible Working Income unlocks one Working Income GH request. Admin Link Swap splits each request into two 10 USDT GH records. PH-linked streak GH entitlements are tracked separately in GH Activity.</p>
+                  <div className="row" style={{ gap: 8, alignItems: "center" }}>
+                    <h3 className="pg-rn-h2" style={{ margin: 0 }}>Working Income Withdrawal</h3>
+                    <button
+                      type="button"
+                      className={`pg-streak-info-btn ${workingIncomeInfoOpen ? "is-open" : ""}`}
+                      aria-label="Working income withdrawal info"
+                      aria-expanded={workingIncomeInfoOpen}
+                      title="More information"
+                      onClick={() => setWorkingIncomeInfoOpen((open) => !open)}
+                    >
+                      i
+                    </button>
+                  </div>
+                  <p className="pg-subheading">Every 20 USDT of eligible income unlocks one working GH request.</p>
                 </div>
                 <span className="pg-demo-tag">20 USDT / REQUEST</span>
               </div>
+              {workingIncomeInfoOpen && (
+                <div className="inset-panel" style={{ fontSize: "0.78rem", color: "var(--text-muted)", lineHeight: 1.45 }}>
+                  Admin Link Swap splits each 20 USDT Working Income GH request into two 10 USDT GH records. PH-linked streak GH entitlements are tracked separately in GH Activity.
+                </div>
+              )}
               <div className="pg-rn-grid-4">
                 <div className="inset-panel">
                   <p className="pg-eyebrow">TOTAL WORKING INCOME</p>
@@ -4703,20 +4631,6 @@ export default function Dashboard({ user, onLogout }) {
                 </div>
               </form>
               {ghMessage && <p className="pg-wallet-message" role="status">{ghMessage}</p>}
-              {ghRequests.length > 0 && (
-                <div className="pg-rn-stack" style={{ gap: 8 }}>
-                  {ghRequests.map((row) => (
-                    <div className="pg-pin-record" key={row.id}>
-                      <span className="pg-pin-record-icon"><Icon name="users" size={18} /></span>
-                      <div>
-                        <strong>{row.id}</strong>
-                        <small>{new Date(row.createdAt).toLocaleString()} · {row.unmatched.toFixed(2)} USDT unmatched</small>
-                      </div>
-                      <span className="pg-pin-pending">{row.status}</span>
-                    </div>
-                  ))}
-                </div>
-              )}
             </HaloShell>
 
             <HaloShell halo="imperial-dual" innerClassName="pg-rn-stack">
@@ -4767,15 +4681,18 @@ export default function Dashboard({ user, onLogout }) {
               </div>
               <div className="table-scroll pg-team-chart-scroll">
                 <table className="pg-table pg-team-chart-table">
-                  <thead><tr><th>Date &amp; Time</th><th>Source Member</th><th>Level</th><th>PH Qty</th><th>PH Value (USDT)</th><th>Income Credited (USDT)</th></tr></thead>
+                  <thead><tr><th>Member Name</th><th>Level</th><th>PH Qty</th><th>PH Value</th><th>Date &amp; Time</th><th>Income Credited (USDT)</th></tr></thead>
                   <tbody>
                     {pagedIncomeHistory.map((row) => (
                       <tr key={row.id}>
-                        <td>{formatPHDate(row.earned_at)}</td>
-                        <td><strong>{row.source_member_name || row.metadata?.sourceMemberName || "Member"}</strong><small className="pg-admin-subline">{row.source_member_user_id || row.metadata?.sourceMemberId || "—"}</small></td>
+                        <td>
+                          <strong>{row.source_member_name || row.metadata?.sourceMemberName || "Member"}</strong>
+                          <small className="pg-admin-subline mono" style={{ display: "block", fontSize: "0.66rem", opacity: 0.78, marginTop: 2 }}>{row.source_member_user_id || row.metadata?.sourceMemberId || "—"}</small>
+                        </td>
                         <td>Level {row.metadata?.level || row.metadata?.generation || "—"}</td>
                         <td>{row.ph_quantity || 1}</td>
-                        <td>{money(row.ph_value || row.metadata?.phAmount || row.metadata?.baseAmount || 0)}</td>
+                        <td className="mono">{money(row.ph_value || row.metadata?.phAmount || row.metadata?.baseAmount || 0)}</td>
+                        <td>{formatPHDate(row.earned_at)}</td>
                         <td className="pg-team-chart-income">{money(row.amount)}</td>
                       </tr>
                     ))}
@@ -4786,42 +4703,195 @@ export default function Dashboard({ user, onLogout }) {
               <Pagination page={incomeHistoryPage} total={incomeHistoryTotal} onChange={setIncomeHistoryPage} />
             </HaloShell>
 
-            <HaloShell halo="saffron-indigo" innerClassName="pg-rn-stack">
-              <div>
-                <h3 className="pg-rn-h2">Working Income Withdrawal History</h3>
-                <p className="pg-subheading">Your Working Income GH request and completion records.</p>
+            <div className="pg-ghr-shell">
+              <div className="pg-ghr-head">
+                <div className="pg-ghr-head-left">
+                  <span className="pg-ghr-head-icon" aria-hidden="true">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <polygon points="12 2 2 7 12 12 22 7 12 2" />
+                      <polyline points="2 12 12 17 22 12" />
+                      <polyline points="2 17 12 22 22 17" />
+                    </svg>
+                  </span>
+                  <div>
+                    <h3 className="pg-ghr-title">Working Income Withdrawal History</h3>
+                    <p className="pg-ghr-sub">Each 20 USDT GH request is shown as 1 card with 2 split payment records in View Details.</p>
+                  </div>
+                </div>
+                <div className="pg-gh-tabs seg" role="tablist" aria-label="Working income GH views">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={workingGhView === "Active"}
+                    className={workingGhView === "Active" ? "is-active" : ""}
+                    onClick={() => { setWorkingGhView("Active"); setWorkingGhActivePage(1); }}
+                  >
+                    ACTIVE <b>{workingGhActivity.length}</b>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={workingGhView === "History"}
+                    className={workingGhView === "History" ? "is-active" : ""}
+                    onClick={() => { setWorkingGhView("History"); setWorkingIncomeHistoryPage(1); }}
+                  >
+                    HISTORY <b>{workingGhHistory.length}</b>
+                  </button>
+                </div>
               </div>
-              <div className="table-scroll pg-working-history-wrap">
-                <table className="pg-table pg-working-history-table">
-                  <thead>
-                    <tr>
-                      <th>Sr. No.</th>
-                      <th>GH ID</th>
-                      <th>Quantity of GH (USDT)</th>
-                      <th>Requested On (IST)</th>
-                      <th>Received On (IST)</th>
-                      <th>TX Hash</th>
-                      <th>Status</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {pagedWorkingIncomeHistory.map((row, index) => (
-                      <tr key={row.id}>
-                        <td>{(workingIncomeHistoryPage - 1) * PAGE_SIZE + index + 1}</td>
-                        <td className="mono">{row.id}</td>
-                        <td className="mono">{money(row.requested_amount)}</td>
-                        <td>{formatPHDate(row.created_at)}</td>
-                        <td>{row.received_at ? formatPHDate(row.received_at) : "—"}</td>
-                        <td className="mono">{row.tx_hash || "—"}</td>
-                        <td><span className={`pg-team-member-status ${row.status === "COMPLETED" ? "active" : "inactive"}`}>{row.status}</span></td>
-                      </tr>
-                    ))}
-                    {!workingIncomeHistory.length && <tr className="pg-history-empty-row"><td colSpan={7}>No Working Income withdrawal records yet.</td></tr>}
-                  </tbody>
-                </table>
-              </div>
-              <Pagination page={workingIncomeHistoryPage} total={workingIncomeHistory.length} onChange={setWorkingIncomeHistoryPage} />
-            </HaloShell>
+
+              {(() => {
+                const isActiveTab = workingGhView === "Active";
+                const list = isActiveTab ? workingGhActivity : workingGhHistory;
+                const currentPage = isActiveTab ? workingGhActivePage : workingIncomeHistoryPage;
+                const setCurrentPage = isActiveTab ? setWorkingGhActivePage : setWorkingIncomeHistoryPage;
+                const sortedList = [...list].sort((a, b) =>
+                  new Date((isActiveTab ? b.createdAt : (b.completedAt || b.createdAt)) || 0) -
+                  new Date((isActiveTab ? a.createdAt : (a.completedAt || a.createdAt)) || 0)
+                );
+                const pagedList = sortedList.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+
+                if (!sortedList.length) {
+                  return (
+                    <div className="pg-gh-empty-state">
+                      <span><Icon name={isActiveTab ? "calendar-check" : "history"} size={24} /></span>
+                      <strong>{isActiveTab ? "No active Working Income GH requests" : "No completed Working Income GH yet"}</strong>
+                      <p>{isActiveTab ? "Request a Working Income GH above when you have 20 USDT eligible." : "Completed Working Income GH requests move here automatically."}</p>
+                    </div>
+                  );
+                }
+
+                return (
+                  <>
+                    <div className="pg-ghr-scroll">
+                      <div className="pg-ghr-list">
+                        {pagedList.map((row, index) => {
+                          const serial = String(row.recordNumber ?? ((currentPage - 1) * PAGE_SIZE + index + 1));
+                          const statusKey = String(row.status || "PENDING").toUpperCase();
+                          const isCompleted = statusKey === "COMPLETED";
+                          const isMatched = statusKey === "MATCHED" || statusKey === "PARTIAL";
+                          const statusClass = isCompleted ? "is-completed" : isMatched ? "is-matched" : "is-pending";
+                          const statusLabel = isCompleted ? "Completed" : statusKey === "PARTIAL" ? "Partial" : statusKey === "MATCHED" ? "Matched" : "Pending";
+                          const displayGhId = row.masterGhId || row.id || "—";
+                          const receivedDisplay = formatDateTimeNoTz(isCompleted ? (row.completedAt || row.receivedAt) : row.receivedAt);
+                          const requestedDisplay = row.createdAt ? formatDateTimeNoTz(row.createdAt) : "";
+                          return (
+                            <article className={`pg-ghr-card ${statusClass}`} key={`wi-${row.id}-${index}`}>
+                              <span className="pg-ghr-num mono">{serial}</span>
+
+                              <div className="pg-ghr-panel">
+                                <div className="pg-ghr-row-top">
+                                  <div className="pg-ghr-cell pg-ghr-streak-cell">
+                                    <span className="pg-ghr-flame" aria-hidden="true"><Icon name="wallet" size={13} /></span>
+                                    <strong>Working Income GH</strong>
+                                  </div>
+
+                                  <div className="pg-ghr-vdiv" aria-hidden="true" />
+
+                                  <div className="pg-ghr-cell pg-ghr-ph-cell">
+                                    <div className="pg-ghr-ph-stack">
+                                      <span className="pg-ghr-ph-id mono">2 Splits</span>
+                                      {requestedDisplay && <small className="pg-ghr-ph-date">{requestedDisplay}</small>}
+                                    </div>
+                                  </div>
+
+                                  <div className="pg-ghr-vdiv" aria-hidden="true" />
+
+                                  <div className="pg-ghr-cell pg-ghr-ghid-cell">
+                                    <svg className="pg-ghr-ic pg-ghr-ic-cyan" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                      <polygon points="12 2 2 7 12 12 22 7 12 2" />
+                                      <polyline points="2 12 12 17 22 12" />
+                                      <polyline points="2 17 12 22 22 17" />
+                                    </svg>
+                                    <span className="pg-ghr-gh-id mono">{displayGhId}</span>
+                                  </div>
+
+                                  <div className="pg-ghr-vdiv" aria-hidden="true" />
+
+                                  <div className="pg-ghr-cell pg-ghr-status-cell">
+                                    <span className={`pg-ghr-status ${statusClass}`}>
+                                      {isCompleted ? (
+                                        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round">
+                                          <circle cx="12" cy="12" r="10" />
+                                          <polyline points="8.5 12.5 11 15 16 9.5" />
+                                        </svg>
+                                      ) : (
+                                        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                                          <circle cx="12" cy="12" r="10" />
+                                          <polyline points="12 6 12 12 16 14" />
+                                        </svg>
+                                      )}
+                                      <span>{statusLabel}</span>
+                                    </span>
+                                  </div>
+                                </div>
+
+                                <div className="pg-ghr-hdiv" aria-hidden="true" />
+
+                                <div className="pg-ghr-row-bottom">
+                                  <div className="pg-ghr-metric">
+                                    <svg className="pg-ghr-ic pg-ghr-ic-violet" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                                      <circle cx="12" cy="8" r="4" />
+                                      <path d="M5 20a7 7 0 0 1 14 0" />
+                                    </svg>
+                                    <div>
+                                      <small>GH Assign</small>
+                                      <strong>{row.assignLabel || (isCompleted ? "Completed" : "Waiting")}</strong>
+                                    </div>
+                                  </div>
+
+                                  <div className="pg-ghr-vdiv" aria-hidden="true" />
+
+                                  <div className="pg-ghr-metric">
+                                    <svg className="pg-ghr-ic pg-ghr-ic-white" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                                      <ellipse cx="12" cy="5" rx="8" ry="3" />
+                                      <path d="M4 5v6c0 1.66 3.58 3 8 3s8-1.34 8-3V5" />
+                                      <path d="M4 11v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6" />
+                                    </svg>
+                                    <div>
+                                      <small>GH Amount</small>
+                                      <strong className="mono pg-ghr-amount">{Number(row.amount || 0).toFixed(2)} USDT</strong>
+                                    </div>
+                                  </div>
+
+                                  <div className="pg-ghr-vdiv" aria-hidden="true" />
+
+                                  <div className="pg-ghr-metric">
+                                    <svg className="pg-ghr-ic pg-ghr-ic-violet" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                                      <rect x="3" y="4" width="18" height="18" rx="3" />
+                                      <line x1="16" y1="2" x2="16" y2="6" />
+                                      <line x1="8" y1="2" x2="8" y2="6" />
+                                      <line x1="3" y1="10" x2="21" y2="10" />
+                                    </svg>
+                                    <div>
+                                      <small>Received Date</small>
+                                      <strong className="pg-ghr-date">{receivedDisplay}</strong>
+                                    </div>
+                                  </div>
+                                </div>
+                              </div>
+
+                              <button
+                                type="button"
+                                className="pg-ghr-view-btn"
+                                onClick={() => setGhDetailsRow(row)}
+                              >
+                                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                                  <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" />
+                                  <circle cx="12" cy="12" r="3" />
+                                </svg>
+                                <span>View Details</span>
+                              </button>
+                            </article>
+                          );
+                        })}
+                      </div>
+                    </div>
+                    <Pagination page={currentPage} total={sortedList.length} onChange={setCurrentPage} />
+                  </>
+                );
+              })()}
+            </div>
 
             {teamReportLevel != null && selectedTeamReportLevel && (
               <div className="pg-team-report-overlay" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setTeamReportLevel(null); }}>
@@ -5942,6 +6012,110 @@ export default function Dashboard({ user, onLogout }) {
                   </button>
                 </div>
               </section>
+            </div>
+          </div>
+        );
+      })(), document.querySelector(".pg-shell") || document.body)}
+
+      {/* SHARED GH DETAILS MODAL (works from both GH Activity and My Team -> Working Income Withdrawal History) */}
+      {ghDetailsRow && createPortal((() => {
+        const payments = Array.isArray(ghDetailsRow.payments) ? ghDetailsRow.payments : [];
+        const copyHash = async (hash) => {
+          try {
+            await navigator.clipboard.writeText(hash);
+            setGhTxCopied(hash);
+            showToast("Transaction hash copied!");
+            window.setTimeout(() => setGhTxCopied(""), 1800);
+          } catch { /* ignore */ }
+        };
+        const isCompleted = String(ghDetailsRow.status || "").toUpperCase() === "COMPLETED";
+        const isWorking = Boolean(ghDetailsRow.isWorkingIncome);
+        return (
+          <div className="pg-ghr-modal-backdrop" onClick={() => setGhDetailsRow(null)}>
+            <div className="pg-ghr-modal" role="dialog" aria-modal="true" aria-labelledby="pg-ghr-modal-title" onClick={(e) => e.stopPropagation()}>
+              <div className="pg-ghr-modal-head">
+                <div>
+                  <div className="pg-ghr-modal-title-row">
+                    {isWorking ? <Icon name="wallet" size={16} /> : <FlameIcon size={16} />}
+                    <h3 id="pg-ghr-modal-title">
+                      {isWorking
+                        ? "Working Income GH Splits"
+                        : (ghDetailsRow.streakBased ? `GH for Streak ${ghDetailsRow.sourceStreakNumber || "—"}` : "GH Payment Details")}
+                    </h3>
+                  </div>
+                  <div className="pg-ghr-modal-meta mono">
+                    {!isWorking && <span>PH: <b>{ghDetailsRow.phId || "—"}</b></span>}
+                    <span>GH: <b>{ghDetailsRow.masterGhId || ghDetailsRow.id || "—"}</b></span>
+                    <span>Total: <b className="pg-ghr-amount">{Number(ghDetailsRow.amount || 0).toFixed(2)} USDT</b></span>
+                  </div>
+                </div>
+                <button type="button" className="pg-ghr-modal-close" aria-label="Close details" onClick={() => setGhDetailsRow(null)}>
+                  <Icon name="close" size={16} />
+                </button>
+              </div>
+
+              <div className="pg-ghr-table-scroll">
+                <table className="pg-ghr-table">
+                  <thead>
+                    <tr>
+                      {isWorking && <th>Split</th>}
+                      <th>PH User ID</th>
+                      <th>Amount</th>
+                      <th>Date &amp; Time Received</th>
+                      <th>Transaction Hash</th>
+                      <th>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {payments.length ? payments.map((p, idx) => {
+                      const hasHash = isBscScanHash(p.txHash);
+                      const pStatus = String(p.status || "MATCHED").toUpperCase();
+                      return (
+                        <tr key={`${p.linkId || p.phUserId}-${p.txHash || idx}`}>
+                          {isWorking && <td className="mono">#{Number(p.splitPart || idx + 1)}</td>}
+                          <td className="mono">{p.phUserId || "—"}</td>
+                          <td className="mono pg-ghr-amount">{Number(p.amount || 0).toFixed(2)} USDT</td>
+                          <td>{formatDateTimeNoTz(p.receivedAt)}</td>
+                          <td className="mono">
+                            {hasHash ? (
+                              <span className="pg-ghr-hash-wrap">
+                                <a href={`https://testnet.bscscan.com/tx/${p.txHash}`} target="_blank" rel="noopener noreferrer">
+                                  {shortWalletValue(p.txHash)}
+                                </a>
+                                <button type="button" className="pg-ghr-copy-btn" onClick={() => copyHash(p.txHash)} aria-label="Copy transaction hash">
+                                  {ghTxCopied === p.txHash ? <Icon name="check" size={12} /> : <Icon name="copy" size={12} />}
+                                </button>
+                              </span>
+                            ) : (p.txHash ? shortWalletValue(p.txHash) : "—")}
+                          </td>
+                          <td>
+                            <span className={`pg-ghr-status ${pStatus === "COMPLETED" ? "is-completed" : pStatus === "SUBMITTED" ? "is-matched" : "is-pending"}`}>
+                              {pStatus === "COMPLETED" ? "Completed" : pStatus === "SUBMITTED" ? "Sent" : "Matched"}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    }) : (
+                      <tr>
+                        <td colSpan={isWorking ? 6 : 5} className="pg-ghr-table-empty">
+                          Waiting for PH assignment · Remaining: {Number(ghDetailsRow.unmatchedAmount || ghDetailsRow.amount || 0).toFixed(2)} USDT
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="pg-ghr-modal-foot">
+                <span className="pg-ghr-modal-note">
+                  {isCompleted
+                    ? "All payments were automatically verified on-chain by wallet address and transaction hash."
+                    : "GH completes automatically once BNB Testnet verifies the receiver wallet address and transaction hash."}
+                </span>
+                <button type="button" className="pg-ghr-view-btn" onClick={() => setGhDetailsRow(null)}>
+                  Close
+                </button>
+              </div>
             </div>
           </div>
         );

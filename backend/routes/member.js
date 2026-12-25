@@ -1136,10 +1136,13 @@ router.get('/activity', async (req, res, next) => {
     // Keep PH_USER streak-linked GH separate from WORKING_INCOME GH requests.
     const timeBasedGhRows = gh.rows.filter(row => row.gh_type === 'PH_USER' && row.metadata?.source === 'PH_STREAK');
     const workingIncomeGhRowsRaw = gh.rows.filter(row => row.gh_type === 'WORKING_INCOME');
-    // Members see one logical 20 USDT request; Admin/Link Swap still receives
-    // the two underlying 10 USDT gh_requests as independent matchable rows.
+    // Group Working Income child GH rows (2 x 10 USDT) into ONE logical Master GH
+    // card matching GH Activity's exact UI — while keeping each split payment as its
+    // own separate row inside payments[] so users see both 10 USDT splits clearly.
     const workingIncomeGroups = new Map();
+    const workingMasterGroups = new Map();
     for (const row of workingIncomeGhRowsRaw) {
+      if (row.status === 'CANCELLED') continue;
       const groupId=String(row.metadata?.masterGhId||row.metadata?.memberRequestId||row.id);
       const group=workingIncomeGroups.get(groupId)||{id:groupId,requested_amount:0,unmatched_balance:0,status:'OPEN',created_at:row.created_at,gh_type:'WORKING_INCOME',childGhIds:[]};
       group.requested_amount+=Number(row.requested_amount||0);
@@ -1149,8 +1152,109 @@ router.get('/activity', async (req, res, next) => {
       else if(row.status==='MATCHED' && group.status!=='COMPLETED') group.status='MATCHED';
       else if(row.status!=='OPEN' && group.status==='OPEN') group.status=row.status;
       workingIncomeGroups.set(groupId,group);
+
+      let wg = workingMasterGroups.get(groupId);
+      if (!wg) {
+        wg = {
+          id: groupId,
+          masterGhId: groupId,
+          phId: '—',
+          phCompletedAt: null,
+          streakBased: false,
+          isWorkingIncome: true,
+          sourceStreakNumber: 0,
+          releasedAtStreak: 0,
+          amount: 0,
+          unmatchedAmount: 0,
+          childCount: 0,
+          completedCount: 0,
+          matchedCount: 0,
+          createdAt: row.created_at,
+          dueAt: row.eligible_at,
+          completedAt: null,
+          paymentSubmitted: false,
+          payments: []
+        };
+        workingMasterGroups.set(groupId, wg);
+      }
+      wg.amount += Number(row.requested_amount || 0);
+      wg.unmatchedAmount += Number(row.unmatched_balance || 0);
+      wg.childCount += 1;
+      const isRowCompleted = row.status === 'COMPLETED';
+      const rowPayments = Array.isArray(row.payments) ? row.payments : [];
+      const isRowMatched = Boolean(row.has_match || rowPayments.length > 0 || row.status === 'MATCHED' || isRowCompleted);
+      if (isRowCompleted) wg.completedCount += 1;
+      if (isRowMatched) wg.matchedCount += 1;
+      if (row.payment_submitted) wg.paymentSubmitted = true;
+      const rowCompletedAt = row.metadata?.receiverConfirmedAt || row.completed_at || row.metadata?.simulatedCompletedAt || null;
+      if (rowCompletedAt && (!wg.completedAt || new Date(rowCompletedAt) > new Date(wg.completedAt))) {
+        wg.completedAt = rowCompletedAt;
+      }
+      // Keep each split link as its OWN row (do NOT merge same sender/txHash).
+      for (const p of rowPayments) {
+        const tx = String(p.txHash || '').trim();
+        wg.payments.push({
+          linkId: p.linkId || null,
+          splitPart: Number(row.metadata?.splitPart || wg.payments.length + 1),
+          phUserId: p.phUserId || '—',
+          phUsername: p.phUsername || 'Member',
+          phWallet: p.phWallet || '',
+          amount: Number(p.amount || 0),
+          receivedAt: p.receivedAt || null,
+          txHash: tx,
+          status: p.ghStatus === 'COMPLETED' ? 'COMPLETED' : (tx ? 'SUBMITTED' : 'MATCHED')
+        });
+      }
     }
     const workingIncomeGhRows=[...workingIncomeGroups.values()];
+    const groupedWorkingGhRecords = [...workingMasterGroups.values()].map((wg) => {
+      const allCompleted = wg.childCount > 0 && wg.completedCount >= wg.childCount;
+      const anyMatched = wg.matchedCount > 0;
+      const status = allCompleted ? 'COMPLETED' : (anyMatched ? (wg.completedCount > 0 ? 'PARTIAL' : 'MATCHED') : 'PENDING');
+      const assignLabel = allCompleted
+        ? 'Completed'
+        : wg.matchedCount === wg.childCount && wg.childCount > 0
+          ? 'Matched'
+          : wg.matchedCount > 0
+            ? `Matched (${wg.matchedCount}/${wg.childCount})`
+            : 'Waiting';
+      const receivedAt = wg.payments.reduce((latest, p) => {
+        if (!p.receivedAt) return latest;
+        if (!latest || new Date(p.receivedAt) > new Date(latest)) return p.receivedAt;
+        return latest;
+      }, wg.completedAt);
+      return {
+        id: wg.id,
+        masterGhId: wg.masterGhId,
+        phId: wg.phId,
+        phCompletedAt: null,
+        streakBased: false,
+        isWorkingIncome: true,
+        sourceStreakNumber: 0,
+        releasedAtStreak: 0,
+        amount: Number(wg.amount.toFixed(2)),
+        unmatchedAmount: Number(wg.unmatchedAmount.toFixed(2)),
+        childCount: wg.childCount,
+        completedCount: wg.completedCount,
+        matchedCount: wg.matchedCount,
+        assignLabel,
+        dueAt: wg.dueAt,
+        createdAt: wg.createdAt,
+        completedAt: allCompleted ? receivedAt : null,
+        receivedAt: receivedAt || null,
+        paymentSubmitted: wg.paymentSubmitted,
+        status,
+        payments: wg.payments
+      };
+    });
+    groupedWorkingGhRecords.sort((a, b) => {
+      const tDiff = new Date(a.createdAt || a.dueAt || 0) - new Date(b.createdAt || b.dueAt || 0);
+      if (tDiff !== 0) return tDiff;
+      return String(a.masterGhId || a.id || '').localeCompare(String(b.masterGhId || b.id || ''));
+    });
+    groupedWorkingGhRecords.forEach((rec, idx) => { rec.recordNumber = idx + 1; });
+    const workingIncomeGhActivity = groupedWorkingGhRecords.filter(row => row.status !== 'COMPLETED');
+    const workingIncomeGhHistory = groupedWorkingGhRecords.filter(row => row.status === 'COMPLETED');
     // Group streak PH child GH rows (typically 3 x 10 USDT) into ONE logical
     // Master GH card for members so they never see duplicate cards or GHO IDs.
     const masterGhGroups = new Map();
@@ -1288,6 +1392,8 @@ router.get('/activity', async (req, res, next) => {
       pins:pins.rows,
       phRequests:ph.rows,
       ghRequests:workingIncomeGhRows,
+      workingIncomeGhActivity,
+      workingIncomeGhHistory,
       timeBasedGhRequests:timeBasedGhRows,
       ghActivity,
       ghHistory,
