@@ -217,7 +217,7 @@ router.get('/ph-streak', async (req,res,next) => {
     // A missed IST cycle enters a separate 24-hour restoration window at midnight.
     if (groups.rowCount) {
       const missed = await pool.query(`INSERT INTO ph_streak_daily_cycles(id,member_id,cycle_date,commitment_total,requested_quantity,status,restoration_deadline_at,restore_available_at,restore_expires_at,break_stage,break_total_ph,break_total_ph_value)
-        SELECT gen_random_uuid(),$1::uuid,(NOW() AT TIME ZONE 'Asia/Kolkata')::date - 1,$2,$2,'RESTORATION',
+        SELECT gen_random_uuid(),$1::uuid,(NOW() AT TIME ZONE 'Asia/Kolkata')::date - 1,$2,$2,'PENDING',
           (((NOW() AT TIME ZONE 'Asia/Kolkata')::date)::timestamp AT TIME ZONE 'Asia/Kolkata') + INTERVAL '24 hours',
           (((NOW() AT TIME ZONE 'Asia/Kolkata')::date)::timestamp AT TIME ZONE 'Asia/Kolkata') + INTERVAL '24 hours',
           (((NOW() AT TIME ZONE 'Asia/Kolkata')::date)::timestamp AT TIME ZONE 'Asia/Kolkata') + INTERVAL '48 hours',
@@ -329,14 +329,36 @@ router.get('/ph-streak', async (req,res,next) => {
       ORDER BY cycle_date DESC LIMIT 30`,[req.auth.sub]);
     const timer = await pool.query(`SELECT NOW() AS server_now,
       ((date_trunc('day', NOW() AT TIME ZONE 'Asia/Kolkata') + INTERVAL '1 day') AT TIME ZONE 'Asia/Kolkata') AS regular_deadline_at,
-      (SELECT MIN((p.metadata->>'streakCycleStart')::timestamptz + INTERVAL '24 hours')
-       FROM ph_requests p WHERE p.member_id=$1::uuid AND p.payment_sent_at IS NULL AND p.expired_at IS NULL
-         AND p.metadata->>'memberSubmitted'='true' AND p.metadata->>'streakCycleStart' IS NOT NULL
-         AND (p.metadata->>'streakCycleStart')::timestamptz + INTERVAL '48 hours' > NOW()) AS grace_started_at,
-      (SELECT MIN((p.metadata->>'streakCycleStart')::timestamptz + INTERVAL '48 hours')
-       FROM ph_requests p WHERE p.member_id=$1::uuid AND p.payment_sent_at IS NULL AND p.expired_at IS NULL
-         AND p.metadata->>'memberSubmitted'='true' AND p.metadata->>'streakCycleStart' IS NOT NULL
-         AND (p.metadata->>'streakCycleStart')::timestamptz + INTERVAL '48 hours' > NOW()) AS grace_deadline_at`,[req.auth.sub]);
+      COALESCE(
+        (SELECT MIN((p.metadata->>'streakCycleStart')::timestamptz + INTERVAL '24 hours')
+         FROM ph_requests p WHERE p.member_id=$1::uuid AND p.payment_sent_at IS NULL AND p.expired_at IS NULL
+           AND p.metadata->>'memberSubmitted'='true' AND p.metadata->>'streakCycleStart' IS NOT NULL
+           AND COALESCE(p.metadata->>'zeroStreakNoGrace','false') <> 'true'
+           AND (p.metadata->>'streakCycleStart')::timestamptz + INTERVAL '48 hours' > NOW()),
+        (SELECT MIN(((c.cycle_date + 1)::timestamp) AT TIME ZONE 'Asia/Kolkata')
+         FROM ph_streak_daily_cycles c WHERE c.member_id=$1::uuid AND c.status='PENDING'
+           AND c.cycle_date < (NOW() AT TIME ZONE 'Asia/Kolkata')::date
+           AND ((c.cycle_date + 2)::timestamp AT TIME ZONE 'Asia/Kolkata') > NOW()
+           AND (
+             COALESCE((SELECT overall_successful_streak_count FROM ph_streak_member_state WHERE member_id=$1::uuid), 0) > 0
+             OR EXISTS(SELECT 1 FROM ph_requests p2 WHERE p2.member_id=$1::uuid AND p2.payment_sent_at IS NOT NULL)
+           ))
+      ) AS grace_started_at,
+      COALESCE(
+        (SELECT MIN((p.metadata->>'streakCycleStart')::timestamptz + INTERVAL '48 hours')
+         FROM ph_requests p WHERE p.member_id=$1::uuid AND p.payment_sent_at IS NULL AND p.expired_at IS NULL
+           AND p.metadata->>'memberSubmitted'='true' AND p.metadata->>'streakCycleStart' IS NOT NULL
+           AND COALESCE(p.metadata->>'zeroStreakNoGrace','false') <> 'true'
+           AND (p.metadata->>'streakCycleStart')::timestamptz + INTERVAL '48 hours' > NOW()),
+        (SELECT MIN(((c.cycle_date + 2)::timestamp) AT TIME ZONE 'Asia/Kolkata')
+         FROM ph_streak_daily_cycles c WHERE c.member_id=$1::uuid AND c.status='PENDING'
+           AND c.cycle_date < (NOW() AT TIME ZONE 'Asia/Kolkata')::date
+           AND ((c.cycle_date + 2)::timestamp AT TIME ZONE 'Asia/Kolkata') > NOW()
+           AND (
+             COALESCE((SELECT overall_successful_streak_count FROM ph_streak_member_state WHERE member_id=$1::uuid), 0) > 0
+             OR EXISTS(SELECT 1 FROM ph_requests p2 WHERE p2.member_id=$1::uuid AND p2.payment_sent_at IS NOT NULL)
+           ))
+      ) AS grace_deadline_at`,[req.auth.sub]);
     const totals=await pool.query(`SELECT COUNT(*)::int AS total_ph,COALESCE(SUM(amount),0)::numeric AS total_ph_value FROM ph_requests WHERE member_id=$1 AND payment_sent_at IS NOT NULL`,[req.auth.sub]);
     const firstPhRequest=await pool.query(`SELECT EXISTS(
        SELECT 1
@@ -382,7 +404,14 @@ router.get('/ph-streak', async (req,res,next) => {
         WHERE cg.cycle_id=$1::uuid AND cg.is_incremental=TRUE`, [todayCycle.id]);
       remainingPhToRequest = Number(incrementalRemaining.rows[0]?.remaining || 0);
     }
-    const isZeroStreakMember = Number(memberState.rows[0]?.overall_successful_streak_count || 0) === 0;
+    // A user who already punched Streak #1 (completed >= 1 PH or reverted via
+    // same-day upgrade) is NOT a zero-streak tester: they keep the 24h Grace
+    // Period and Restore Streak window and are NOT frozen 11 PM - 12 AM.
+    const isZeroStreakMember =
+      Number(memberState.rows[0]?.overall_successful_streak_count || 0) === 0 &&
+      Number(todayCycle?.post_completion_upgrade_streak_before || 0) === 0 &&
+      !Boolean(todayCycle?.post_completion_upgrade_pending) &&
+      Number(totals.rows[0]?.total_ph || 0) === 0;
     const zeroStreakFreezeActive = isZeroStreakMember && isZeroStreakFreezeWindow(Date.now());
     res.json({success:true,hasSubmittedFirstPh:Boolean(firstPhRequest.rows[0]?.has_submitted_first_ph),
     zeroStreakNoGrace:isZeroStreakMember,zeroStreakFreezeActive,
@@ -1768,7 +1797,23 @@ router.post('/ph-requests/request-batch', async (req,res,next)=>{
     if(!member.rowCount||member.rows[0].status!=='active') throw fail('Active member account required.',403);
     const streakState=await client.query(`SELECT streak_active,overall_successful_streak_count,last_successful_cycle_date FROM ph_streak_member_state WHERE member_id=$1::uuid FOR UPDATE`,[req.auth.sub]);
     if(streakState.rowCount && streakState.rows[0].streak_active===false) throw fail('Your previous streak has ended. Start a new streak before requesting PH again.',409);
-    const isZeroStreakUser = Number(streakState.rows[0]?.overall_successful_streak_count || 0) === 0;
+    const completedPhRow = await client.query(
+      "SELECT COUNT(*)::int AS total FROM ph_requests WHERE member_id=$1::uuid AND payment_sent_at IS NOT NULL",
+      [req.auth.sub]
+    );
+    const upgradeRevertCheck = await client.query(
+      `SELECT 1 FROM ph_streak_daily_cycles
+       WHERE member_id=$1::uuid
+         AND (COALESCE(post_completion_upgrade_streak_before, 0) > 0 OR post_completion_upgrade_pending = TRUE OR status = 'COMPLETED')
+       LIMIT 1`,
+      [req.auth.sub]
+    );
+    // True zero-streak tester only: 0 streaks, 0 completed PH payments, and not
+    // reverted by a same-day post-completion upgrade.
+    const isZeroStreakUser =
+      Number(streakState.rows[0]?.overall_successful_streak_count || 0) === 0 &&
+      Number(completedPhRow.rows[0]?.total || 0) === 0 &&
+      !upgradeRevertCheck.rowCount;
     if(isZeroStreakUser && isZeroStreakFreezeWindow(Date.now())) {
       throw Object.assign(new Error('Zero-streak PH requests are paused from 11:00 PM to 12:00 AM IST. Requests reopen at 12:00 AM IST.'), { status: 403, code: 'ZERO_STREAK_FREEZE_WINDOW' });
     }

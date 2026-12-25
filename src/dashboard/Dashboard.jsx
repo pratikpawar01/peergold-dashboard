@@ -37,6 +37,164 @@ const FlameIcon = ({ size = 26 }) => {
   );
 };
 
+/* ============================================================================
+   3D HORIZON ARC STREAK BADGE (Static Flame & Count + Slow Steady End-to-End Flash)
+   ============================================================================ */
+const STREAK_ARC_THEMES = {
+  gold: {
+    flashOuter: "#FFE082",
+    flashMid: "#FFF3C4",
+    flameGlow0: "rgba(255,186,43,0.45)",
+    flameGlow1: "rgba(217,92,0,0.16)",
+    well0: "#281845",
+    well1: "#130b26",
+    well2: "#090514",
+    wellStroke: "rgba(255,196,77,0.16)",
+    trackStroke: "#080412",
+    base0: "#782800",
+    base1: "#9A4800",
+    base2: "#6B4400",
+    body0: "#B84700",
+    body1: "#F59E0B",
+    body2: "#FFD45E",
+    body3: "#FFF5D6",
+    gloss0: "rgba(255,255,255,0.18)",
+    gloss1: "rgba(255,250,220,0.82)",
+    gloss2: "rgba(255,255,255,0.35)",
+    innerRim: "rgba(255,200,90,0.28)",
+    num0: "#FFFBEB",
+    num1: "#FDE68A",
+    num2: "#D97706",
+    label: "#FBBF24",
+  },
+  royal: {
+    flashOuter: "#F0ABFC",
+    flashMid: "#FFF3C4",
+    flameGlow0: "rgba(168,85,247,0.42)",
+    flameGlow1: "rgba(255,186,43,0.12)",
+    well0: "#231652",
+    well1: "#11092c",
+    well2: "#080418",
+    wellStroke: "rgba(192,132,252,0.2)",
+    trackStroke: "#070314",
+    base0: "#25136E",
+    base1: "#4C1D95",
+    base2: "#78350F",
+    body0: "#4F46E5",
+    body1: "#9333EA",
+    body2: "#E879F9",
+    body3: "#FFBA2B",
+    gloss0: "rgba(224,231,255,0.35)",
+    gloss1: "rgba(255,255,255,0.82)",
+    gloss2: "rgba(255,243,199,0.6)",
+    innerRim: "rgba(216,180,254,0.32)",
+    num0: "#FFFFFF",
+    num1: "#E9D5FF",
+    num2: "#A78BFA",
+    label: "#C4B5FD",
+  },
+};
+
+const StreakArcBadge = ({ count = 0, variant = "gold", onClick }) => {
+  const uid = useId().replace(/:/g, "");
+  const t = STREAK_ARC_THEMES[variant] || STREAK_ARC_THEMES.gold;
+  const displayCount = Math.max(0, Number(count || 0));
+  const countFontSize = displayCount >= 100 ? 40 : 48;
+  const arcD = "M 47.67 151.83 A 74 74 0 1 1 152.33 151.83";
+
+  return (
+    <button
+      type="button"
+      className={`pg-streak-arc-square is-${variant}`}
+      onClick={onClick}
+      aria-label={`${displayCount} successful streak${displayCount === 1 ? "" : "s"}. View full progress`}
+      title="View full streak progress"
+    >
+      <svg className="pg-streak-arc-svg" viewBox="0 0 200 200" aria-hidden="true">
+        <defs>
+          <filter id={`pg-arc-shadow-${uid}`} x="-25%" y="-25%" width="150%" height="150%">
+            <feDropShadow dx="0" dy="6" stdDeviation="5" floodColor="#05020d" floodOpacity="0.9" />
+          </filter>
+          <mask id={`pg-arc-mask-${uid}`}>
+            <rect width="200" height="200" fill="black" />
+            <path d={arcD} fill="none" stroke="white" strokeWidth="14" strokeLinecap="round" />
+          </mask>
+          <filter id={`pg-arc-soft-${uid}`} x="-25%" y="-25%" width="150%" height="150%">
+            <feGaussianBlur stdDeviation="2.6" />
+          </filter>
+          <filter id={`pg-arc-mid-${uid}`} x="-25%" y="-25%" width="150%" height="150%">
+            <feGaussianBlur stdDeviation="1.1" />
+          </filter>
+          <radialGradient id={`pg-arc-fglow-${uid}`} cx="50%" cy="42%" r="48%">
+            <stop offset="0%" stopColor={t.flameGlow0} />
+            <stop offset="55%" stopColor={t.flameGlow1} />
+            <stop offset="100%" stopColor="rgba(0,0,0,0)" />
+          </radialGradient>
+          <radialGradient id={`pg-arc-well-${uid}`} cx="50%" cy="38%" r="60%">
+            <stop offset="0%" stopColor={t.well0} />
+            <stop offset="68%" stopColor={t.well1} />
+            <stop offset="100%" stopColor={t.well2} />
+          </radialGradient>
+          <linearGradient id={`pg-arc-base-${uid}`} x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stopColor={t.base0} />
+            <stop offset="50%" stopColor={t.base1} />
+            <stop offset="100%" stopColor={t.base2} />
+          </linearGradient>
+          <linearGradient id={`pg-arc-body-${uid}`} x1="0" y1="1" x2="1" y2="0">
+            <stop offset="0%" stopColor={t.body0} />
+            <stop offset="32%" stopColor={t.body1} />
+            <stop offset="68%" stopColor={t.body2} />
+            <stop offset="100%" stopColor={t.body3} />
+          </linearGradient>
+          <linearGradient id={`pg-arc-gloss-${uid}`} x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stopColor={t.gloss0} />
+            <stop offset="48%" stopColor={t.gloss1} />
+            <stop offset="100%" stopColor={t.gloss2} />
+          </linearGradient>
+          <linearGradient id={`pg-arc-flame-${uid}`} x1="0" y1="1" x2="0" y2="0">
+            <stop offset="0%" stopColor="#D95C00" />
+            <stop offset="55%" stopColor="#FFBA2B" />
+            <stop offset="100%" stopColor="#FFF5E6" />
+          </linearGradient>
+          <linearGradient id={`pg-arc-num-${uid}`} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={t.num0} />
+            <stop offset="65%" stopColor={t.num1} />
+            <stop offset="100%" stopColor={t.num2} />
+          </linearGradient>
+        </defs>
+
+        <circle cx="100" cy="100" r="64" fill={`url(#pg-arc-well-${uid})`} stroke={t.wellStroke} strokeWidth="1.5" />
+        <circle cx="100" cy="96" r="56" fill={`url(#pg-arc-fglow-${uid})`} />
+
+        <path d={arcD} fill="none" stroke={t.trackStroke} strokeWidth="19" strokeLinecap="round" />
+
+        <g filter={`url(#pg-arc-shadow-${uid})`}>
+          <circle cx="100" cy="102" r="74" fill="none" stroke={`url(#pg-arc-base-${uid})`} strokeWidth="15" strokeLinecap="round" strokeDasharray="348 470" transform="rotate(135 100 102)" />
+          <path d={arcD} fill="none" stroke={`url(#pg-arc-body-${uid})`} strokeWidth="13" strokeLinecap="round" />
+        </g>
+
+        <circle cx="100" cy="98" r="75.8" fill="none" stroke={`url(#pg-arc-gloss-${uid})`} strokeWidth="2.6" strokeLinecap="round" strokeDasharray="342 470" transform="rotate(135 100 98)" opacity="0.82" />
+        <circle cx="100" cy="101.5" r="70.5" fill="none" stroke={t.innerRim} strokeWidth="1.2" strokeLinecap="round" strokeDasharray="340 470" transform="rotate(135 100 101.5)" />
+
+        <g mask={`url(#pg-arc-mask-${uid})`}>
+          <path className="pg-arc-flash-outer" d={arcD} pathLength="100" fill="none" stroke={t.flashOuter} strokeWidth="16" strokeLinecap="round" filter={`url(#pg-arc-soft-${uid})`} />
+          <path className="pg-arc-flash-mid" d={arcD} pathLength="100" fill="none" stroke={t.flashMid} strokeWidth="13" strokeLinecap="round" filter={`url(#pg-arc-mid-${uid})`} />
+          <path className="pg-arc-flash-core" d={arcD} pathLength="100" fill="none" stroke="#FFFFFF" strokeWidth="12" strokeLinecap="round" filter={`url(#pg-arc-mid-${uid})`} />
+        </g>
+
+        <g transform="translate(79, 44) scale(1.75)" style={{ filter: "drop-shadow(0 5px 7px rgba(0,0,0,0.7))" }}>
+          <path d="M12 2c.4 3.5-2 5.4-2 8.2 0 1.4 1 2.4 2.2 2.4 1.5 0 2.6-1.3 2.6-3.1 2.3 1.7 3.7 4.4 3.7 7.1A6.5 6.5 0 0 1 12 23a6.5 6.5 0 0 1-6.5-6.4c0-3.7 2.2-7.1 6.5-14.6Z" fill={`url(#pg-arc-flame-${uid})`} />
+          <path d="M12 11.5c.4 1.7-1.1 2.6-1.1 4.1 0 1.3.9 2.2 2 2.2s2-.9 2-2.2c0-1.6-1.1-2.8-2.9-4.1Z" fill="#FFF5E6" />
+        </g>
+
+        <text x="100" y="138" textAnchor="middle" fill="rgba(0,0,0,0.75)" fontSize={countFontSize} fontWeight="900">{displayCount}</text>
+        <text x="100" y="135" textAnchor="middle" fill={`url(#pg-arc-num-${uid})`} fontSize={countFontSize} fontWeight="900">{displayCount}</text>
+        <text x="100" y="156" textAnchor="middle" fill={t.label} fontSize="12" fontWeight="800" letterSpacing="2.8">STREAK</text>
+      </svg>
+    </button>
+  );
+};
+
 /* Official Tether USDT & BNB icons used in the PIN Shop checkout modal */
 const UsdtCoinIcon = ({ size = 16, style }) => (
   <svg width={size} height={size} viewBox="0 0 64 64" fill="none" aria-hidden="true" style={{ flexShrink: 0, ...style }}>
@@ -599,6 +757,7 @@ export default function Dashboard({ user, onLogout }) {
   const [streakRestoreBusy, setStreakRestoreBusy] = useState(false);
   const [streakRestoreMessage, setStreakRestoreMessage] = useState("");
   const [streakRestoreSuccess, setStreakRestoreSuccess] = useState(false);
+  const [streakRestorePaidFee, setStreakRestorePaidFee] = useState(null);
   const [streakRestoreVerifyStep, setStreakRestoreVerifyStep] = useState(0);
   const [streakRestoreReceiptTx, setStreakRestoreReceiptTx] = useState("");
   const [pendingStreakRestoreTxHash, setPendingStreakRestoreTxHash] = useState(() => { try { return sessionStorage.getItem(streakRestoreStorageKey) || ""; } catch { return ""; } });
@@ -1058,11 +1217,13 @@ export default function Dashboard({ user, onLogout }) {
     if (!walletClient || !publicClient || !connectedWalletAddress) { setStreakRestoreMessage("Wallet provider is still loading. Please try again."); return; }
     setStreakRestoreBusy(true); setStreakRestoreMessage(""); setStreakRestoreVerifyStep(1);
     let paymentTxSubmitted = false;
+    let feePaidForReceipt = Number(phStreakData.restoration?.fee || 5);
     try {
       let intentId = pendingStreakRestoreIntentId;
       let txHash = pendingStreakRestoreTxHash;
       if (!txHash || !intentId) {
         const intent = await apiRequest("/member/ph-streak/restore/prepare", { method: "POST", body: JSON.stringify({}) });
+        feePaidForReceipt = Number(intent.amount || feePaidForReceipt);
         const decimals = Number(await peergoldReadClient.readContract({ address: intent.tokenAddress, abi: TOKEN_ABI, functionName: "decimals" }));
         const feeUnits = parseUnits(String(intent.amount), decimals);
         const balance = await peergoldReadClient.readContract({ address: intent.tokenAddress, abi: TOKEN_ABI, functionName: "balanceOf", args: [connectedWalletAddress] });
@@ -1084,6 +1245,7 @@ export default function Dashboard({ user, onLogout }) {
       setStreakRestoreVerifyStep(3);
       setStreakRestoreMessage("Verifying payment on BNB Testnet…");
       const result = await apiRequest("/member/ph-streak/restore", { method: "POST", body: JSON.stringify({ txHash, intentId }) });
+      setStreakRestorePaidFee(Number(result?.feePaid || result?.amount || feePaidForReceipt));
       setStreakRestoreReceiptTx(txHash);
       setPendingStreakRestoreTxHash(""); setPendingStreakRestoreIntentId("");
       try { sessionStorage.removeItem(streakRestoreStorageKey); sessionStorage.removeItem(`${streakRestoreStorageKey}:intent`); } catch { /* Storage is optional. */ }
@@ -2279,6 +2441,14 @@ export default function Dashboard({ user, onLogout }) {
   };
 
   const streakCohorts = buildStreakCohorts(phStreakData.groups);
+  const isRestoreWindowOpen = Boolean(
+    phStreakData.cycle?.status === "RESTORATION" &&
+    !phStreakData.cycle?.restored_at &&
+    phStreakData.restoration?.availableAt &&
+    phStreakData.restoration?.expiresAt &&
+    istNow.getTime() >= new Date(phStreakData.restoration.availableAt).getTime() &&
+    istNow.getTime() < new Date(phStreakData.restoration.expiresAt).getTime()
+  );
   const isGraceActive = Boolean(
     phStreakData.timer?.grace_started_at &&
     phStreakData.timer?.grace_deadline_at &&
@@ -2677,29 +2847,25 @@ export default function Dashboard({ user, onLogout }) {
                 </span>
               </div>
 
-              <div className="inset-panel pg-rn-stack" style={{ gap: 12 }} aria-label="Latest seven streak events">
-                <div className="between">
-                  <div>
-                    <strong>{phStreakData.cycle?.status === "RESTORATION" && !phStreakData.cycle?.restored_at ? "Streak paused" : "Recent streak progress"}</strong>{" "}
-                    <span style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>
-                      {phStreakData.cycle?.status === "RESTORATION" && !phStreakData.cycle?.restored_at ? "· Restore your streak to resume timers" : "· Latest 7 completed PH cycles"}
-                    </span>
-                  </div>
-                  <button type="button" className="btn-outline btn-sm" onClick={() => setShowFullStreakProgress(true)}>
-                    View full progress <Icon name="arrow-up-right" size={14} />
-                  </button>
-                </div>
-                {phStreakData.cycle?.status === "RESTORATION" && !phStreakData.cycle?.restored_at ? (() => {
-                  const rFee = Number(phStreakData.restoration?.fee || 5);
-                  const rTotalStreak = Number(phStreakData.restoration?.totalStreak || phStreakData.restoration?.breakStage || phStreakData.streak?.successful_streak_count || 0);
-                  const rTotalPh = Number(phStreakData.streak?.total_ph_count ?? phStreakData.restoration?.totalPH ?? 0);
-                  const rOpen = Boolean(
-                    phStreakData.restoration?.availableAt &&
-                    phStreakData.restoration?.expiresAt &&
-                    istNow.getTime() >= new Date(phStreakData.restoration.availableAt).getTime() &&
-                    istNow.getTime() < new Date(phStreakData.restoration.expiresAt).getTime()
-                  );
-                  return (
+              {isRestoreWindowOpen ? (() => {
+                const rFee = Number(phStreakData.restoration?.fee || 5);
+                const rTotalStreak = Number(phStreakData.restoration?.totalStreak || phStreakData.restoration?.breakStage || phStreakData.streak?.successful_streak_count || 0);
+                const rTotalPh = Number(phStreakData.streak?.total_ph_count ?? phStreakData.restoration?.totalPH ?? 0);
+                const rRemainingSec = getRemainingSeconds(phStreakData.restoration?.expiresAt);
+                const rCappedDisplay = rRemainingSec === null ? "—" : streakCountdown(new Date(istNow.getTime() + Math.min(rRemainingSec, 86400) * 1000).toISOString());
+                return (
+                  <div className="inset-panel pg-rn-stack" style={{ gap: 12 }} aria-label="Latest seven streak events">
+                    <div className="between">
+                      <div>
+                        <strong>Streak paused</strong>{" "}
+                        <span style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>
+                          · Restore your streak to resume timers
+                        </span>
+                      </div>
+                      <button type="button" className="btn-outline btn-sm" onClick={() => setShowFullStreakProgress(true)}>
+                        View full progress <Icon name="arrow-up-right" size={14} />
+                      </button>
+                    </div>
                     <div className="pg-sr-box">
                       <div className="pg-sr-head">
                         <span className="pg-sr-badge">
@@ -2719,56 +2885,75 @@ export default function Dashboard({ user, onLogout }) {
                         </div>
                         <div className="pg-sr-stat is-timer">
                           <small>Time Remaining</small>
-                          <strong className="mono">{phStreakData.restoration?.expiresAt ? streakCountdown(phStreakData.restoration.expiresAt) : "—"}</strong>
+                          <strong className="mono">{rCappedDisplay}</strong>
                         </div>
                       </div>
-                      {rOpen && (
-                        <button
-                          type="button"
-                          className="pg-gold-button pg-sr-cta"
-                          onClick={() => {
-                            setStreakRestoreSuccess(false);
-                            setStreakRestoreVerifyStep(0);
-                            setStreakRestoreReceiptTx("");
-                            setStreakRestoreMessage("");
-                            setShowStreakRestoreModal(true);
-                          }}
-                        >
-                          Restore Streak · {rFee.toFixed(2)} USDT
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        className="pg-gold-button pg-sr-cta"
+                        onClick={() => {
+                          setStreakRestoreSuccess(false);
+                          setStreakRestorePaidFee(null);
+                          setStreakRestoreVerifyStep(0);
+                          setStreakRestoreReceiptTx("");
+                          setStreakRestoreMessage("");
+                          setShowStreakRestoreModal(true);
+                        }}
+                      >
+                        Restore Streak · {rFee.toFixed(2)} USDT
+                      </button>
                     </div>
-                  );
-                })() : (
-                  <div className="pg-streak-seven-track">
-                    {Array.from({ length: 7 }, (_, i) => {
-                      const event = phStreakData.cycleHistory[phStreakData.cycleHistory.length - 1 - i];
-                      const eventDateSource = event?.completed_at || (event?.cycle_date ? `${String(event.cycle_date).slice(0, 10)}T00:00:00+05:30` : null);
-                      const eventDateObj = eventDateSource ? new Date(eventDateSource) : null;
-                      const eventDateValid = Boolean(eventDateObj && !Number.isNaN(eventDateObj.getTime()));
-                      const shortEventDate = eventDateValid
-                        ? eventDateObj.toLocaleDateString("en-IN", { day: "2-digit", month: "short", timeZone: "Asia/Kolkata" })
-                        : "—";
-                      const fullEventDate = eventDateValid
-                        ? eventDateObj.toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" })
-                        : "";
-                      return (
-                        <div
-                          className={`pg-streak-day ${event ? "is-recorded" : ""}`}
-                          key={event?.id || `streak-empty-${i}`}
-                          title={event ? `${fullEventDate ? `${fullEventDate} · ` : ""}${event.status}` : "No recorded event"}
-                        >
-                          <span className="pg-streak-day-icon"><Icon name={event ? "check" : "minus"} size={14} /></span>
-                          <b>{event ? `#${Number(event.successful_cycle_number || 0)}` : "—"}</b>
-                          <small>{event ? shortEventDate : "Pending"}</small>
-                        </div>
-                      );
-                    })}
                   </div>
-                )}
-              </div>
+                );
+              })() : (
+                <div className="pg-streak-split-row" aria-label="Latest seven streak events and streak arc">
+                  <div className="inset-panel pg-streak-compact-panel">
+                    <div className="pg-streak-compact-head">
+                      <div>
+                        <strong>Recent streak progress</strong>
+                        <small>Latest 7 cycles</small>
+                      </div>
+                      <button type="button" className="btn-outline btn-sm pg-streak-view-btn" onClick={() => setShowFullStreakProgress(true)}>
+                        View all <Icon name="arrow-up-right" size={12} />
+                      </button>
+                    </div>
+                    <div className="pg-streak-seven-track is-compact">
+                      {Array.from({ length: 7 }, (_, i) => {
+                        const event = phStreakData.cycleHistory[phStreakData.cycleHistory.length - 1 - i];
+                        const eventDateSource = event?.completed_at || (event?.cycle_date ? `${String(event.cycle_date).slice(0, 10)}T00:00:00+05:30` : null);
+                        const eventDateObj = eventDateSource ? new Date(eventDateSource) : null;
+                        const eventDateValid = Boolean(eventDateObj && !Number.isNaN(eventDateObj.getTime()));
+                        const shortEventDate = eventDateValid
+                          ? eventDateObj.toLocaleDateString("en-IN", { day: "2-digit", month: "short", timeZone: "Asia/Kolkata" })
+                          : "—";
+                        const fullEventDate = eventDateValid
+                          ? eventDateObj.toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" })
+                          : "";
+                        return (
+                          <div
+                            className={`pg-streak-day ${event ? "is-recorded" : ""}`}
+                            key={event?.id || `streak-empty-${i}`}
+                            title={event ? `${fullEventDate ? `${fullEventDate} · ` : ""}${event.status}` : "No recorded event"}
+                          >
+                            <span className="pg-streak-day-icon"><Icon name={event ? "check" : "minus"} size={11} /></span>
+                            <b>{event ? `#${Number(event.successful_cycle_number || 0)}` : "—"}</b>
+                            <small>{event ? shortEventDate : "Pending"}</small>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  <div className="pg-streak-arc-panel">
+                    <StreakArcBadge
+                      count={Number(phStreakData.streak?.successful_streak_count || 0)}
+                      variant="gold"
+                      onClick={() => setShowFullStreakProgress(true)}
+                    />
+                  </div>
+                </div>
+              )}
 
-              {!(phStreakData.cycle?.status === "RESTORATION" && !phStreakData.cycle?.restored_at) && (
+              {!isRestoreWindowOpen && (
               <div className="pg-ph-timer-commit-grid">
                 <div className={`inset-panel pg-rn-timer-card ${isGraceActive ? "pg-rn-timer-card-grace is-grace-active" : isTodayStreakDone ? "pg-rn-timer-card-done is-streak-done" : "pg-rn-timer-card-daily"}`}>
                   <div className="pg-rn-timer-copy">
@@ -2854,6 +3039,26 @@ export default function Dashboard({ user, onLogout }) {
                         Commit PH Streak
                       </button>
                     </div>
+                  </div>
+                ) : !phStreakData.hasSubmittedFirstPh ? (
+                  <div className="inset-panel pg-ph-streak-commit-rn pg-ph-streak-upgrade pg-ph-streak-compact-commit pg-ph-streak-action-card">
+                    <div className="pg-ph-streak-upgrade-heading">
+                      <strong>Commitment Saved: {Number(phStreakData.streak?.daily_ph_commitment || phStreakCommitment)} PH</strong>
+                      <button
+                        ref={streakInfoBtnRef}
+                        type="button"
+                        className={`pg-streak-info-btn ${streakInfoOpen ? "is-open" : ""}`}
+                        aria-label="PH streak commitment information"
+                        aria-expanded={streakInfoOpen}
+                        title="More information"
+                        onClick={() => setStreakInfoOpen((open) => !open)}
+                      >
+                        i
+                      </button>
+                    </div>
+                    <small style={{ color: "var(--text-muted)", fontSize: "0.7rem", lineHeight: 1.3 }}>
+                      Request your first committed PH below to unlock streak upgrade.
+                    </small>
                   </div>
                 ) : (
                   <div className="inset-panel pg-ph-streak-commit-rn pg-ph-streak-upgrade pg-ph-streak-compact-commit pg-ph-streak-action-card pg-ph-streak-upgrade-card">
@@ -3144,7 +3349,7 @@ export default function Dashboard({ user, onLogout }) {
                             <span className="pg-ps-gc-label">Fee Paid</span>
                             <span className="pg-ps-gc-val pg-ps-rcpt-gold pg-ps-tabular">
                               <UsdtCoinIcon size={15} />
-                              <span>{formatUsdtAmount(rFee)} USDT</span>
+                              <span>{formatUsdtAmount(streakRestorePaidFee ?? rFee)} USDT</span>
                             </span>
                           </div>
                           <div className="pg-ps-gc-row">
@@ -3426,7 +3631,11 @@ export default function Dashboard({ user, onLogout }) {
 
                   <div className="inset-panel pg-ph-commitment-panel">
                     {(() => {
-                      const isZeroStreakUser = Number(phStreakData?.streak?.successful_streak_count || 0) === 0;
+                      const isZeroStreakUser =
+                        Number(phStreakData?.streak?.successful_streak_count || 0) === 0 &&
+                        Number(phStreakData?.streak?.total_ph_count || 0) === 0 &&
+                        !phStreakData?.streakReinstatementPending &&
+                        Boolean(phStreakData?.zeroStreakNoGrace ?? true);
                       const istHourNow = new Date(istNow.getTime() + 330 * 60 * 1000).getUTCHours();
                       const isZeroStreakFreezeNow = isZeroStreakUser && (istHourNow === 23 || Boolean(phStreakData?.zeroStreakFreezeActive));
                       const remainingReqCount = Number(phStreakData.remainingPhToRequest || 0);

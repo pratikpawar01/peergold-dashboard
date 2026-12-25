@@ -1172,5 +1172,59 @@ html body button.pg-streak-info-btn:not(#_) {
     font-size: 0.7rem !important;
     line-height: 1.25 !important;
   }
+  .pg-shell.pg-shell .pg-streak-split-row {
+    grid-template-columns: minmax(0, 1.18fr) minmax(0, 0.82fr) !important;
+    gap: 8px !important;
+    align-items: stretch !important;
+  }
+  .pg-shell.pg-shell .pg-streak-compact-panel {
+    padding: 8px 6px !important;
+    gap: 6px !important;
+    border-radius: 12px !important;
+  }
+  .pg-shell.pg-shell .pg-streak-compact-head {
+    align-items: center !important;
+    gap: 4px !important;
+  }
+  .pg-shell.pg-shell .pg-streak-compact-head strong {
+    font-size: 0.68rem !important;
+    line-height: 1.1 !important;
+  }
+  .pg-shell.pg-shell .pg-streak-compact-head small {
+    font-size: 0.54rem !important;
+  }
+  .pg-shell.pg-shell .pg-streak-view-btn {
+    padding: 3px 5px !important;
+    font-size: 0.54rem !important;
+    border-radius: 7px !important;
+  }
+  .pg-shell.pg-shell .pg-streak-seven-track.is-compact {
+    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+    gap: 3px !important;
+  }
+  .pg-shell.pg-shell .pg-streak-seven-track.is-compact .pg-streak-day {
+    padding: 4px 1px !important;
+    border-radius: 7px !important;
+    gap: 1px !important;
+  }
+  .pg-shell.pg-shell .pg-streak-seven-track.is-compact .pg-streak-day-icon {
+    width: 15px !important;
+    height: 15px !important;
+  }
+  .pg-shell.pg-shell .pg-streak-seven-track.is-compact .pg-streak-day b {
+    font-size: 0.56rem !important;
+  }
+  .pg-shell.pg-shell .pg-streak-seven-track.is-compact .pg-streak-day small {
+    font-size: 0.45rem !important;
+  }
+  .pg-shell.pg-shell .pg-streak-arc-panel {
+    display: grid !important;
+    place-items: center !important;
+  }
+  .pg-shell.pg-shell .pg-streak-arc-square {
+    width: clamp(114px, 33vw, 138px) !important;
+    height: clamp(114px, 33vw, 138px) !important;
+    border-radius: 20px !important;
+  }
 }
  

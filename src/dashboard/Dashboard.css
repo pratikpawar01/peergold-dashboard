@@ -4806,3 +4806,179 @@ body {
     font-size: 0.72rem;
   }
 }
+
+/* ============================================================================
+   COMPACT RECENT STREAK SPLIT + 3D HORIZON ARC BADGE (END-TO-END FLASH)
+   ============================================================================ */
+.pg-shell .pg-streak-split-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 14px;
+  align-items: center;
+}
+
+.pg-shell .pg-streak-compact-panel {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 10px;
+  padding: 12px 12px !important;
+  height: 100%;
+  min-width: 0;
+}
+
+.pg-shell .pg-streak-compact-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pg-shell .pg-streak-compact-head > div {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.pg-shell .pg-streak-compact-head strong {
+  font-size: 0.86rem;
+  line-height: 1.2;
+}
+
+.pg-shell .pg-streak-compact-head small {
+  font-size: 0.66rem;
+  color: var(--text-muted);
+}
+
+.pg-shell .pg-streak-view-btn {
+  padding: 4px 8px !important;
+  font-size: 0.66rem !important;
+  line-height: 1.15 !important;
+  white-space: nowrap;
+  flex-shrink: 0;
+  gap: 3px !important;
+}
+
+.pg-shell .pg-streak-seven-track.is-compact {
+  display: grid !important;
+  grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+  gap: 6px !important;
+}
+
+.pg-shell .pg-streak-seven-track.is-compact .pg-streak-day {
+  padding: 6px 3px !important;
+  border-radius: 10px !important;
+  gap: 2px !important;
+  min-width: 0;
+}
+
+.pg-shell .pg-streak-seven-track.is-compact .pg-streak-day-icon {
+  width: 19px !important;
+  height: 19px !important;
+}
+
+.pg-shell .pg-streak-seven-track.is-compact .pg-streak-day b {
+  font-size: 0.68rem !important;
+  line-height: 1.1;
+}
+
+.pg-shell .pg-streak-seven-track.is-compact .pg-streak-day small {
+  font-size: 0.56rem !important;
+  line-height: 1.05;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pg-shell .pg-streak-arc-panel {
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  height: 100%;
+}
+
+.pg-shell .pg-streak-arc-square {
+  width: clamp(148px, 19vw, 184px);
+  height: clamp(148px, 19vw, 184px);
+  border-radius: 26px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  position: relative;
+  overflow: hidden;
+  cursor: pointer;
+  transition: transform 0.16s ease, box-shadow 0.16s ease;
+}
+
+.pg-shell .pg-streak-arc-square:hover {
+  transform: translateY(-2px);
+}
+
+.pg-shell .pg-streak-arc-square:active {
+  transform: scale(0.98);
+}
+
+.pg-shell .pg-streak-arc-square.is-gold {
+  background: linear-gradient(155deg, #2a1842 0%, #120b24 58%, #0a0616 100%);
+  border: 1.5px solid rgba(255, 196, 77, 0.45);
+  box-shadow: 0 18px 34px rgba(0, 0, 0, 0.65), 0 0 28px rgba(255, 160, 32, 0.16), inset 0 2px 1px rgba(255, 232, 165, 0.28), inset 0 -10px 20px rgba(0, 0, 0, 0.62);
+}
+
+.pg-shell .pg-streak-arc-square.is-royal {
+  background: linear-gradient(155deg, #241654 0%, #11092e 58%, #090518 100%);
+  border: 1.5px solid rgba(168, 85, 247, 0.48);
+  box-shadow: 0 18px 34px rgba(0, 0, 0, 0.68), 0 0 28px rgba(114, 91, 255, 0.22), inset 0 2px 1px rgba(216, 180, 254, 0.3), inset 0 -10px 20px rgba(0, 0, 0, 0.65);
+}
+
+.pg-shell .pg-streak-arc-svg {
+  width: 92%;
+  height: 92%;
+  display: block;
+}
+
+/* Slow, steady feathered light flash travelling strictly End 1 -> End 2 along the curved arc */
+@keyframes pgArcFlashOuter {
+  0%   { stroke-dashoffset: 28; opacity: 0; }
+  7%   { opacity: 0.48; }
+  68%  { opacity: 0.48; }
+  76%  { stroke-dashoffset: -100; opacity: 0; }
+  100% { stroke-dashoffset: -100; opacity: 0; }
+}
+@keyframes pgArcFlashMid {
+  0%   { stroke-dashoffset: 22; opacity: 0; }
+  7%   { opacity: 0.72; }
+  68%  { opacity: 0.72; }
+  76%  { stroke-dashoffset: -106; opacity: 0; }
+  100% { stroke-dashoffset: -106; opacity: 0; }
+}
+@keyframes pgArcFlashCore {
+  0%   { stroke-dashoffset: 17; opacity: 0; }
+  7%   { opacity: 0.8; }
+  68%  { opacity: 0.8; }
+  76%  { stroke-dashoffset: -111; opacity: 0; }
+  100% { stroke-dashoffset: -111; opacity: 0; }
+}
+
+.pg-shell .pg-arc-flash-outer {
+  stroke-dasharray: 28 200;
+  animation: pgArcFlashOuter 6.8s linear infinite;
+}
+.pg-shell .pg-arc-flash-mid {
+  stroke-dasharray: 16 200;
+  animation: pgArcFlashMid 6.8s linear infinite;
+}
+.pg-shell .pg-arc-flash-core {
+  stroke-dasharray: 6 200;
+  animation: pgArcFlashCore 6.8s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pg-shell .pg-arc-flash-outer,
+  .pg-shell .pg-arc-flash-mid,
+  .pg-shell .pg-arc-flash-core {
+    animation: none;
+    opacity: 0;
+  }
+}
