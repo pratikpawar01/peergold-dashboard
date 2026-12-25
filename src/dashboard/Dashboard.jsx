@@ -4968,6 +4968,7 @@ export default function Dashboard({ user, onLogout }) {
               <Pagination page={incomeHistoryPage} total={incomeHistoryTotal} onChange={setIncomeHistoryPage} />
             </HaloShell>
 
+            <HaloShell halo="indigo-saffron" className="pg-section-block" innerClassName="pg-rn-stack">
             <div className="pg-ghr-shell">
               <div className="pg-ghr-head">
                 <div className="pg-ghr-head-left">
@@ -5157,6 +5158,7 @@ export default function Dashboard({ user, onLogout }) {
                 );
               })()}
             </div>
+            </HaloShell>
 
             {teamReportLevel != null && selectedTeamReportLevel && (
               <div className="pg-team-report-overlay" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setTeamReportLevel(null); }}>
