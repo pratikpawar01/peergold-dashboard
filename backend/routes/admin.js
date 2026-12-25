@@ -6,7 +6,16 @@ const { createToken, requireAuth, requireAdmin } = require("../auth");
 const { generateId } = require("../idGenerator");
 const { recordCompletedPhIncome } = require("../services/commissionEngine");
 const { readPinWalletSettings } = require("../services/pinWalletRotation");
+const adminDataReset = require("../services/adminDataReset");
 const router = express.Router();
+
+const dataResetLimiter = require("express-rate-limit").rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 12,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { success: false, message: "Too many Data Reset security attempts. Please wait 15 minutes and try again." }
+});
 
 const DEPARTMENTS = ["members", "pin_management", "ph_requests", "treasury", "reports", "system_settings", "admin_roles", "link_swap", "system_wallet", "telegram_management"];
 function safeEqual(left, right) {
@@ -1023,5 +1032,48 @@ router.post('/link-swap/system-gh', requireDepartment('link_swap'), async (req,r
   } finally { client.release(); }
 });
 
+
+router.get("/data-reset/status", requireMaster, async (_req, res, next) => {
+  try {
+    const status = await adminDataReset.getStatus();
+    res.json({ success: true, ...status });
+  } catch (error) { next(error); }
+});
+
+router.post("/data-reset/2fa/setup", requireMaster, dataResetLimiter, async (req, res, next) => {
+  try {
+    const result = await adminDataReset.startTotpSetup({ auth: req.auth, password: req.body?.password });
+    res.json({ success: true, ...result });
+  } catch (error) { next(error); }
+});
+
+router.post("/data-reset/2fa/confirm", requireMaster, dataResetLimiter, async (req, res, next) => {
+  try {
+    const result = await adminDataReset.confirmTotpSetup({ auth: req.auth, code: req.body?.code });
+    await audit(req.auth.email, "data_reset_2fa_enabled", null, { backupCodesIssued: result.backupCodes.length });
+    res.json({ success: true, ...result });
+  } catch (error) { next(error); }
+});
+
+router.post("/data-reset/unlock", requireMaster, dataResetLimiter, async (req, res, next) => {
+  try {
+    const result = await adminDataReset.unlockDataReset({ auth: req.auth, password: req.body?.password });
+    res.json({ success: true, ...result });
+  } catch (error) { next(error); }
+});
+
+router.post("/data-reset/execute", requireMaster, dataResetLimiter, async (req, res, next) => {
+  try {
+    const result = await adminDataReset.executeDataReset({
+      auth: req.auth,
+      unlockToken: req.body?.unlockToken,
+      scope: req.body?.scope,
+      confirmation: req.body?.confirmation,
+      totpCode: req.body?.totpCode,
+      backupCode: req.body?.backupCode
+    });
+    res.json(result);
+  } catch (error) { next(error); }
+});
 
 module.exports = router;

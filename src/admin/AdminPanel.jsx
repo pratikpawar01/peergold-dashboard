@@ -7,6 +7,7 @@ import LinkSwapWorkspace from "./LinkSwapWorkspace";
 import SupportWorkspace from "./SupportWorkspace";
 import UserWalletChangeWorkspace from "./UserWalletChangeWorkspace";
 import TelegramBotWorkspace from "./TelegramBotWorkspace";
+import DataResetCard from "./DataResetCard";
 import { AdminPagination, ADMIN_PAGE_SIZE, usePagination } from "./AdminPagination";
 
 const IS_DEV = import.meta.env.DEV;
@@ -273,7 +274,7 @@ export default function AdminPanel() {
         {page === "Treasury" && <TreasuryWorkspace/>}
         {page === "GH Management" && <GHManagementWorkspace/>}
         {page === "Admin Roles Workspace" && <AdminRolesWorkspace/>}
-        {page === "System Settings" && <><PlatformSettingsWorkspace/><CompensationSettingsWorkspace/></>}
+        {page === "System Settings" && <><PlatformSettingsWorkspace/><CompensationSettingsWorkspace/>{isMaster && <DataResetCard/>}</>}
         {page === "Telegram Bot Management" && <TelegramBotWorkspace/>}
         <footer className="pg-admin-footer">PEERORBIT Admin Console <span>Development simulator · Not for real financial operations</span></footer>
       </main>
