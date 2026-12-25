@@ -717,7 +717,7 @@ router.post('/system-pins/verify-user', requireDepartment('pin_management'), asy
     const result = await pool.query(
       `SELECT id, COALESCE(NULLIF(user_code,''), referral_code) AS user_id,
               full_name, email, status
-       FROM members WHERE user_code=$1 OR referral_code=$1 LIMIT 1`, [userId]
+       FROM members WHERE UPPER(user_code)=UPPER($1) OR UPPER(referral_code)=UPPER($1) LIMIT 1`, [userId]
     );
     if (!result.rowCount) return res.status(404).json({ success:false, message:'No member was found for that User ID.' });
     const member = result.rows[0];
@@ -765,16 +765,75 @@ router.post('/system-pins/assign', requireDepartment('pin_management'), async (r
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    const member = await client.query("SELECT id,user_code,referral_code,full_name,status FROM members WHERE user_code=$1 OR referral_code=$1 LIMIT 1 FOR UPDATE", [userId]);
+    const member = await client.query(
+      "SELECT id,user_code,referral_code,full_name,status FROM members WHERE UPPER(user_code)=UPPER($1) OR UPPER(referral_code)=UPPER($1) LIMIT 1 FOR UPDATE",
+      [userId]
+    );
     if (!member.rowCount) { await client.query('ROLLBACK'); return res.status(404).json({ success:false, message:"No member was found for that User ID." }); }
     if (member.rows[0].status !== 'active') { await client.query('ROLLBACK'); return res.status(403).json({ success:false, message:"This member account is not active. PINs cannot be assigned." }); }
     const available = await client.query("SELECT id,pin_code FROM system_pins WHERE status='AVAILABLE' ORDER BY generated_at ASC LIMIT $1 FOR UPDATE SKIP LOCKED", [quantity]);
     if (available.rowCount < quantity) { await client.query('ROLLBACK'); return res.status(409).json({ success:false, message:`Only ${available.rowCount} unassigned pins are available.` }); }
-    const ids = available.rows.map(row=>row.id);
-    await client.query("UPDATE system_pins SET status='ASSIGNED',assigned_member_id=$1,assigned_by=$2,assigned_at=NOW() WHERE id=ANY($3::uuid[])", [member.rows[0].id,req.auth.email,ids]);
+
+    const targetMember = member.rows[0];
+    const ids = available.rows.map(row => row.id);
+    const pinCodes = available.rows.map(row => row.pin_code);
+    const phIds = available.rows.map(() => generateId('PH'));
+    const refIds = ids.map(v => `SYS-${String(v).slice(0, 12)}`);
+    const pinMetas = available.rows.map(row => JSON.stringify({
+      source: 'ADMIN_SYSTEM_PIN',
+      systemPinId: row.id,
+      assignedBy: req.auth.email,
+      freeReward: true,
+      unitPrice: 0
+    }));
+    const phMetas = available.rows.map(row => JSON.stringify({
+      pinId: row.pin_code,
+      source: 'ADMIN_SYSTEM_PIN',
+      systemPinId: row.id,
+      freeReward: true
+    }));
+
+    // 1. Mark system_pins as ASSIGNED.
+    await client.query(
+      "UPDATE system_pins SET status='ASSIGNED',assigned_member_id=$1,assigned_by=$2,assigned_at=NOW() WHERE id=ANY($3::uuid[])",
+      [targetMember.id, req.auth.email, ids]
+    );
+
+    // 2. Credit each free PIN straight into the member's real PIN inventory (pin_purchases).
+    //    No pin_purchase_orders / transactions row is added so treasury sales stay accurate.
+    await client.query(`
+      INSERT INTO pin_purchases(id,member_id,quantity,amount,status,purchase_order_id,metadata)
+      SELECT u.pin_id,$1::uuid,1,0,'AVAILABLE',NULL,u.meta::jsonb
+      FROM UNNEST($2::varchar[], $3::text[]) AS u(pin_id, meta)
+      ON CONFLICT(id) DO NOTHING
+    `, [targetMember.id, pinCodes, pinMetas]);
+
+    // 3. Create the paired 'Not Requested' 20 USDT PH slot required to Request PH & P2P transfer.
+    await client.query(`
+      INSERT INTO ph_requests(id,member_id,member_name,amount,status,metadata)
+      SELECT u.ph_id,$1::uuid,$2::varchar,20,'Not Requested',u.meta::jsonb
+      FROM UNNEST($3::varchar[], $4::text[]) AS u(ph_id, meta)
+      ON CONFLICT(id) DO NOTHING
+    `, [targetMember.id, targetMember.full_name, phIds, phMetas]);
+
+    // 4. Record in pin_wallet_ledger using allowed event_type 'TRANSFER_IN'.
+    await client.query(`
+      INSERT INTO pin_wallet_ledger(pin_id,member_id,event_type,reference_id,metadata)
+      SELECT u.pin_id,$1::uuid,'TRANSFER_IN',u.ref_id,u.meta::jsonb
+      FROM UNNEST($2::varchar[], $3::varchar[], $4::text[]) AS u(pin_id, ref_id, meta)
+      ON CONFLICT DO NOTHING
+    `, [targetMember.id, pinCodes, refIds, pinMetas]);
+
     await client.query('COMMIT');
-    await audit(req.auth.email, 'system_pins_assigned', userId, { quantity, pinIds:ids });
-    res.json({ success:true, user:{ userId:member.rows[0].user_code||member.rows[0].referral_code, name:member.rows[0].full_name }, assignedCount:available.rowCount, pins:available.rows.map(row=>row.pin_code) });
+    await audit(req.auth.email, 'system_pins_assigned', targetMember.user_code || targetMember.referral_code, { quantity, pinIds: ids, pinCodes, creditedToInventory: true });
+    res.json({
+      success:true,
+      user:{ userId:targetMember.user_code||targetMember.referral_code, name:targetMember.full_name },
+      assignedCount:available.rowCount,
+      creditedToInventory:true,
+      pins:pinCodes,
+      message:`${available.rowCount} free PIN(s) assigned and credited to ${targetMember.full_name}'s PIN inventory.`
+    });
   } catch (error) { await client.query('ROLLBACK').catch(()=>{}); next(error); }
   finally { client.release(); }
 });
