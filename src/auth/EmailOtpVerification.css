@@ -136,24 +136,20 @@
   z-index: 0;
 }
 
-/* Layer 1: Drifting dual-radial ambient backlight (soft & unclipped) */
+/* Layer 1: Lightweight static dual-radial ambient aura (no continuous blur repaint) */
 .page-shell.otp-active .form-card::before {
   content: '';
   position: absolute;
-  inset: calc(-1 * var(--pg-halo-spread, 12px));
+  inset: -18px;
   z-index: -2;
-  border-radius: 30px;
+  border-radius: 34px;
   background:
-    radial-gradient(58% 54% at 14% 12%, rgba(114, 91, 255, 0.58) 0%, transparent 66%),
-    radial-gradient(56% 52% at 86% 88%, rgba(255, 186, 43, 0.44) 0%, transparent 66%);
-  background-size: 160% 160%;
-  filter: blur(var(--pg-halo-blur, 22px));
-  opacity: var(--pg-halo-alpha, 0.30);
+    radial-gradient(56% 52% at 14% 12%, rgba(114, 91, 255, 0.24) 0%, transparent 70%),
+    radial-gradient(54% 50% at 86% 88%, rgba(255, 186, 43, 0.18) 0%, transparent 70%);
   pointer-events: none;
-  animation: pg-backlight-drift var(--pg-drift-speed, 12s) ease-in-out infinite;
 }
 
-/* Layer 2: Solid Midnight Indigo face + orbiting conic-gradient perimeter beam */
+/* Layer 2: Solid Midnight Indigo face + crisp sculpted indigo-gold border (zero per-frame conic repaint) */
 .page-shell.otp-active .form-card::after {
   content: '';
   position: absolute;
@@ -163,20 +159,12 @@
   border: 1.5px solid transparent;
   background:
     linear-gradient(155deg, rgba(16, 22, 54, 0.97) 0%, rgba(8, 11, 29, 0.99) 100%) padding-box,
-    conic-gradient(
-      from var(--pg-orbit-angle),
-      rgba(92, 61, 30, 0.55) 0deg,
-      rgba(114, 91, 255, 0.85) 60deg,
-      rgba(92, 61, 30, 0.35) 140deg,
-      rgba(255, 186, 43, 0.88) 230deg,
-      rgba(92, 61, 30, 0.55) 360deg
-    ) border-box;
+    linear-gradient(135deg, rgba(114, 91, 255, 0.78) 0%, rgba(92, 61, 30, 0.52) 48%, rgba(255, 186, 43, 0.78) 100%) border-box;
   box-shadow:
     inset 0 0 0 1px var(--mi-border-bronze-deep, #3d2712),
     inset 0 1px 0 rgba(255, 224, 138, 0.14),
     0 20px 50px -18px rgba(2, 4, 14, 0.90);
   pointer-events: none;
-  animation: pg-orbit-spin var(--pg-orbit-speed, 9s) linear infinite;
 }
 
 /* --------------------------------------------------------------------------
@@ -288,17 +276,13 @@
 .pg-otp-timer-bar::before {
   content: '';
   position: absolute;
-  inset: -6px;
+  inset: -8px;
   z-index: -2;
   border-radius: 18px;
   background:
-    radial-gradient(60% 90% at 15% 50%, rgba(114, 91, 255, 0.48) 0%, transparent 70%),
-    radial-gradient(60% 90% at 85% 50%, rgba(255, 186, 43, 0.36) 0%, transparent 70%);
-  background-size: 160% 160%;
-  filter: blur(14px);
-  opacity: calc(var(--pg-halo-alpha, 0.30) * 0.9);
+    radial-gradient(58% 90% at 15% 50%, rgba(114, 91, 255, 0.2) 0%, transparent 72%),
+    radial-gradient(58% 90% at 85% 50%, rgba(255, 186, 43, 0.16) 0%, transparent 72%);
   pointer-events: none;
-  animation: pg-backlight-drift var(--pg-drift-speed, 12s) ease-in-out infinite reverse;
 }
 
 .pg-otp-timer-bar::after {
@@ -310,19 +294,11 @@
   border: 1.5px solid transparent;
   background:
     linear-gradient(135deg, rgba(6, 9, 25, 0.95), rgba(13, 18, 43, 0.94)) padding-box,
-    conic-gradient(
-      from var(--pg-orbit-angle),
-      rgba(92, 61, 30, 0.65) 0deg,
-      rgba(255, 186, 43, 0.85) 80deg,
-      rgba(92, 61, 30, 0.4) 170deg,
-      rgba(114, 91, 255, 0.85) 260deg,
-      rgba(92, 61, 30, 0.65) 360deg
-    ) border-box;
+    linear-gradient(135deg, rgba(255, 186, 43, 0.68) 0%, rgba(92, 61, 30, 0.52) 50%, rgba(114, 91, 255, 0.68) 100%) border-box;
   box-shadow:
     inset 0 0 0 1px var(--mi-border-bronze-deep, #3d2712),
     inset 0 2px 6px rgba(0, 0, 0, 0.45);
   pointer-events: none;
-  animation: pg-orbit-spin var(--pg-orbit-speed, 9s) linear infinite reverse;
 }
 
 .pg-otp-timer-label {
@@ -412,10 +388,10 @@
     inset 0 0 0 1px var(--mi-border-bronze-deep, #3d2712),
     inset 0 2px 7px rgba(0, 0, 0, 0.52) !important;
   transition:
-    border-color 0.18s ease,
-    box-shadow 0.18s ease,
-    background 0.18s ease,
-    transform 0.15s ease !important;
+    border-color 0.14s ease,
+    box-shadow 0.14s ease,
+    transform 0.12s ease !important;
+  will-change: transform;
 }
 
 .page-shell.otp-active .pg-otp-digit:focus {

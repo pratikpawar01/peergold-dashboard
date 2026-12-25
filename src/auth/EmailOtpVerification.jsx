@@ -55,6 +55,27 @@ function formatTimer(totalSeconds) {
   return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
 }
 
+const INITIAL_KEY_BLADE_PATH = buildKeyBladePath([0, 0, 0, 0, 0, 0]);
+
+/* Isolated timer bar so 1s ticks never re-render the 6 OTP inputs or key SVG */
+const OtpTimerBar = React.memo(function OtpTimerBar({ challengeId }) {
+  const [secondsLeft, setSecondsLeft] = useState(600);
+  useEffect(() => {
+    setSecondsLeft(600);
+    const interval = window.setInterval(() => {
+      setSecondsLeft((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => window.clearInterval(interval);
+  }, [challengeId]);
+
+  return (
+    <div className="pg-otp-timer-bar">
+      <span className="pg-otp-timer-label">CODE EXPIRES IN</span>
+      <strong className={secondsLeft <= 60 ? "low" : ""}>{formatTimer(secondsLeft)}</strong>
+    </div>
+  );
+});
+
 export default function EmailOtpVerification({
   email,
   challengeId,
@@ -78,9 +99,8 @@ export default function EmailOtpVerification({
   const [btnState, setBtnState] = useState("idle"); // "idle" | "ready" | "verifying" | "verifying-success" | "error" | "expired" | "success"
   const [btnLabel, setBtnLabel] = useState("Verify email & activate account");
   const [soundEnabled, setSoundEnabled] = useState(true);
-  const [secondsLeft, setSecondsLeft] = useState(600);
 
-  // Refs for 60fps animation & async lifecycle safety
+  // Refs for demand-driven 60fps animation & async lifecycle safety
   const digitsRef = useRef(["", "", "", "", "", ""]);
   const currentDepthsRef = useRef([0, 0, 0, 0, 0, 0]);
   const targetDepthsRef = useRef([0, 0, 0, 0, 0, 0]);
@@ -91,6 +111,8 @@ export default function EmailOtpVerification({
   const particlesRef = useRef([]);
   const flashAlphaRef = useRef(0);
   const timersRef = useRef([]);
+  const canvasSizeRef = useRef({ w: 0, h: 0 });
+  const startLoopRef = useRef(null);
 
   const inputRefs = useRef([]);
   const stageRef = useRef(null);
@@ -110,15 +132,6 @@ export default function EmailOtpVerification({
     timersRef.current.forEach((id) => window.clearTimeout(id));
     timersRef.current = [];
   }, []);
-
-  // Countdown timer synced to challengeId
-  useEffect(() => {
-    setSecondsLeft(600);
-    const interval = window.setInterval(() => {
-      setSecondsLeft((prev) => (prev > 0 ? prev - 1 : 0));
-    }, 1000);
-    return () => window.clearInterval(interval);
-  }, [challengeId]);
 
   // Web Audio API synthesizer
   const ensureAudio = useCallback(() => {
@@ -255,7 +268,7 @@ export default function EmailOtpVerification({
     const originY = 40 + (BLADE_TOP_Y + targetDepthsRef.current[slotIdx] * 0.45) * scaleY;
 
     const sparkPalette = ["#FFBA2B", "#FFE08A", "#7C8AFF"];
-    for (let i = 0; i < 16; i++) {
+    for (let i = 0; i < 12; i++) {
       const angle = -Math.PI * (0.15 + Math.random() * 0.7);
       const speed = 1.8 + Math.random() * 4.2;
       const color = i % 5 === 0 ? sparkPalette[2] : i % 2 === 0 ? sparkPalette[0] : sparkPalette[1];
@@ -266,12 +279,13 @@ export default function EmailOtpVerification({
         vx: Math.cos(angle) * speed,
         vy: Math.sin(angle) * speed - 0.8,
         life: 1,
-        decay: 0.032 + Math.random() * 0.035,
-        size: 1.5 + Math.random() * 2.2,
+        decay: 0.036 + Math.random() * 0.035,
+        size: 1.5 + Math.random() * 2.1,
         color,
-        glow: i % 5 === 0 ? "#4F5BFF" : "#FFBA2B",
+        glow: i % 5 === 0 ? "rgba(79,91,255,0.42)" : "rgba(255,186,43,0.45)",
       });
     }
+    startLoopRef.current?.();
   }, []);
 
   const spawnLockShatter = useCallback(() => {
@@ -301,6 +315,7 @@ export default function EmailOtpVerification({
         emeraldEdge: i % 3 === 0,
       });
     }
+    startLoopRef.current?.();
   }, []);
 
   const pulseLaser = useCallback((slotIdx) => {
@@ -315,7 +330,7 @@ export default function EmailOtpVerification({
     });
   }, []);
 
-  // 60fps key-blade morph + particle canvas loop
+  // Demand-driven 60fps key-blade morph + particle canvas loop (0% CPU when idle)
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return undefined;
@@ -324,8 +339,9 @@ export default function EmailOtpVerification({
     const resizeCanvas = () => {
       const rect = canvas.getBoundingClientRect();
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      canvas.width = rect.width * dpr;
-      canvas.height = rect.height * dpr;
+      canvasSizeRef.current = { w: rect.width, h: rect.height };
+      canvas.width = Math.max(1, Math.round(rect.width * dpr));
+      canvas.height = Math.max(1, Math.round(rect.height * dpr));
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     };
 
@@ -337,91 +353,109 @@ export default function EmailOtpVerification({
     }
 
     let rafId = 0;
+    let running = false;
     const tick = () => {
-      let changed = false;
+      let morphing = false;
       for (let i = 0; i < 6; i++) {
         const diff = targetDepthsRef.current[i] - currentDepthsRef.current[i];
-        if (Math.abs(diff) > 0.05) {
-          currentDepthsRef.current[i] += diff * 0.24;
-          changed = true;
+        if (Math.abs(diff) > 0.08) {
+          currentDepthsRef.current[i] += diff * 0.28;
+          morphing = true;
         } else if (currentDepthsRef.current[i] !== targetDepthsRef.current[i]) {
           currentDepthsRef.current[i] = targetDepthsRef.current[i];
-          changed = true;
+          morphing = true;
         }
       }
-      if (changed && keyBladePathRef.current) {
+      if (morphing && keyBladePathRef.current) {
         keyBladePathRef.current.setAttribute("d", buildKeyBladePath(currentDepthsRef.current));
       }
 
-      const rect = canvas.getBoundingClientRect();
-      ctx.clearRect(0, 0, rect.width, rect.height);
-
-      if (flashAlphaRef.current > 0.01) {
-        const grad = ctx.createRadialGradient(
-          rect.width / 2,
-          rect.height / 2,
-          10,
-          rect.width / 2,
-          rect.height / 2,
-          170
-        );
-        grad.addColorStop(0, `rgba(66, 217, 154, ${flashAlphaRef.current})`);
-        grad.addColorStop(0.5, `rgba(16, 185, 129, ${flashAlphaRef.current * 0.38})`);
-        grad.addColorStop(1, "rgba(79, 91, 255, 0)");
-        ctx.fillStyle = grad;
-        ctx.fillRect(0, 0, rect.width, rect.height);
-        flashAlphaRef.current *= 0.91;
-      }
-
+      const { w, h } = canvasSizeRef.current;
       const list = particlesRef.current;
-      for (let i = list.length - 1; i >= 0; i--) {
-        const p = list[i];
-        p.x += p.vx;
-        p.y += p.vy;
-        p.vy += p.type === "spark" ? 0.18 : 0.14;
-        p.life -= p.decay;
+      const hasFlash = flashAlphaRef.current > 0.01;
+      const hasParticles = list.length > 0;
 
-        if (p.life <= 0) {
-          list.splice(i, 1);
-          continue;
+      if (hasFlash || hasParticles) {
+        ctx.clearRect(0, 0, w, h);
+
+        if (hasFlash) {
+          const grad = ctx.createRadialGradient(w / 2, h / 2, 10, w / 2, h / 2, 170);
+          grad.addColorStop(0, `rgba(66, 217, 154, ${flashAlphaRef.current})`);
+          grad.addColorStop(0.5, `rgba(16, 185, 129, ${flashAlphaRef.current * 0.38})`);
+          grad.addColorStop(1, "rgba(79, 91, 255, 0)");
+          ctx.fillStyle = grad;
+          ctx.fillRect(0, 0, w, h);
+          flashAlphaRef.current *= 0.9;
         }
 
-        ctx.save();
-        ctx.globalAlpha = Math.max(0, p.life);
-        if (p.type === "spark") {
-          ctx.fillStyle = p.color;
-          ctx.shadowColor = p.glow || "#FFBA2B";
-          ctx.shadowBlur = 9;
-          ctx.beginPath();
-          ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
-          ctx.fill();
-        } else {
-          p.rot += p.vrot;
-          ctx.translate(p.x, p.y);
-          ctx.rotate(p.rot);
-          ctx.fillStyle = p.color;
-          ctx.beginPath();
-          ctx.moveTo(0, -p.size * 0.65);
-          ctx.lineTo(p.size * 0.58, p.size * 0.5);
-          ctx.lineTo(-p.size * 0.55, p.size * 0.35);
-          ctx.closePath();
-          ctx.fill();
-          if (p.emeraldEdge) {
-            ctx.strokeStyle = "#42D99A";
-            ctx.lineWidth = 1.4;
-            ctx.stroke();
+        for (let i = list.length - 1; i >= 0; i--) {
+          const p = list[i];
+          p.x += p.vx;
+          p.y += p.vy;
+          p.vy += p.type === "spark" ? 0.18 : 0.14;
+          p.life -= p.decay;
+
+          if (p.life <= 0) {
+            list.splice(i, 1);
+            continue;
+          }
+
+          ctx.globalAlpha = Math.max(0, p.life);
+          if (p.type === "spark") {
+            // Fast double-circle halo instead of slow CPU shadowBlur
+            ctx.fillStyle = p.glow || "rgba(255,186,43,0.45)";
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, p.size * 2.1, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = p.color;
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+            ctx.fill();
+          } else {
+            ctx.save();
+            p.rot += p.vrot;
+            ctx.translate(p.x, p.y);
+            ctx.rotate(p.rot);
+            ctx.fillStyle = p.color;
+            ctx.beginPath();
+            ctx.moveTo(0, -p.size * 0.65);
+            ctx.lineTo(p.size * 0.58, p.size * 0.5);
+            ctx.lineTo(-p.size * 0.55, p.size * 0.35);
+            ctx.closePath();
+            ctx.fill();
+            if (p.emeraldEdge) {
+              ctx.strokeStyle = "#42D99A";
+              ctx.lineWidth = 1.4;
+              ctx.stroke();
+            }
+            ctx.restore();
           }
         }
-        ctx.restore();
+        ctx.globalAlpha = 1;
+        if (!hasParticles && flashAlphaRef.current <= 0.01) {
+          ctx.clearRect(0, 0, w, h);
+        }
       }
 
-      rafId = window.requestAnimationFrame(tick);
+      if (morphing || particlesRef.current.length > 0 || flashAlphaRef.current > 0.01) {
+        rafId = window.requestAnimationFrame(tick);
+      } else {
+        running = false;
+      }
     };
 
-    rafId = window.requestAnimationFrame(tick);
+    const startLoop = () => {
+      if (running) return;
+      running = true;
+      rafId = window.requestAnimationFrame(tick);
+    };
+    startLoopRef.current = startLoop;
+
     inputRefs.current[0]?.focus();
 
     return () => {
+      running = false;
+      startLoopRef.current = null;
       window.cancelAnimationFrame(rafId);
       window.removeEventListener("resize", resizeCanvas);
       clearScheduled();
@@ -441,17 +475,20 @@ export default function EmailOtpVerification({
       setInputStatus("");
 
       targetDepthsRef.current[idx] = digitToDepth(val);
+      startLoopRef.current?.();
 
       if (animateFx && val !== "") {
         pulseLaser(idx);
         spawnSparks(idx);
-        playLaserCut(parseInt(val, 10));
+        // Defer audio init so first keypress stays completely non-blocking
+        window.setTimeout(() => playLaserCut(parseInt(val, 10)), 0);
       }
 
       const allFilled = next.every((d) => d !== "");
       if (!isBusyRef.current && !isVerifiedRef.current) {
-        setBtnState(allFilled ? "ready" : "idle");
-        setBtnLabel("Verify email & activate account");
+        const nextBtn = allFilled ? "ready" : "idle";
+        setBtnState((prev) => (prev === nextBtn ? prev : nextBtn));
+        setBtnLabel((prev) => (prev === "Verify email & activate account" ? prev : "Verify email & activate account"));
       }
     },
     [playLaserCut, pulseLaser, spawnSparks]
@@ -561,6 +598,7 @@ export default function EmailOtpVerification({
                     setDigits(empty);
                     setInputStatus("");
                     targetDepthsRef.current = [0, 0, 0, 0, 0, 0];
+                    startLoopRef.current?.();
                     isBusyRef.current = false;
                     setBtnState("idle");
                     setBtnLabel("Verify email & activate account");
@@ -586,6 +624,7 @@ export default function EmailOtpVerification({
       setDigits(empty);
       setInputStatus("");
       targetDepthsRef.current = [0, 0, 0, 0, 0, 0];
+      startLoopRef.current?.();
 
       code.split("").forEach((ch, idx) => {
         schedule(() => {
@@ -663,7 +702,7 @@ export default function EmailOtpVerification({
     if (pasted) cascadePasteCode(pasted);
   };
 
-  const padlockBladePath = buildKeyBladePath(targetDepthsRef.current, 174, 198);
+  const padlockBladePath = stageMode === "padlock" ? buildKeyBladePath(targetDepthsRef.current, 174, 198) : INITIAL_KEY_BLADE_PATH;
   const inputsDisabled = stageMode !== "cutting" || btnState === "success" || btnState === "verifying" || btnState === "verifying-success";
 
   return (
@@ -691,11 +730,8 @@ export default function EmailOtpVerification({
         We sent a 6-digit verification code to <strong>{email}</strong>
       </p>
 
-      {/* PEERGOLD Expiration Bar (with refined moving backlight) */}
-      <div className="pg-otp-timer-bar">
-        <span className="pg-otp-timer-label">CODE EXPIRES IN</span>
-        <strong className={secondsLeft <= 60 ? "low" : ""}>{formatTimer(secondsLeft)}</strong>
-      </div>
+      {/* PEERGOLD Expiration Bar (isolated memoized timer prevents input re-renders) */}
+      <OtpTimerBar challengeId={challengeId} />
 
       {/* Interactive Key-Cutting & Pin-Tumbler Lock Stage */}
       <div ref={stageRef} className="pg-otp-stage">
@@ -764,17 +800,6 @@ export default function EmailOtpVerification({
               <stop offset="82%" stopColor="#FFBA2B" stopOpacity="0.98" />
               <stop offset="100%" stopColor="#FFE08A" stopOpacity="1" />
             </linearGradient>
-            <filter id="pgKeyShadow" x="-12%" y="-18%" width="124%" height="150%">
-              <feDropShadow dx="0" dy="10" stdDeviation="8" floodColor="#020410" floodOpacity="0.72" />
-              <feDropShadow dx="0" dy="2" stdDeviation="6" floodColor="#4F5BFF" floodOpacity="0.22" />
-            </filter>
-            <filter id="pgLaserGlow" x="-50%" y="-10%" width="200%" height="120%">
-              <feGaussianBlur stdDeviation="2.6" result="blur" />
-              <feMerge>
-                <feMergeNode in="blur" />
-                <feMergeNode in="SourceGraphic" />
-              </feMerge>
-            </filter>
           </defs>
 
           <g stroke="rgba(124, 138, 255, 0.36)" strokeWidth="1.5" strokeDasharray="3.5 3.5" strokeLinecap="round">
@@ -783,7 +808,7 @@ export default function EmailOtpVerification({
             ))}
           </g>
 
-          <g filter="url(#pgLaserGlow)">
+          <g>
             {SLOT_X.map((x, idx) => (
               <rect
                 key={x}
@@ -801,10 +826,10 @@ export default function EmailOtpVerification({
             ))}
           </g>
 
-          <g filter="url(#pgKeyShadow)">
+          <g>
             <path
               ref={keyBladePathRef}
-              d={buildKeyBladePath([0, 0, 0, 0, 0, 0])}
+              d={INITIAL_KEY_BLADE_PATH}
               fill="url(#pgBrassBlade)"
               stroke="#5C3D1E"
               strokeWidth="1.2"
