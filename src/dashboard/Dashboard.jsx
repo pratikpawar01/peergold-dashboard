@@ -834,8 +834,6 @@ export default function Dashboard({ user, onLogout }) {
   const [pinWalletHistorySort, setPinWalletHistorySort] = useState("desc");
   const [phBatchQuantity, setPhBatchQuantity] = useState(1);
   const [phRequestsToday, setPhRequestsToday] = useState(0);
-  const [phRequestsRemaining, setPhRequestsRemaining] = useState(10);
-  const [dailyPhLimit, setDailyPhLimit] = useState(10);
   const [pinPrice, setPinPrice] = useState(5);
   const [ghDueHours, setGhDueHours] = useState(24);
   const [availablePinCount, setAvailablePinCount] = useState(0);
@@ -1428,9 +1426,7 @@ export default function Dashboard({ user, onLogout }) {
       setWorkingGhHistory(Array.isArray(data.workingIncomeGhHistory) ? data.workingIncomeGhHistory : []);
       setTotalProfitUsdt(Number(data.totalProfitUsdt || 0));
       setPhRequestsToday(Number(data.phRequestsToday ?? data.pinCountToday ?? 0));
-      setDailyPhLimit(Number(data.dailyPhLimit || 10));
       setPinPrice(Number(data.pinPrice || 5));
-      setPhRequestsRemaining(Number(data.phRequestsRemaining ?? Math.max(0, Number(data.dailyPhLimit || 10) - Number(data.phRequestsToday ?? data.pinCountToday ?? 0))));
       setAvailablePinCount(Number(data.availablePinCount ?? (data.pins || []).filter((row) => row.status === "AVAILABLE").length));
       if (!appendHistory && historyPage === 1) activityLoadedAtRef.current = Date.now();
     };
@@ -1483,12 +1479,9 @@ export default function Dashboard({ user, onLogout }) {
       try {
         const data = await apiRequest("/member/platform-settings");
         if (!active) return;
-        const nextLimit = Number(data.dailyPhLimit || 10);
         const nextUsed = Number(data.phRequestsToday || 0);
         setPinPrice(Number(data.pinPrice || 5));
-        setDailyPhLimit(nextLimit);
         setPhRequestsToday(nextUsed);
-        setPhRequestsRemaining(Number(data.phRequestsRemaining ?? Math.max(0, nextLimit - nextUsed)));
         if (Array.isArray(data.ghActivity)) setGhActivity(data.ghActivity);
         if (Number.isFinite(Number(data.ghDueHours))) setGhDueHours(Number(data.ghDueHours));
         settingsLoadedAtRef.current = Date.now();
@@ -1841,10 +1834,6 @@ export default function Dashboard({ user, onLogout }) {
       setPhMessage("All PH requests for your current daily commitment have already been submitted.");
       return;
     }
-    if (quantity > phRequestsRemaining) {
-      setPhMessage(`You can submit ${phRequestsRemaining} more PH request(s) before 12:00 AM IST.`);
-      return;
-    }
     if (quantity > availablePinCount) {
       setPhPinWarning(`You don't have enough PINs to request ${quantity} PH. Available: ${availablePinCount} PIN${availablePinCount === 1 ? "" : "s"}, required: ${quantity} PIN${quantity === 1 ? "" : "s"}.`);
       return;
@@ -1871,9 +1860,6 @@ export default function Dashboard({ user, onLogout }) {
         setAvailablePinCount((prev) => Math.max(0, prev - requestedCount));
       }
       setPhRequestsToday(Number(result.phRequestsToday ?? phRequestsToday + requestedCount));
-      if (Number.isFinite(Number(result.phRequestsRemaining))) {
-        setPhRequestsRemaining(Number(result.phRequestsRemaining));
-      }
       setPhStreakData((prev) => ({
         ...prev,
         todayPhAlreadyRequested: true,
@@ -3904,7 +3890,7 @@ export default function Dashboard({ user, onLogout }) {
                   <div>
                     <p className="pg-eyebrow">SPECIAL PH CENTRE</p>
                     <h2 className="pg-rn-h2">PH Activity</h2>
-                    <p className="pg-subheading">Use available PINs to submit PH requests. Maximum {dailyPhLimit} PH requests per IST day.</p>
+                    <p className="pg-subheading">Use available PINs to submit PH requests based on your daily commitment.</p>
                   </div>
                 </div>
                 <span className="pg-demo-tag">{phRequests.length} TOTAL REQUESTS</span>
@@ -3924,7 +3910,7 @@ export default function Dashboard({ user, onLogout }) {
                     </div>
                     <div className="inset-panel">
                       <p className="pg-eyebrow">PH requests today</p>
-                      <div className="mono" style={{ fontSize: "1.3rem", fontWeight: 800, color: "#FFBA2B" }}>{phRequestsToday}/{dailyPhLimit}</div>
+                      <div className="mono" style={{ fontSize: "1.3rem", fontWeight: 800, color: "#FFBA2B" }}>{phRequestsToday}</div>
                     </div>
                     <div className="inset-panel">
                       <p className="pg-eyebrow">Approved</p>
@@ -3960,7 +3946,6 @@ export default function Dashboard({ user, onLogout }) {
                         || isTodayStreakDone
                         || !phStreakData.streak
                         || remainingReqCount < 1
-                        || phRequestsRemaining < remainingReqCount
                       ));
                       const reqLabel = phBatchBusy
                         ? "Submitting…"

@@ -192,7 +192,7 @@ const getPlatformSettings = async (db=pool) => {
   const r=await db.query("SELECT value FROM app_settings WHERE key='platform_settings'");
   const v=r.rows[0]?.value||{};
   const days=Array.isArray(v.ghInstallmentDays)&&v.ghInstallmentDays.length===2?v.ghInstallmentDays.map(Number):[8,16];
-  const parsed = {pinPrice:Number(v.pinPrice??5),dailyPhLimit:Math.max(1,Math.min(1000,Math.floor(Number(v.dailyPhLimit??10)))),ghInstallmentDays:days,ghDueHours:Math.max(1,Math.min(168,Math.floor(Number(v.ghDueHours??24))))};
+  const parsed = {pinPrice:Number(v.pinPrice??5),ghInstallmentDays:days,ghDueHours:Math.max(1,Math.min(168,Math.floor(Number(v.ghDueHours??24))))};
   if (isDefaultPool) {
     _platformSettingsCache = parsed;
     _platformSettingsCacheAt = Date.now();
@@ -723,7 +723,6 @@ router.get('/platform-settings', async (req,res,next) => {
       success: true,
       ...settings,
       phRequestsToday,
-      phRequestsRemaining: Math.max(0, settings.dailyPhLimit - phRequestsToday),
       ghInstallmentDays: settings.ghInstallmentDays,
       ghDueHours: settings.ghDueHours
     });
@@ -1544,8 +1543,7 @@ router.get('/activity', async (req, res, next) => {
       pinWalletSummary:pinWalletSummary.rows[0]||{available:0,purchased:0,transferred:0,used_burned:0},
       historyPagination:{page:historyPage,pageSize:historyPageSize,sort:historySort.toLowerCase(),purchaseHasMore:purchaseHistory.rows.length===historyPageSize,transferHasMore:pinTransfers.rows.length===historyPageSize,pinUseHasMore:pinUseHistory.rows.length===historyPageSize,phHasMore:phHistory.rows.length===historyPageSize},
       phRequestsToday:counts.rows[0].today,
-      phRequestsRemaining:Math.max(0,platformSettings.dailyPhLimit-counts.rows[0].today),
-      dailyPhLimit:platformSettings.dailyPhLimit,pinPrice:platformSettings.pinPrice,
+      pinPrice:platformSettings.pinPrice,
       availablePinCount:availablePins.rows[0].available,
       totalProfitUsdt:Number(totalProfit.rows[0]?.total_profit||0),
       pinCountToday:counts.rows[0].today,
@@ -2034,7 +2032,6 @@ router.post('/ph-requests/request-batch', async (req,res,next)=>{
   try{
     await client.query('BEGIN');
     const platformSettings=await getPlatformSettings(client);
-    if(quantity>platformSettings.dailyPhLimit) throw fail(`The current system-wide daily PH limit is ${platformSettings.dailyPhLimit}.`,400);
     const member=await client.query("SELECT id,status FROM members WHERE id=$1::uuid FOR UPDATE",[req.auth.sub]);
     if(!member.rowCount||member.rows[0].status!=='active') throw fail('Active member account required.',403);
     const streakState=await client.query(`SELECT streak_active,overall_successful_streak_count,last_successful_cycle_date FROM ph_streak_member_state WHERE member_id=$1::uuid FOR UPDATE`,[req.auth.sub]);
@@ -2145,8 +2142,6 @@ router.post('/ph-requests/request-batch', async (req,res,next)=>{
     const used=await client.query(`SELECT COUNT(*)::int AS total FROM ph_requests
       WHERE member_id=$1::uuid AND metadata->>'memberSubmitted'='true'
         AND (created_at AT TIME ZONE 'Asia/Kolkata')::date=(NOW() AT TIME ZONE 'Asia/Kolkata')::date`,[req.auth.sub]);
-    const remainingDaily=Math.max(0,platformSettings.dailyPhLimit-Number(used.rows[0].total||0));
-    if(quantity>remainingDaily) throw fail(`Daily PH request limit reached. You can submit ${remainingDaily} more PH request(s) before 12:00 AM IST.`,409);
 
     const available=await client.query(`SELECT pp.id AS pin_id,pr.id AS ph_id
       FROM pin_purchases pp
@@ -2229,7 +2224,6 @@ router.post('/ph-requests/request-batch', async (req,res,next)=>{
     res.status(201).json({success:true,cycleId,requests,requested:requests.length,streakReinstatementPending,
       availablePinCount:Number(remainingPins.rows[0]?.available||0),
       phRequestsToday:Number(used.rows[0].total||0)+requests.length,
-      phRequestsRemaining:Math.max(0,platformSettings.dailyPhLimit-Number(used.rows[0].total||0)-requests.length),
       remainingPhToRequest:0,
       message:`${requests.length} remaining PH request(s) submitted and released to Link Swap assignment.`});
   }catch(error){try{await client.query('ROLLBACK')}catch(_){} next(error);}

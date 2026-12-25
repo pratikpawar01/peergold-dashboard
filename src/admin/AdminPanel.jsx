@@ -373,7 +373,7 @@ function PinWalletManagementWorkspace() {
 }
 
 function PlatformSettingsWorkspace() {
-  const defaults={pinPrice:5,dailyPhLimit:10,ghInstallmentDays:[8,16],ghDueHours:24};
+  const defaults={pinPrice:5,ghInstallmentDays:[8,16],ghDueHours:24};
   const [settings,setSettings]=useState(defaults),[busy,setBusy]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState("");
   async function load(){setBusy(true);setError("");try{const r=await fetch(`${API}/admin/platform-settings`,{headers:adminHeaders()});const d=await r.json();if(!r.ok||!d.success)throw new Error(d.message||"Unable to load platform settings.");setSettings({...defaults,...d.settings,ghInstallmentDays:d.settings?.ghInstallmentDays||defaults.ghInstallmentDays});}catch(e){setError(e.message||"Unable to load platform settings.");}finally{setBusy(false);}}
   useEffect(()=>{load();},[]);
@@ -383,7 +383,6 @@ function PlatformSettingsWorkspace() {
     {error&&<div className="pg-admin-alert">{error}</div>}{notice&&<div className="pg-admin-success">{notice}</div>}
     <form className="pg-platform-settings-grid pg-bl-sub" onSubmit={save}>
       <label>PIN purchase value (USDT)<input type="number" min="0.000001" max="100000" step="0.000001" required value={settings.pinPrice} onChange={e=>setSettings(old=>({...old,pinPrice:e.target.value}))}/><small>Applied to new simulator PIN purchase orders.</small></label>
-      <label>Daily PH request limit<input type="number" min="1" max="1000" step="1" required value={settings.dailyPhLimit} onChange={e=>setSettings(old=>({...old,dailyPhLimit:e.target.value}))}/><small>Maximum member PH requests per IST day.</small></label>
       <label>First PH-user GH installment (days)<input type="number" min="1" max="365" step="1" required value={settings.ghInstallmentDays[0]} onChange={e=>setDay(0,e.target.value)}/><small>First GH eligibility after PH payment.</small></label>
       <label>Second PH-user GH installment (days)<input type="number" min="1" max="365" step="1" required value={settings.ghInstallmentDays[1]} onChange={e=>setDay(1,e.target.value)}/><small>Second GH eligibility after PH payment; must be later than the first.</small></label>
       <label>GH action window (hours)<input type="number" min="1" max="720" step="1" required value={settings.ghDueHours} onChange={e=>setSettings(old=>({...old,ghDueHours:e.target.value}))}/><small>Time window after GH becomes eligible.</small></label>
