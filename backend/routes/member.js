@@ -297,9 +297,14 @@ router.get('/ph-streak', async (req,res,next) => {
         groups.rows=[]; groups.rowCount=0;
       }
     }
+    // Prioritize any unresolved RESTORATION cycle so the UI always matches the
+    // exact row that POST /ph-streak/commit and POST /ph-requests/request-batch lock on.
     const current = await pool.query(`SELECT id,cycle_date,commitment_total,completed_quantity,status,restoration_deadline_at,restore_available_at,restore_expires_at,restored_at,break_stage,break_total_ph,break_total_ph_value,
         post_completion_upgrade_pending,post_completion_upgrade_streak_before,post_completion_upgrade_requested_at,post_completion_upgrade_grace_deadline_at
-      FROM ph_streak_daily_cycles WHERE member_id=$1 ORDER BY cycle_date DESC LIMIT 1`,[req.auth.sub]);
+      FROM ph_streak_daily_cycles
+      WHERE member_id=$1
+      ORDER BY (status='RESTORATION' AND restored_at IS NULL) DESC, cycle_date DESC
+      LIMIT 1`,[req.auth.sub]);
     const memberState=await pool.query(`SELECT overall_successful_streak_count,restoration_attempts,streak_active,last_break_stage FROM ph_streak_member_state WHERE member_id=$1`,[req.auth.sub]);
     // One PH-centric history row per submitted request. Status changes from
     // REQUESTED to COMPLETED only after the verified 20 USDT payment is recorded.
