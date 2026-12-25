@@ -2107,10 +2107,8 @@ export default function Dashboard({ user, onLogout }) {
       if (decimals !== 6) throw new Error(`MockUSDT returned ${decimals} decimals; PEERGOLD requires 6. No PH payment was sent.`);
       if (balance < totalUnits) throw new Error(`Your wallet needs ${(Number(totalUnits) / 1_000_000).toFixed(2)} mUSDT for this batch.`);
       if (allowance < totalUnits) {
-        // Approve up to 1,000 mUSDT to the member's OWN verified smart account so repeat PH sends skip re-approval.
-        const approveUnits = totalUnits > 1_000_000_000n ? totalUnits : 1_000_000_000n;
-        setPhMessage(`Approve ${(Number(approveUnits) / 1_000_000).toFixed(2)} mUSDT for your verified individual PEERGOLD account…`);
-        const approvalHash = await walletClient.writeContract({ account: connectedWalletAddress, address: PEERGOLD_TOKEN_ADDRESS, abi: TOKEN_ABI, functionName: "approve", args: [activeAccountAddress, approveUnits] });
+        setPhMessage(`Approve ${(Number(totalUnits) / 1_000_000).toFixed(2)} mUSDT for your verified individual PEERGOLD account…`);
+        const approvalHash = await walletClient.writeContract({ account: connectedWalletAddress, address: PEERGOLD_TOKEN_ADDRESS, abi: TOKEN_ABI, functionName: "approve", args: [activeAccountAddress, totalUnits] });
         const approvalReceipt = await peergoldReadClient.waitForTransactionReceipt({ hash: approvalHash });
         if (approvalReceipt.status !== "success") throw new Error("MockUSDT approval transaction reverted. No PH batch was sent.");
         approvalConfirmed = true;
@@ -2255,14 +2253,13 @@ export default function Dashboard({ user, onLogout }) {
       ]);
       if (balance < 20_000_000n) throw new Error("Your wallet needs at least 20 mUSDT. Ask the testnet administrator to mint MockUSDT to this test wallet.");
       if (allowance < 20_000_000n) {
-        // Approve 1,000 mUSDT to the member's OWN verified smart account so repeat PH sends skip re-approval.
-        setPhMessage("Please approve 1,000 mUSDT for your individual PEERGOLD account in your wallet…");
+        setPhMessage("Please approve 20 mUSDT for your individual PEERGOLD account in your wallet…");
         const approvalHash = await walletClient.writeContract({
           account: connectedWalletAddress,
           address: PEERGOLD_TOKEN_ADDRESS,
           abi: TOKEN_ABI,
           functionName: "approve",
-          args: [activeAccountAddress, 1_000_000_000n]
+          args: [activeAccountAddress, 20_000_000n]
         });
         const approvalReceipt = await peergoldReadClient.waitForTransactionReceipt({ hash: approvalHash });
         if (approvalReceipt.status !== "success") throw new Error("MockUSDT approval transaction reverted.");
