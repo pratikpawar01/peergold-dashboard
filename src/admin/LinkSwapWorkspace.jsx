@@ -666,9 +666,37 @@ export default function LinkSwapWorkspace() {
       </div>
 
       <details className="pg-ls-wallet-intel" open={reconciliationQueue.length > 0}>
-        <summary>
-          <span>Payment Reconciliation Queue</span>
-          <small>{reconciliationQueue.length} submitted transaction(s) awaiting backend confirmation</small>
+        <summary style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+          <span>
+            <span>Payment Reconciliation Queue</span>{" "}
+            <small>{reconciliationQueue.length} submitted transaction(s) awaiting backend confirmation</small>
+          </span>
+          {reconciliationQueue.length > 0 && (
+            <button
+              type="button"
+              className="pg-ls-primary"
+              disabled={busy}
+              onClick={async (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setBusy(true);
+                setError("");
+                setNotice("");
+                try {
+                  const res = await request("/admin/link-swap/reconcile", { method: "POST", body: JSON.stringify({ limit: 30 }) });
+                  const errNote = res.errors?.length ? ` · ${res.errors.length} error(s): ${res.errors[0].error}` : "";
+                  setNotice(`Reconciled: ${res.completed || 0} completed · ${res.reverted || 0} reverted (released) · ${res.stillPending || 0} still confirming${errNote}`);
+                  await load();
+                } catch (err) {
+                  setError(err.message || "Reconciliation failed.");
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              {busy ? "Verifying…" : "Verify & Reconcile All"}
+            </button>
+          )}
         </summary>
         <div className="pg-ls-wallet-intel-table">
           <table>

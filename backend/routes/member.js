@@ -997,6 +997,19 @@ router.get('/activity', async (req, res, next) => {
         console.error('[member/activity] sweepExpiredLinks failed:', sweepError?.message || sweepError);
       }
     }
+    // Self-heal any PH that already has a submitted on-chain txHash but didn't finish confirming.
+    const needsReconcile = await pool.query(
+      `SELECT EXISTS(SELECT 1 FROM ph_requests WHERE member_id=$1::uuid AND payment_tx_hash IS NOT NULL AND payment_sent_at IS NULL) AS due`,
+      [memberId]
+    );
+    if (needsReconcile.rows[0]?.due) {
+      try {
+        const { reconcilePendingPhTransactions } = require('../services/phReconciliation');
+        await reconcilePendingPhTransactions({ memberId, limit: 5, actor: 'member-activity-auto-reconcile' });
+      } catch (recError) {
+        console.error('[member/activity] auto-reconcile failed:', recError?.message || recError);
+      }
+    }
     // Legacy PH-linked Day 8 / Day 16 records remain historical; new PH streaks
     // create one 12–24h GH entitlement after the full committed PH count is verified.
     // Release this member's scheduled PH-user entitlements when their own due time arrives.

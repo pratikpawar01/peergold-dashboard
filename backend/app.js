@@ -77,10 +77,12 @@ app.get("/api/cron/link-swap-expiry", async (req, res) => {
   try {
     const linkSwap = require("./services/linkSwap");
     const linkAssignment = require("./services/linkAssignment");
+    const { reconcilePendingPhTransactions } = require("./services/phReconciliation");
+    const reconciliation = await reconcilePendingPhTransactions({ limit: 25, actor: "vercel-cron" }).catch((err) => ({ error: err.message }));
     const upgradeExpiry = await require("./services/phStreakUpgradeExpiry").expireUnrequestedPostCompletionUpgrades({ limit: 500 });
     const expiry = await linkSwap.sweepExpiredLinks({ limit: 500, adminEmail: "vercel-cron" });
     const assignment = expiry.automaticAssignment || await linkAssignment.processAutomaticAssignments({ limit: 100, actor: "vercel-cron" });
-    res.json({ success: true, upgradeExpiry, expiry, assignment });
+    res.json({ success: true, reconciliation, upgradeExpiry, expiry, assignment });
   } catch (error) {
     console.error("Scheduled link expiry failed:", error.message);
     res.status(500).json({ success: false, message: "Scheduled link expiry failed." });

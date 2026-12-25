@@ -519,6 +519,16 @@ router.post('/link-swap/expiry-sweep', requireDepartment('link_swap'), async (re
     res.json(result);
   } catch (error) { next(error); }
 });
+router.post('/link-swap/reconcile', requireDepartment('link_swap'), async (req, res, next) => {
+  try {
+    const { reconcilePendingPhTransactions } = require('../services/phReconciliation');
+    const result = await reconcilePendingPhTransactions({ limit: req.body?.limit || 30, actor: req.auth.email });
+    if (result.completed > 0) {
+      await require('../services/telegram/notificationService').flushQueueSafely({ limit: 20, timeoutMs: 3500 }).catch(() => {});
+    }
+    res.json({ success: true, ...result });
+  } catch (error) { next(error); }
+});
 router.get('/platform-settings', requireDepartment('system_settings'), async(_req,res,next)=>{
   try {
     const r=await pool.query("SELECT value FROM app_settings WHERE key='platform_settings'");
