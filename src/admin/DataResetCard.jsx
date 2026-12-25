@@ -48,6 +48,7 @@ export default function DataResetCard() {
   const [unlockExpiresAt, setUnlockExpiresAt] = useState(0);
   const [nowMs, setNowMs] = useState(Date.now());
   const [scope, setScope] = useState("TRANSACTIONS");
+  const [includeSystemRecords, setIncludeSystemRecords] = useState(true);
   const [confirmation, setConfirmation] = useState("");
   const [useBackup, setUseBackup] = useState(false);
   const [totpCode, setTotpCode] = useState("");
@@ -187,7 +188,8 @@ export default function DataResetCard() {
           scope,
           confirmation,
           totpCode: useBackup ? "" : totpCode,
-          backupCode: useBackup ? backupCode : ""
+          backupCode: useBackup ? backupCode : "",
+          includeSystemRecords: scope === "USERS_KEEP_ROOT" ? includeSystemRecords : false
         })
       });
       const d = await r.json().catch(() => ({}));
@@ -262,7 +264,10 @@ export default function DataResetCard() {
             ["GH Requests", status.counts.ghRequests],
             ["Active Links", status.counts.helpLinks],
             ["PIN Purchases", status.counts.pinPurchases],
-            ["Income Ledger", status.counts.incomeRecords]
+            ["Income Ledger", status.counts.incomeRecords],
+            ["System IDs", status.counts.systemWallets],
+            ["System PINs", status.counts.systemPins],
+            ["Telegram Chats", status.counts.telegramChats]
           ].map(([label, val]) => (
             <div key={label} style={{ padding: "10px 12px", borderRadius: 10, background: "rgba(10, 14, 34, 0.65)", border: "1px solid rgba(148, 163, 210, 0.16)" }}>
               <small style={{ color: "#9ba6c0", fontSize: 10, display: "block" }}>{label}</small>
@@ -453,6 +458,30 @@ export default function DataResetCard() {
               </label>
             ))}
           </div>
+
+          {scope === "USERS_KEEP_ROOT" && (
+            <label
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 9,
+                padding: "10px 12px",
+                borderRadius: 10,
+                background: "rgba(255, 186, 43, 0.08)",
+                border: "1px solid rgba(255, 186, 43, 0.42)",
+                cursor: "pointer"
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={includeSystemRecords}
+                onChange={e => setIncludeSystemRecords(e.target.checked)}
+              />
+              <span style={{ fontSize: 12, color: "#ffe08a" }}>
+                <b>Complete Fresh Reset:</b> also wipe System ID wallets (<code>system_wallet_profiles</code>), System PIN inventory (<code>system_pins</code>), and Telegram chat history (<code>telegram_chats</code> / <code>telegram_webhook_updates</code>). Only the root <b>ADMIN</b> ID, admin logins &amp; 2FA settings remain.
+              </span>
+            </label>
+          )}
 
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 12 }}>
             <label style={{ display: "grid", gap: 5 }}>

@@ -61,6 +61,13 @@ const USER_CHILD_TABLES = [
   "auth_captcha_challenges"
 ];
 
+const SYSTEM_RESET_TABLES = [
+  "system_pins",
+  "system_wallet_profiles",
+  "telegram_webhook_updates",
+  "telegram_chats"
+];
+
 const VALID_SCOPES = new Set(["TRANSACTIONS", "PINS", "USERS_KEEP_ROOT"]);
 
 function isResetEnabled() {
@@ -129,7 +136,7 @@ async function deleteTableIfExists(client, tableName) {
 
 async function getStatus() {
   const enabled = isResetEnabled();
-  const [totpCfg, meta, membersTotal, nonRootMembers, phCount, ghCount, linksCount, pinPurchasesCount, incomeCount, supportCount] =
+  const [totpCfg, meta, membersTotal, nonRootMembers, phCount, ghCount, linksCount, pinPurchasesCount, incomeCount, supportCount, systemWalletsCount, systemPinsCount, telegramChatsCount] =
     await Promise.all([
       readSetting(pool, TOTP_SETTINGS_KEY),
       readSetting(pool, META_SETTINGS_KEY),
@@ -140,7 +147,10 @@ async function getStatus() {
       safeCount(pool, "help_links"),
       safeCount(pool, "pin_purchases"),
       safeCount(pool, "member_income_ledger"),
-      safeCount(pool, "support_tickets")
+      safeCount(pool, "support_tickets"),
+      safeCount(pool, "system_wallet_profiles"),
+      safeCount(pool, "system_pins"),
+      safeCount(pool, "telegram_chats")
     ]);
 
   return {
@@ -160,7 +170,10 @@ async function getStatus() {
       helpLinks: linksCount,
       pinPurchases: pinPurchasesCount,
       incomeRecords: incomeCount,
-      supportTickets: supportCount
+      supportTickets: supportCount,
+      systemWallets: systemWalletsCount,
+      systemPins: systemPinsCount,
+      telegramChats: telegramChatsCount
     }
   };
 }
@@ -265,7 +278,7 @@ async function verifySecondFactor(client, cfg, { totpCode, backupCode }) {
   return { method: "GOOGLE_AUTH_TOTP", backupCodesRemaining: Array.isArray(cfg.backupHashes) ? cfg.backupHashes.length : 0 };
 }
 
-async function executeDataReset({ auth, unlockToken, scope, confirmation, totpCode, backupCode }) {
+async function executeDataReset({ auth, unlockToken, scope, confirmation, totpCode, backupCode, includeSystemRecords = false }) {
   assertResetEnabled();
   const normalizedScope = String(scope || "").trim().toUpperCase();
   if (!VALID_SCOPES.has(normalizedScope)) {
@@ -330,13 +343,15 @@ async function executeDataReset({ auth, unlockToken, scope, confirmation, totpCo
     } else if (normalizedScope === "USERS_KEEP_ROOT") {
       await clearList(TRANSACTION_TABLES);
       await clearList(PIN_TABLES);
-      if (await tableExists(client, "system_pins")) {
+      await clearList(USER_CHILD_TABLES);
+      if (includeSystemRecords) {
+        await clearList(SYSTEM_RESET_TABLES);
+      } else if (await tableExists(client, "system_pins")) {
         const r = await client.query(
           "UPDATE system_pins SET status='AVAILABLE', assigned_member_id=NULL, assigned_at=NULL WHERE status <> 'AVAILABLE'"
         );
         if (r.rowCount) deleted.system_pins_released = r.rowCount;
       }
-      await clearList(USER_CHILD_TABLES);
       if (await tableExists(client, "members")) {
         const mDel = await client.query(
           `DELETE FROM members m
@@ -366,7 +381,7 @@ async function executeDataReset({ auth, unlockToken, scope, confirmation, totpCo
       [
         String(auth.email || "admin"),
         normalizedScope,
-        JSON.stringify({ scope: normalizedScope, totalDeleted, deleted, method: secondFactor.method })
+        JSON.stringify({ scope: normalizedScope, includeSystemRecords: Boolean(includeSystemRecords && normalizedScope === "USERS_KEEP_ROOT"), totalDeleted, deleted, method: secondFactor.method })
       ]
     );
 
