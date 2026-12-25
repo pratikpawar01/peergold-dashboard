@@ -160,8 +160,7 @@ async function getQueues({ phLimit = 50, ghLimit = 50 } = {}) {
 async function interceptLink({ phId, ghId, amount, adminEmail, reason = '', extendHours: hours }) {
   phId = requiredId(phId, 'PH request'); ghId = requiredId(ghId, 'GH request');
   const matchAmount = amountString(amount); const timer = extendHours(hours);
-  const cleanReason = String(reason || '').trim().slice(0,500);
-  if (!cleanReason) throw Object.assign(new Error('A reason is required for manual link assignment.'), { status: 400 });
+  const cleanReason = String(reason || '').trim().slice(0,500) || 'Manual link assignment';
   if (phId === ghId) throw Object.assign(new Error('PH and GH request IDs must be different.'), { status: 400 });
   const out = await withTransaction(async (client) => {
     const phResult = await client.query('SELECT * FROM ph_requests WHERE id=$1 FOR UPDATE', [phId]);
@@ -657,8 +656,7 @@ async function assignBatch({ phIds, ghIds, adminEmail, reason = '' }) {
   if ((!splitSinglePh && !legacyBatch) || phIds.length > 100 || ghIds.length > 100) {
     throw Object.assign(new Error('Select equal PH/GH counts for normal batch assignment, or select exactly 1 PH and 2 GH requests to split a 20 USDT PH into two 10 USDT links.'), { status: 400 });
   }
-  const cleanReason = String(reason || '').trim().slice(0,500);
-  if (!cleanReason) throw Object.assign(new Error('A reason is required for manual link assignment.'), { status: 400 });
+  const cleanReason = String(reason || '').trim().slice(0,500) || 'Manual link assignment';
   const uniquePh = [...new Set(phIds.map(v => requiredId(v, 'PH request')) )];
   const uniqueGh = [...new Set(ghIds.map(v => requiredId(v, 'GH request')) )];
   if (uniquePh.length !== phIds.length || uniqueGh.length !== ghIds.length) throw Object.assign(new Error('Duplicate selections are not allowed.'), { status: 400 });

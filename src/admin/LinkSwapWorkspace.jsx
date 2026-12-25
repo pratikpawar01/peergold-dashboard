@@ -330,16 +330,13 @@ export default function LinkSwapWorkspace() {
   }
 
   async function assignSelected() {
-    const reason = window.prompt("Reason for this manual PH/GH assignment:");
-    if (reason === null) return;
-    if (!reason.trim()) { setError("A reason is required for manual link assignment."); return; }
     setBusy(true);
     setError("");
     setNotice("");
     try {
       const result = await request("/admin/link-swap/assign-batch", {
         method: "POST",
-        body: JSON.stringify({ phIds: selectedPh, ghIds: selectedGh, reason: reason.trim() })
+        body: JSON.stringify({ phIds: selectedPh, ghIds: selectedGh, reason: "Manual link assignment" })
       });
       setNotice(result.message || "Selected PH and GH users linked.");
       setSelectedPh([]);
