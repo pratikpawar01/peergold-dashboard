@@ -410,6 +410,29 @@ const isExplicitWalletRejection = (error) => {
       /user rejected|user denied|rejected the request|request rejected/i.test(message);
   });
 };
+const describeWalletRpcError = (error) => {
+  if (isExplicitWalletRejection(error)) return "Transaction was cancelled in your wallet.";
+  const candidates = [
+    error?.cause?.shortMessage,
+    error?.cause?.reason,
+    error?.details,
+    error?.cause?.details,
+    error?.shortMessage,
+    error?.message
+  ].filter((v) => typeof v === "string" && v.trim());
+  const specific = candidates.find((msg) => !/^an unknown rpc error occurred\.?$/i.test(msg.trim()));
+  const raw = specific || candidates[0] || "Wallet RPC request failed. Please try again.";
+  if (/insufficient funds/i.test(raw)) {
+    return "Your wallet does not have enough tBNB to cover BNB Testnet gas fees. Add a small amount of tBNB and try again.";
+  }
+  if (/allowance|transfer amount exceeds/i.test(raw)) {
+    return "Your mUSDT allowance is still syncing in your wallet. Wait a few seconds and tap Send again.";
+  }
+  if (/unknown rpc error/i.test(raw)) {
+    return "Your wallet's BNB Testnet RPC dropped the request (common right after approval). Wait 3 seconds and tap Send again, or check that you have a small amount of tBNB for gas.";
+  }
+  return raw;
+};
 const formatDateTimeNoTz = (value) => {
   if (!value) return "—";
   const d = new Date(value);
@@ -2114,15 +2137,17 @@ export default function Dashboard({ user, onLogout }) {
       if (!activeAccountAddress || !sameAddress(activeAccountAddress, mappedAccount)) {
         throw new Error(`Individual account mismatch: backend ${activeAccountAddress || "not linked"}; Factory ${mappedAccount || "not mapped"}. Refresh wallet/account linkage before sending PH.`);
       }
-      const [accountOwner, accountToken, decimalsRaw, balance, allowance] = await Promise.all([
+      const [accountOwner, accountToken, decimalsRaw, balance, allowance, gasBalance] = await Promise.all([
         peergoldReadClient.readContract({ address: activeAccountAddress, abi: USER_ACCOUNT_ABI, functionName: "owner" }),
         peergoldReadClient.readContract({ address: activeAccountAddress, abi: USER_ACCOUNT_ABI, functionName: "token" }),
         peergoldReadClient.readContract({ address: PEERGOLD_TOKEN_ADDRESS, abi: TOKEN_ABI, functionName: "decimals" }),
         peergoldReadClient.readContract({ address: PEERGOLD_TOKEN_ADDRESS, abi: TOKEN_ABI, functionName: "balanceOf", args: [connectedWalletAddress] }),
-        peergoldReadClient.readContract({ address: PEERGOLD_TOKEN_ADDRESS, abi: TOKEN_ABI, functionName: "allowance", args: [connectedWalletAddress, activeAccountAddress] })
+        peergoldReadClient.readContract({ address: PEERGOLD_TOKEN_ADDRESS, abi: TOKEN_ABI, functionName: "allowance", args: [connectedWalletAddress, activeAccountAddress] }),
+        peergoldReadClient.getBalance({ address: connectedWalletAddress }).catch(() => null)
       ]);
       if (!sameAddress(accountOwner, connectedWalletAddress)) throw new Error(`Individual account owner mismatch: on-chain owner ${accountOwner} is not the connected wallet. No approval or PH payment was sent.`);
       if (!sameAddress(accountToken, PEERGOLD_TOKEN_ADDRESS)) throw new Error(`Individual account token mismatch: account uses ${accountToken}, not the configured MockUSDT ${PEERGOLD_TOKEN_ADDRESS}. No approval or PH payment was sent.`);
+      if (gasBalance === 0n) throw new Error("Your wallet has 0 tBNB for gas fees on BNB Testnet. Add a small amount of tBNB and try again.");
       setSmartAccountAddress(activeAccountAddress);
 
       const totalUnits = BigInt(phRequestIds.length) * 20_000_000n;
@@ -2158,15 +2183,34 @@ export default function Dashboard({ user, onLogout }) {
       const recipients = instructions.flatMap((item) => [item.recipientA, item.recipientB]);
       const deadlines = instructions.map((item) => BigInt(item.deadline));
       const signatures = instructions.map((item) => item.signature);
+      if (approvalConfirmed) {
+        // Brief pause so mobile wallets' own RPC nodes sync the new mUSDT allowance before simulation.
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+      }
       setPhVerifyStep(2);
       setPhMessage(`Confirm transfer in your connected wallet: ${prepared.phCount} PH · ${(Number(totalUnits) / 1_000_000).toFixed(2)} USDT`);
-      submittedTxHash = await walletClient.writeContract({
+      const batchWriteParams = {
         account: connectedWalletAddress,
         address: activeAccountAddress,
         abi: USER_ACCOUNT_ABI,
         functionName: "executeBatchPH",
         args: [contractIds, recipients, deadlines, signatures]
-      });
+      };
+      try {
+        const estimatedGas = await peergoldReadClient.estimateContractGas(batchWriteParams);
+        batchWriteParams.gas = (estimatedGas * 12n) / 10n;
+      } catch {
+        // Let wallet estimate if read RPC estimation fails (e.g. still syncing allowance).
+      }
+      try {
+        submittedTxHash = await walletClient.writeContract(batchWriteParams);
+      } catch (writeErr) {
+        if (isExplicitWalletRejection(writeErr) || !/unknown rpc error/i.test(String(writeErr?.shortMessage || writeErr?.message || ""))) {
+          throw writeErr;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        submittedTxHash = await walletClient.writeContract(batchWriteParams);
+      }
       const pending = { mode: "batch", batchId: prepared.batchId, phRequestIds, txHash: submittedTxHash, amount: Number(prepared.totalAmount), requestCount: Number(prepared.phCount) };
       setPendingPhBatchConfirmation(pending);
       setPhVerifyStep(3);
@@ -2197,9 +2241,9 @@ export default function Dashboard({ user, onLogout }) {
       await verifyPendingPhBatchPayment(pending, { skipSubmit: batchSubmittedOk, skipReceiptCheck: true });
     } catch (error) {
       if (!submittedTxHash) setPhVerifyStep(0);
-      const message = error.shortMessage || error.message || "PH batch transaction failed. Check your wallet and try again.";
+      const message = describeWalletRpcError(error);
       setPhMessage(approvalConfirmed && !submittedTxHash
-        ? `${message} Your confirmed transaction was only the mUSDT allowance approval; no PH payment transaction was sent.`
+        ? `${message} (Your confirmed transaction was only the mUSDT allowance approval; no PH payment was sent.)`
         : message);
     } finally {
       setSmartAccountBusy(false);
@@ -2275,6 +2319,7 @@ export default function Dashboard({ user, onLogout }) {
         })
       ]);
       if (balance < 20_000_000n) throw new Error("Your wallet needs at least 20 mUSDT. Ask the testnet administrator to mint MockUSDT to this test wallet.");
+      let singleApprovalConfirmed = false;
       if (allowance < 20_000_000n) {
         setPhMessage("Please approve 20 mUSDT for your individual PEERGOLD account in your wallet…");
         const approvalHash = await walletClient.writeContract({
@@ -2286,20 +2331,40 @@ export default function Dashboard({ user, onLogout }) {
         });
         const approvalReceipt = await peergoldReadClient.waitForTransactionReceipt({ hash: approvalHash });
         if (approvalReceipt.status !== "success") throw new Error("MockUSDT approval transaction reverted.");
+        singleApprovalConfirmed = true;
       }
       const prepared = await apiRequest(`/member/ph-requests/${encodeURIComponent(phSendRequest.id)}/prepare-payment`, {
         method: "POST",
         body: JSON.stringify({})
       });
+      if (singleApprovalConfirmed) {
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+      }
       setPhVerifyStep(2);
       setPhMessage("Confirm the 20 USDT PH transfer in your connected wallet…");
-      const txHash = await walletClient.writeContract({
+      const singleWriteParams = {
         account: connectedWalletAddress,
         address: activeAccountAddress,
         abi: USER_ACCOUNT_ABI,
         functionName: "executePH",
         args: [prepared.phRequestBytes32, prepared.recipientA, prepared.recipientB, BigInt(prepared.deadline), prepared.signature]
-      });
+      };
+      try {
+        const estimatedGas = await peergoldReadClient.estimateContractGas(singleWriteParams);
+        singleWriteParams.gas = (estimatedGas * 12n) / 10n;
+      } catch {
+        // Fallback to wallet estimate.
+      }
+      let txHash;
+      try {
+        txHash = await walletClient.writeContract(singleWriteParams);
+      } catch (writeErr) {
+        if (isExplicitWalletRejection(writeErr) || !/unknown rpc error/i.test(String(writeErr?.shortMessage || writeErr?.message || ""))) {
+          throw writeErr;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        txHash = await walletClient.writeContract(singleWriteParams);
+      }
       submittedSingleTxHash = txHash;
       setPendingPhConfirmation({ id: phSendRequest.id, txHash });
       setPhVerifyStep(3);
@@ -2325,7 +2390,7 @@ export default function Dashboard({ user, onLogout }) {
       await verifyPendingPhPayment({ id: phSendRequest.id, txHash }, { skipSubmit: submittedHashRecorded });
     } catch (error) {
       if (!submittedSingleTxHash) setPhVerifyStep(0);
-      setPhMessage(error.shortMessage || error.message || "PH transaction failed. Check your wallet and try again.");
+      setPhMessage(describeWalletRpcError(error));
     } finally {
       setSmartAccountBusy(false);
     }
@@ -2534,9 +2599,6 @@ export default function Dashboard({ user, onLogout }) {
       </div>
       <div className="pg-rn-stat-val">{value}</div>
       <small className="pg-rn-stat-note">{note}</small>
-      <svg width="100%" height="24" viewBox="0 0 140 26" preserveAspectRatio="none" aria-hidden="true" style={{ position: "relative", zIndex: 4, display: "block", overflow: "hidden", marginTop: 8, flexShrink: 0 }}>
-        <polyline fill="none" stroke={gold ? "#FFFFFF" : stroke} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" points={points} />
-      </svg>
     </HaloShell>
   );
 
@@ -2791,7 +2853,20 @@ export default function Dashboard({ user, onLogout }) {
                   <p className="pg-eyebrow">MEMBER DASHBOARD</p>
                   <h1 className="pg-rn-h1">{user?.fullName || user?.name || "Member"}</h1>
                   <div className="row" style={{ marginTop: 6 }}>
-                    <span className="badge b-ind mono">USER ID: {user?.publicId || user?.userId || user?.id || "—"}</span>
+                    <span className="badge b-ind mono pg-uid-badge">
+                      <span>USER ID: {user?.publicId || user?.userId || user?.id || "—"}</span>
+                      {(user?.publicId || user?.userId || user?.id) && (
+                        <button
+                          type="button"
+                          className="pg-uid-copy-btn"
+                          title="Copy User ID"
+                          aria-label="Copy User ID"
+                          onClick={() => copyGeneric(String(user?.publicId || user?.userId || user?.id || ""), "User ID copied!")}
+                        >
+                          <Icon name="copy" size={12} />
+                        </button>
+                      )}
+                    </span>
                     <span className={`badge ${walletConnected ? "b-ok" : "b-warn"}`}>
                       <span className="vip-dot" />
                       {walletConnected ? "WALLET VERIFIED" : "WALLET PENDING"}
@@ -2869,18 +2944,18 @@ export default function Dashboard({ user, onLogout }) {
             </section>
 
             <HaloShell halo="imperial-dual" className="pg-ph-streak-card" innerClassName="pg-rn-stack pg-rn-stack-lg" sweep sweepDelay="sweep-d2" aria-labelledby="pg-ph-streak-title">
-              <div className="between">
-                <div className="row" style={{ gap: 14 }}>
+              <div className="pg-ph-streak-header">
+                <div className="pg-ph-streak-header-main">
                   <CrownBadge sizeClass="crown-badge-flame">
                     <FlameIcon size={26} />
                   </CrownBadge>
-                  <div>
-                    <p className="pg-eyebrow">DAILY COMMITMENT TRACKER</p>
+                  <div className="pg-ph-streak-header-copy">
+                    <p className="pg-eyebrow">My Streak</p>
                     <h2 id="pg-ph-streak-title" className="pg-rn-h2">PH Streak</h2>
                     <p className="pg-subheading">Build your streak through successful completion of your committed PH count.</p>
                   </div>
                 </div>
-                <span className="badge b-warn" style={{ fontSize: "0.84rem", padding: "7px 14px" }}>
+                <span className="badge b-warn pg-ph-streak-header-badge">
                   {Number(phStreakData.streak?.successful_streak_count || 0)} STREAKS
                 </span>
               </div>

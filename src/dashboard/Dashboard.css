@@ -1160,6 +1160,54 @@ body {
   min-width: 0 !important;
   padding: 7px 11px !important;
 }
+.pg-shell .pg-uid-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.pg-shell .pg-uid-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: 0;
+  padding: 0 1px;
+  min-height: 0 !important;
+  color: inherit;
+  opacity: 0.82;
+  cursor: pointer;
+  line-height: 1;
+}
+.pg-shell .pg-uid-copy-btn:hover {
+  opacity: 1;
+  color: #FFBA2B;
+}
+.pg-shell .pg-ph-streak-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.pg-shell .pg-ph-streak-header-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1 1 220px;
+  min-width: 0;
+  flex-wrap: nowrap;
+}
+.pg-shell .pg-ph-streak-header-copy {
+  min-width: 0;
+  flex: 1;
+}
+.pg-shell .pg-ph-streak-header-badge {
+  font-size: 0.72rem !important;
+  padding: 5px 12px !important;
+  white-space: nowrap;
+  flex-shrink: 0;
+  align-self: flex-start;
+}
 .pg-shell .pg-ph-streak-card > .bl-inner > .between > .badge {
   font-size: 0.72rem !important;
   padding: 4px 11px !important;
