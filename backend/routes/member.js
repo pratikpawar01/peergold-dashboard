@@ -231,6 +231,16 @@ router.get('/ph-streak', async (req,res,next) => {
           AND NOT EXISTS(SELECT 1 FROM ph_streak_daily_cycles WHERE member_id=$1 AND cycle_date=(NOW() AT TIME ZONE 'Asia/Kolkata')::date - 1)
         ON CONFLICT(member_id,cycle_date) DO NOTHING RETURNING id,break_stage,break_total_ph,break_total_ph_value`,[req.auth.sub,total]);
       if (missed.rowCount) for (const group of groups.rows) await pool.query(`INSERT INTO ph_streak_cycle_groups(cycle_id,group_id) VALUES($1::uuid,$2::uuid) ON CONFLICT DO NOTHING`,[missed.rows[0].id,group.id]);
+      // Heal any premature RESTORATION rows created before the Grace-Period fix (where
+      // restore_available_at is still in the future) so the member gets their full 24h Grace Period.
+      await pool.query(`UPDATE ph_streak_daily_cycles
+        SET status='PENDING'
+        WHERE member_id=$1
+          AND status='RESTORATION'
+          AND restored_at IS NULL
+          AND COALESCE(post_completion_upgrade_pending,FALSE)=FALSE
+          AND restore_available_at IS NOT NULL
+          AND restore_available_at > NOW()`,[req.auth.sub]);
       await pool.query(`UPDATE ph_streak_daily_cycles SET status='RESTORATION',
         restoration_deadline_at=COALESCE(restoration_deadline_at,((cycle_date + 2)::timestamp) AT TIME ZONE 'Asia/Kolkata'),
         restore_available_at=COALESCE(restore_available_at,((cycle_date + 2)::timestamp) AT TIME ZONE 'Asia/Kolkata'),
