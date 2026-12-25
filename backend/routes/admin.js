@@ -174,7 +174,7 @@ router.get("/treasury/export.csv",requireDepartment("treasury"),async(req,res,ne
       SELECT 'GH_OUTFLOW',g.id,g.requested_amount,1,g.status,COALESCE(NULLIF(g.metadata->>'receiverConfirmedAt','')::timestamptz,g.created_at) FROM gh_requests g WHERE g.status='COMPLETED'
       ORDER BY event_at DESC`,[]);
     const rows=q.rows.filter(r=>(!range.from||new Date(r.event_at)>=new Date(`${range.from}T00:00:00+05:30`))&&(!range.to||new Date(r.event_at)<new Date(`${range.to}T00:00:00+05:30`)));
-    sendCsv(res,"peergold-treasury-ledger.csv",["Category","Reference","Amount USDT","Quantity","Status","Date Time IST"],rows.map(r=>[r.category,r.reference,r.amount,r.quantity,r.status,new Date(r.event_at).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"})]));
+    sendCsv(res,"peerorbit-treasury-ledger.csv",["Category","Reference","Amount USDT","Quantity","Status","Date Time IST"],rows.map(r=>[r.category,r.reference,r.amount,r.quantity,r.status,new Date(r.event_at).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"})]));
   }catch(e){next(e);}
 });
 router.get("/gh-management",requireDepartment("treasury"),async(req,res,next)=>{
@@ -220,7 +220,7 @@ router.get("/gh-management/export.csv",requireDepartment("treasury"),async(req,r
       COALESCE(m.user_code,m.referral_code,g.system_id,'—') AS member_uid
       FROM gh_requests g LEFT JOIN members m ON m.id=g.member_id LEFT JOIN system_wallet_profiles sw ON sw.id=g.system_wallet_profile_id
       WHERE 1=1${dateFilter} ORDER BY g.created_at DESC`,values);
-    sendCsv(res,"peergold-gh-management.csv",["GH ID","GH Type","Member UID","Member Name","Wallet Address","Amount USDT","Remaining USDT","Status","Eligible At","Paid At"],q.rows.map(r=>[r.id,r.gh_type,r.member_uid,r.member_name,r.wallet_address,r.requested_amount,r.unmatched_balance,r.status,r.eligible_at?new Date(r.eligible_at).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"}):"",r.status==="COMPLETED"?new Date(r.paid_at).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"}):""]));
+    sendCsv(res,"peerorbit-gh-management.csv",["GH ID","GH Type","Member UID","Member Name","Wallet Address","Amount USDT","Remaining USDT","Status","Eligible At","Paid At"],q.rows.map(r=>[r.id,r.gh_type,r.member_uid,r.member_name,r.wallet_address,r.requested_amount,r.unmatched_balance,r.status,r.eligible_at?new Date(r.eligible_at).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"}):"",r.status==="COMPLETED"?new Date(r.paid_at).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"}):""]));
   }catch(e){next(e);}
 });
 router.get("/audit",requireDepartment("admin_roles"),async(_req,res,next)=>{try{const r=await pool.query("SELECT id,actor_email,action,target_email,details,created_at FROM admin_audit_log ORDER BY created_at DESC LIMIT 200");res.json({success:true,events:r.rows});}catch(e){next(e);}});
@@ -254,7 +254,7 @@ router.get("/members/export.csv", requireDepartment("members"), async (req,res,n
     if(req.query.from){values.push(req.query.from);where.push(`m.created_at >= $${values.length}::date`);}
     if(req.query.to){values.push(req.query.to);where.push(`m.created_at < ($${values.length}::date + INTERVAL '1 day')`);}
     const q=await pool.query(`SELECT m.user_code,m.full_name,m.email,m.referral_code,m.sponsor_code,s.full_name AS sponsor_name,m.status,m.created_at FROM members m LEFT JOIN members s ON s.referral_code=m.sponsor_code ${where.length?'WHERE '+where.join(' AND '):''} ORDER BY m.created_at DESC`,values);
-    sendCsv(res,'peergold-user-report.csv',['SP User ID','Username','Email','Sponsor Name','Sponsor ID','Joining Date','Status'],q.rows.map(x=>[x.user_code||x.referral_code,x.full_name,x.email,x.sponsor_name,x.sponsor_code,x.created_at?.toISOString?.()||x.created_at,x.status]));
+    sendCsv(res,'peerorbit-user-report.csv',['SP User ID','Username','Email','Sponsor Name','Sponsor ID','Joining Date','Status'],q.rows.map(x=>[x.user_code||x.referral_code,x.full_name,x.email,x.sponsor_name,x.sponsor_code,x.created_at?.toISOString?.()||x.created_at,x.status]));
   }catch(e){next(e);}
 });
 router.get("/members", requireDepartment("members"), async (req, res, next) => {
@@ -299,7 +299,7 @@ router.get("/income/export.csv", requireDepartment("reports"), async(req,res,nex
     if(req.query.from){values.push(req.query.from);where.push(`COALESCE(l.claimed_at,l.earned_at) >= $${values.length}::date`);}
     if(req.query.to){values.push(req.query.to);where.push(`COALESCE(l.claimed_at,l.earned_at) < ($${values.length}::date + INTERVAL '1 day')`);}
     const q=await pool.query(`SELECT m.user_code,m.referral_code,m.full_name,m.sponsor_code,s.full_name AS sponsor_name,COALESCE(p.total_pins,0)::int AS total_pins,COALESCE(SUM(l.amount) FILTER(WHERE l.status='claimed'),0)::numeric AS claimed_income,COALESCE(SUM(l.amount) FILTER(WHERE l.status='unclaimed'),0)::numeric AS unclaimed_income,MAX(l.claimed_at) AS claimed_at FROM members m LEFT JOIN members s ON s.referral_code=m.sponsor_code LEFT JOIN (SELECT member_id,SUM(quantity) AS total_pins FROM pin_purchases WHERE status IN ('Paid','paid','Completed','completed','Success','success') GROUP BY member_id) p ON p.member_id=m.id LEFT JOIN member_income_ledger l ON l.member_id=m.id AND l.source_type='LEVEL_INCOME' AND l.status<>'reversed' ${where.length?'WHERE '+where.join(' AND '):''} GROUP BY m.id,s.full_name,p.total_pins ORDER BY m.created_at DESC`,values);
-    sendCsv(res,'peergold-income-report.csv',['User ID','User Name','Sponsor ID','Sponsor Name','Total Pins','Claimed Income','Unclaimed Income','Last Claimed At'],q.rows.map(r=>[r.user_code||r.referral_code,r.full_name,r.sponsor_code,r.sponsor_name,r.total_pins,r.claimed_income,r.unclaimed_income,r.claimed_at]));
+    sendCsv(res,'peerorbit-income-report.csv',['User ID','User Name','Sponsor ID','Sponsor Name','Total Pins','Claimed Income','Unclaimed Income','Last Claimed At'],q.rows.map(r=>[r.user_code||r.referral_code,r.full_name,r.sponsor_code,r.sponsor_name,r.total_pins,r.claimed_income,r.unclaimed_income,r.claimed_at]));
   }catch(e){next(e);}
 });
 
@@ -334,7 +334,7 @@ router.get("/ph-requests/export.csv", requireDepartment("ph_requests"), async(re
     if(req.query.to){values.push(req.query.to);where.push(`p.created_at < ($${values.length}::date + INTERVAL '1 day')`);}
     const q=await pool.query(`SELECT p.id,p.member_id,p.member_name,p.amount,p.status,p.created_at,p.approved_at,p.payment_sent_at
       FROM ph_requests p WHERE ${where.join(' AND ')} ORDER BY p.created_at DESC`,values);
-    sendCsv(res,'peergold-ph-history.csv',['PH ID','User ID','User Name','Requested At','Approved At','Payment Sent At','Amount','Status'],q.rows.map(r=>[r.id,r.member_id,r.member_name,r.created_at,r.approved_at,r.payment_sent_at,r.amount,r.status]));
+    sendCsv(res,'peerorbit-ph-history.csv',['PH ID','User ID','User Name','Requested At','Approved At','Payment Sent At','Amount','Status'],q.rows.map(r=>[r.id,r.member_id,r.member_name,r.created_at,r.approved_at,r.payment_sent_at,r.amount,r.status]));
   }catch(e){next(e);}
 });
 router.get("/ph-requests", requireDepartment("ph_requests"), async (req, res, next) => {
@@ -355,7 +355,7 @@ router.get("/ph-requests", requireDepartment("ph_requests"), async (req, res, ne
       LEFT JOIN LATERAL (
         SELECT jsonb_agg(jsonb_build_object(
           'userId',COALESCE(NULLIF(gm.user_code,''),NULLIF(gm.referral_code,''),NULLIF(sw.public_uid,''),g.system_id,'—'),
-          'fullName',CASE WHEN sw.id IS NOT NULL THEN COALESCE(NULLIF(sw.full_name,''),'PEERGOLD Receiver') ELSE COALESCE(NULLIF(gm.full_name,''),NULLIF(g.member_name,''),'Member') END,
+          'fullName',CASE WHEN sw.id IS NOT NULL THEN COALESCE(NULLIF(sw.full_name,''),'PEERORBIT Receiver') ELSE COALESCE(NULLIF(gm.full_name,''),NULLIF(g.member_name,''),'Member') END,
           'walletAddress',COALESCE(NULLIF(gm.wallet_address,''),gm.verified_wallet_address,NULLIF(g.wallet_address,''),sw.wallet_address,'')
         ) ORDER BY l.created_at) AS gh_recipients
         FROM help_links l

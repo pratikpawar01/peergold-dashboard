@@ -85,12 +85,12 @@ export default function WalletConnectControl({ onLinked }) {
         .catch((error) => {
           if (!active) return;
           setWalletConflict(true);
-          setMessage(error?.message || "This wallet is already linked to another PEERGOLD ID. Switch or disconnect your wallet.");
+          setMessage(error?.message || "This wallet is already linked to another PEERORBIT ID. Switch or disconnect your wallet.");
         });
     } else if (wrongWallet && address) {
       apiRequest(`/wallet/check?address=${encodeURIComponent(address)}`)
-        .then(() => { if (active) setMessage("This wallet address is not linked with your PEERGOLD ID."); })
-        .catch((error) => { if (active) setMessage(error.message || "This wallet address is not linked with your PEERGOLD ID."); });
+        .then(() => { if (active) setMessage("This wallet address is not linked with your PEERORBIT ID."); })
+        .catch((error) => { if (active) setMessage(error.message || "This wallet address is not linked with your PEERORBIT ID."); });
     } else if (isConnected && !linked && chainId !== BSC_CHAIN_ID) {
       setMessage("Switch to BNB Testnet to verify your wallet.");
     } else setMessage("");
@@ -186,7 +186,7 @@ export default function WalletConnectControl({ onLinked }) {
             <div className="pg-wc-aura" aria-hidden="true" />
             <span className="pg-wallet-verify-mark" aria-hidden="true">⌁</span>
           </div>
-          <p className="pg-wc-eyebrow">PEERGOLD SECURITY</p>
+          <p className="pg-wc-eyebrow">PEERORBIT SECURITY</p>
           <h3 id="pg-wallet-verify-title">Verify Ownership</h3>
           <p>Sign a one-time message to whitelist this wallet.</p>
           <strong>{short(address)}</strong>
@@ -225,7 +225,7 @@ export default function WalletConnectControl({ onLinked }) {
           </div>
           <p className="pg-wc-eyebrow">WEB3 BEP-20</p>
           <h3 id="pg-wallet-success-title">Wallet Linked Successfully</h3>
-          <p>Your wallet is now permanently linked to your PEERGOLD ID.</p>
+          <p>Your wallet is now permanently linked to your PEERORBIT ID.</p>
           <strong>{short(verifiedAddress)}</strong>
           <button type="button" onClick={() => setSuccess(false)}>Done</button>
         </section>
@@ -239,7 +239,7 @@ export default function WalletConnectControl({ onLinked }) {
         type="button"
         className={`pg-wallet-connect ${sameWallet ? "is-connected" : wrongWallet ? "is-disconnected is-mismatch" : "is-disconnected"}`}
         onClick={openWallet}
-        title={sameWallet ? verifiedAddress : "Connect your PEERGOLD wallet"}
+        title={sameWallet ? verifiedAddress : "Connect your PEERORBIT wallet"}
       >
         <span className="pg-connection-dot" aria-hidden="true" />
         <span>{sameWallet ? short(verifiedAddress) : "Connect Wallet"}</span>

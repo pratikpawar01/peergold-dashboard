@@ -306,7 +306,7 @@ export default function App() {
       setSession(nextSession);
       showFeedback(data.message || (isSignup ? "Account created successfully." : "Sign in successful."), "success");
     } catch (error) {
-      showFeedback(error?.message || "Cannot connect to PEERGOLD backend. Please try again.");
+      showFeedback(error?.message || "Cannot connect to PEERORBIT backend. Please try again.");
     } finally {
       setIsSubmitting(false);
     }
@@ -512,7 +512,7 @@ export default function App() {
                     <div className="brand-mark"><Sparkles size={21} /></div>
                   </div>
                   <div className="brand-text-wrap">
-                    <span className="brand-name">PEER<em>GOLD</em></span>
+                    <span className="brand-name">PEER<em>ORBIT</em></span>
                     <span className="brand-sub">HELPING NETWORK</span>
                   </div>
                 </div>
@@ -713,7 +713,7 @@ export default function App() {
 
             {!otpChallenge && (
               <div className="bottom-switch">
-                <span>{isSignup ? "Already have an account?" : "New to PEERGOLD?"}</span>
+                <span>{isSignup ? "Already have an account?" : "New to PEERORBIT?"}</span>
                 <button type="button" onClick={() => switchMode(isSignup ? "signin" : "signup")}>
                   {isSignup ? "Sign in" : "Create account"}
                 </button>
@@ -727,7 +727,7 @@ export default function App() {
             )}
           </div>
         </div>
-        {!otpChallenge && <p className="copyright">© 2026 PEERGOLD. All rights reserved.</p>}
+        {!otpChallenge && <p className="copyright">© 2026 PEERORBIT. All rights reserved.</p>}
       </section>
       {forgotOpen && (
         <div className="pg-forgot-overlay" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) closeForgotPassword(); }}>

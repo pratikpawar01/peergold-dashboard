@@ -1,7 +1,7 @@
 
 /* =================================
    MODERN CENTERED AUTHENTICATION
-   PEERGOLD — MIDNIGHT VIOLET
+   PEERORBIT — MIDNIGHT VIOLET
 ================================= */
 
 .page-shell {
@@ -158,7 +158,7 @@
 
 
 /* =========================================
-   PEERGOLD OTP MODAL — MIDNIGHT VIOLET EDITION
+   PEERORBIT OTP MODAL — MIDNIGHT VIOLET EDITION
 ========================================= */
 .page-shell.otp-active {
   position: relative !important;
@@ -412,7 +412,7 @@
   .page-shell:not(.otp-active) .input-wrap { min-height: 50px !important; height: 50px !important; }
 }
 
-/* PEERGOLD OTP verification — animated lock and segmented code */
+/* PEERORBIT OTP verification — animated lock and segmented code */
 .page-shell.otp-active .form-card {
   background: radial-gradient(ellipse at 50% 0%, rgba(104,76,160,.22), transparent 58%), linear-gradient(155deg,#211936 0%,#151020 68%,#1c1730 100%) !important;
   border-color: rgba(205,180,112,.48) !important;

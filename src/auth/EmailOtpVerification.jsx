@@ -718,10 +718,10 @@ export default function EmailOtpVerification({
         {soundEnabled ? <Volume2 size={16} /> : <VolumeX size={16} />}
       </button>
 
-      {/* PEERGOLD Security Pill */}
+      {/* PEERORBIT Security Pill */}
       <div className="pg-otp-pill">
         <MailCheck size={14} />
-        <span>PEERGOLD ACCOUNT SECURITY</span>
+        <span>PEERORBIT ACCOUNT SECURITY</span>
       </div>
 
       {/* Heading & Recipient */}
@@ -730,7 +730,7 @@ export default function EmailOtpVerification({
         We sent a 6-digit verification code to <strong>{email}</strong>
       </p>
 
-      {/* PEERGOLD Expiration Bar (isolated memoized timer prevents input re-renders) */}
+      {/* PEERORBIT Expiration Bar (isolated memoized timer prevents input re-renders) */}
       <OtpTimerBar challengeId={challengeId} />
 
       {/* Interactive Key-Cutting & Pin-Tumbler Lock Stage */}

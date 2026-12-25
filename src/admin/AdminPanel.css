@@ -1729,7 +1729,7 @@
     flex-direction: column;
   }
 }
-/* Verified PEERGOLD wallet shown beneath member email in User Management. */
+/* Verified PEERORBIT wallet shown beneath member email in User Management. */
 .pg-admin-wallet-subline {
   display: block;
   max-width: 260px;
@@ -1853,7 +1853,7 @@
 }
 
 
-/* PEERGOLD unified responsive design tokens — Midnight Violet + Cyan */
+/* PEERORBIT unified responsive design tokens — Midnight Violet + Cyan */
 .pg-admin-shell {
   --mi-bg-void:#070914;
   --mi-bg-base:#0B1020;
@@ -1886,7 +1886,7 @@
 }
 
 
-/* PEERGOLD admin visual refinement — stronger palette separation, not a blanket text brightening. */
+/* PEERORBIT admin visual refinement — stronger palette separation, not a blanket text brightening. */
 :root {
   --mi-ink: #F4F6FF;
   --mi-ink-soft: #DCE4F7;

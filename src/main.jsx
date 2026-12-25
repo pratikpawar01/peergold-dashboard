@@ -33,9 +33,9 @@ async function mountApplication() {
 }
 
 mountApplication().catch((error) => {
-  console.error("PEERGOLD application startup failed:", error);
+  console.error("PEERORBIT application startup failed:", error);
   const rootElement = document.getElementById("root");
   if (rootElement) {
-    rootElement.textContent = "PEERGOLD could not start. Please refresh the page.";
+    rootElement.textContent = "PEERORBIT could not start. Please refresh the page.";
   }
 });

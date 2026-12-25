@@ -58,7 +58,7 @@ router.get("/check", async (req, res, next) => {
       [address]
     );
     if (owner.rowCount && owner.rows[0].id !== req.auth.sub) {
-      return res.status(409).json({ success: false, code: "WALLET_WHITELISTED_BY_ANOTHER_USER", message: "This wallet is whitelisted with another PEERGOLD user." });
+      return res.status(409).json({ success: false, code: "WALLET_WHITELISTED_BY_ANOTHER_USER", message: "This wallet is whitelisted with another PEERORBIT user." });
     }
     const member = await pool.query(
       "SELECT verified_wallet_address FROM members WHERE id=$1 AND status='active'",
@@ -66,7 +66,7 @@ router.get("/check", async (req, res, next) => {
     );
     const linked = member.rows[0]?.verified_wallet_address || "";
     if (linked && linked.toLowerCase() !== address) {
-      return res.status(409).json({ success: false, code: "WALLET_NOT_LINKED_TO_ACCOUNT", message: "This wallet address is not linked with your PEERGOLD ID." });
+      return res.status(409).json({ success: false, code: "WALLET_NOT_LINKED_TO_ACCOUNT", message: "This wallet address is not linked with your PEERORBIT ID." });
     }
     return res.json({ success: true, available: true, walletAddress: address });
   } catch (error) { next(error); }
@@ -106,7 +106,7 @@ router.get("/contract-account", async (req, res, next) => {
 router.post("/contract-account/preflight", requireVerifiedWallet, async (req,res,next) => {
   try {
     const accountAddress=String(req.body?.accountAddress||"").trim();
-    if(!/^0x[a-fA-F0-9]{40}$/.test(accountAddress)) return res.status(400).json({success:false,message:"A valid individual PEERGOLD account address is required."});
+    if(!/^0x[a-fA-F0-9]{40}$/.test(accountAddress)) return res.status(400).json({success:false,message:"A valid individual PEERORBIT account address is required."});
     const result=await blockchain.validateAccountConfiguration({ownerAddress:req.verifiedWalletAddress,accountAddress});
     return res.json({success:true,...result,message:"Factory, token, account ownership and backend admin signer are consistent."});
   } catch(error) { next(error); }
@@ -121,8 +121,8 @@ router.post("/contract-account/confirm", requireVerifiedWallet, async (req, res,
     const saved = await pool.query(`UPDATE members SET peergold_account_address=$1,updated_at=NOW()
       WHERE id=$2 AND status='active' AND LOWER(verified_wallet_address)=LOWER($3)
       RETURNING peergold_account_address`, [verified.accountAddress, req.auth.sub, req.verifiedWalletAddress]);
-    if (!saved.rowCount) return res.status(409).json({ success: false, message: "The Factory account does not belong to this verified PEERGOLD member." });
-    return res.json({ success: true, accountAddress: saved.rows[0].peergold_account_address, txHash, blockNumber: verified.blockNumber, message: "Individual PEERGOLD smart account verified and linked." });
+    if (!saved.rowCount) return res.status(409).json({ success: false, message: "The Factory account does not belong to this verified PEERORBIT member." });
+    return res.json({ success: true, accountAddress: saved.rows[0].peergold_account_address, txHash, blockNumber: verified.blockNumber, message: "Individual PEERORBIT smart account verified and linked." });
   } catch (error) { next(error); }
 });
 
@@ -133,7 +133,7 @@ router.post("/nonce", async (req, res, next) => {
     const address = normalizeAddress(req.body?.address);
     const chainId = Number(req.body?.chainId);
     if (chainId !== BSC_CHAIN_ID) {
-      return res.status(400).json({ success: false, message: "Only BNB Testnet (Chain ID 97) is enabled for PEERGOLD testing." });
+      return res.status(400).json({ success: false, message: "Only BNB Testnet (Chain ID 97) is enabled for PEERORBIT testing." });
     }
 
     const member = await pool.query(
@@ -163,20 +163,20 @@ router.post("/nonce", async (req, res, next) => {
       [address, req.auth.sub]
     );
     if (owner.rowCount) {
-      return res.status(409).json({ success: false, code: "WALLET_WHITELISTED_BY_ANOTHER_USER", message: "This wallet is whitelisted with another PEERGOLD user." });
+      return res.status(409).json({ success: false, code: "WALLET_WHITELISTED_BY_ANOTHER_USER", message: "This wallet is whitelisted with another PEERORBIT user." });
     }
     const alreadyLinked = member.rows[0].verified_wallet_address;
     if (alreadyLinked && alreadyLinked.toLowerCase() !== address) {
-      return res.status(409).json({ success: false, code: "WALLET_NOT_LINKED_TO_ACCOUNT", message: "This wallet address is not linked with your PEERGOLD ID." });
+      return res.status(409).json({ success: false, code: "WALLET_NOT_LINKED_TO_ACCOUNT", message: "This wallet address is not linked with your PEERORBIT ID." });
     }
 
     const challengeId = crypto.randomUUID();
     const nonce = crypto.randomBytes(24).toString("hex");
     const issuedAt = new Date();
     const expiresAt = new Date(issuedAt.getTime() + CHALLENGE_TTL_MINUTES * 60 * 1000);
-    const origin = String(req.headers.origin || process.env.APP_ORIGIN || "PEERGOLD").replace(/[\r\n]/g, "");
+    const origin = String(req.headers.origin || process.env.APP_ORIGIN || "PEERORBIT").replace(/[\r\n]/g, "");
     const message = [
-      "PEERGOLD Wallet Ownership Verification",
+      "PEERORBIT Wallet Ownership Verification",
       "",
       `Account: ${member.rows[0].id}`,
       `Email: ${member.rows[0].email}`,
@@ -280,7 +280,7 @@ router.post("/verify", async (req, res, next) => {
       );
       if (!updated.rowCount) {
         await client.query("ROLLBACK");
-        return res.status(409).json({ success: false, code: "WALLET_NOT_LINKED_TO_ACCOUNT", message: "This wallet address is not linked with your PEERGOLD ID. Your account already has a different permanently linked wallet." });
+        return res.status(409).json({ success: false, code: "WALLET_NOT_LINKED_TO_ACCOUNT", message: "This wallet address is not linked with your PEERORBIT ID. Your account already has a different permanently linked wallet." });
       }
 
       await client.query(
@@ -293,12 +293,12 @@ router.post("/verify", async (req, res, next) => {
         success: true,
         verified: true,
         walletAddress: updated.rows[0].verified_wallet_address,
-        message: "Wallet ownership verified and permanently linked to your PEERGOLD account."
+        message: "Wallet ownership verified and permanently linked to your PEERORBIT account."
       });
     } catch (error) {
       await client.query("ROLLBACK").catch(() => {});
       if (error.code === "23505") {
-        return res.status(409).json({ success: false, code: "WALLET_WHITELISTED_BY_ANOTHER_USER", message: "This wallet is whitelisted with another PEERGOLD user." });
+        return res.status(409).json({ success: false, code: "WALLET_WHITELISTED_BY_ANOTHER_USER", message: "This wallet is whitelisted with another PEERORBIT user." });
       }
       throw error;
     } finally {

@@ -167,7 +167,7 @@ async function claimPhTransaction(client, { txHash, memberId, phRequestIds, paym
   const claim = result.rows[0];
   if (!claim || claim.member_id !== memberId || claim.payment_kind !== paymentKind ||
       JSON.stringify(claim.request_ids) !== JSON.stringify(phRequestIds)) {
-    throw fail('This blockchain transaction hash is already reserved for a different PEERGOLD PH payment.', 409);
+    throw fail('This blockchain transaction hash is already reserved for a different PEERORBIT PH payment.', 409);
   }
   return claim;
 }
@@ -1207,7 +1207,7 @@ router.get('/activity', async (req, res, next) => {
       matchedLinks = await db.query(`SELECT l.id,l.ph_id,l.gh_id,l.amount,l.status,l.expires_at,l.created_at,
                          p.payment_tx_hash,p.payment_sent_at,
                          g.gh_type,g.member_name AS gh_member_name,
-                         CASE WHEN sw.id IS NOT NULL THEN CASE WHEN COALESCE(sw.full_name,'') ~* '^System ID:' THEN 'PEERGOLD Receiver' ELSE COALESCE(NULLIF(sw.full_name,''),'PEERGOLD Receiver') END ELSE COALESCE(NULLIF(m.full_name,''),NULLIF(g.member_name,''),'Member') END AS receiver_name,
+                         CASE WHEN sw.id IS NOT NULL THEN CASE WHEN COALESCE(sw.full_name,'') ~* '^System ID:' THEN 'PEERORBIT Receiver' ELSE COALESCE(NULLIF(sw.full_name,''),'PEERORBIT Receiver') END ELSE COALESCE(NULLIF(m.full_name,''),NULLIF(g.member_name,''),'Member') END AS receiver_name,
                          COALESCE(NULLIF(m.user_code,''),NULLIF(m.referral_code,''),NULLIF(sw.public_uid,''),g.system_id,'—') AS receiver_user_id,
                          COALESCE(NULLIF(m.wallet_address,''),m.verified_wallet_address,NULLIF(g.wallet_address,''),sw.wallet_address,'') AS receiver_wallet
                   FROM help_links l
@@ -2269,7 +2269,7 @@ router.post('/ph-requests/batch/prepare-payment', async (req,res,next)=>{
     const ownerAddress=String(member.rows[0]?.verified_wallet_address||'').trim();
     const accountAddress=String(member.rows[0]?.peergold_account_address||'').trim();
     if(!ownerAddress || ownerAddress.toLowerCase()!==String(req.verifiedWalletAddress||'').toLowerCase()) throw fail('Your connected wallet does not match your verified member wallet.',403);
-    if(!accountAddress) throw fail('Your individual PEERGOLD smart account has not been created yet.',409);
+    if(!accountAddress) throw fail('Your individual PEERORBIT smart account has not been created yet.',409);
     const currentConfig=blockchain.config();
 
     const activeIntentResult=await client.query(`SELECT * FROM ph_payment_batch_intents
@@ -2367,7 +2367,7 @@ router.post('/ph-requests/batch/submit-tx', async(req,res,next)=>{
     const provider=blockchain.getProvider();
     const transaction=await provider.getTransaction(txHash);
     if(!transaction) throw fail('The batch transaction is not visible on BNB Testnet yet. Retry with the same transaction hash.',409);
-    if(String(transaction.from||'').toLowerCase()!==owner.toLowerCase()||String(transaction.to||'').toLowerCase()!==String(intent.account_address||'').toLowerCase()) throw fail('Batch transaction sender or destination does not match the prepared PEERGOLD account.',400);
+    if(String(transaction.from||'').toLowerCase()!==owner.toLowerCase()||String(transaction.to||'').toLowerCase()!==String(intent.account_address||'').toLowerCase()) throw fail('Batch transaction sender or destination does not match the prepared PEERORBIT account.',400);
     await claimPhTransaction(client,{txHash,memberId:req.auth.sub,phRequestIds,paymentKind:'BATCH'});
     const updated=await client.query(`UPDATE ph_requests SET payment_tx_hash=$2,
       metadata=metadata || jsonb_build_object('batchPayment',true,'batchPaymentTxHash',$2::text,'batchPaymentRequestIds',$3::jsonb,'batchPaymentSubmittedAt',NOW())
@@ -2430,7 +2430,7 @@ router.post('/ph-requests/batch/confirm-payment', async(req,res,next)=>{
     const intent=intentResult.rows[0];
     if(!intent||JSON.stringify(intent.request_ids)!==JSON.stringify(phRequestIds)||
        (intent.transaction_hash && String(intent.transaction_hash).toLowerCase()!==txHash.toLowerCase())||
-       !['PREPARED','SUBMITTED','CONFIRMED'].includes(intent.status)) throw fail('The transaction does not match a valid PEERGOLD batch authorization.',409);
+       !['PREPARED','SUBMITTED','CONFIRMED'].includes(intent.status)) throw fail('The transaction does not match a valid PEERORBIT batch authorization.',409);
     const rowsResult=await client.query(`SELECT id,member_id,member_name,amount,status,metadata,ph_payment_deadline_at,payment_sent_at,payment_tx_hash,payment_batch_intent_id
       FROM ph_requests WHERE id=ANY($1::varchar(80)[]) AND member_id=$2::uuid ORDER BY id FOR UPDATE`,[phRequestIds,req.auth.sub]);
     if(rowsResult.rowCount!==phRequestIds.length) throw fail('One or more PH requests were not found for your account.',404);
@@ -2543,7 +2543,7 @@ router.post('/ph-requests/:id/prepare-payment', async (req,res,next)=>{
     const ownerAddress = String(member.rows[0]?.verified_wallet_address || '').trim();
     const accountAddress = String(member.rows[0]?.peergold_account_address || '').trim();
     if (!ownerAddress || ownerAddress.toLowerCase() !== String(req.verifiedWalletAddress).toLowerCase()) throw fail('Verified wallet does not match the PH account owner.',403);
-    if (!accountAddress) throw fail('Your individual PEERGOLD smart account has not been created yet.',409);
+    if (!accountAddress) throw fail('Your individual PEERORBIT smart account has not been created yet.',409);
 
     const links = await pool.query(`SELECT l.id,l.amount,l.status,
         COALESCE(NULLIF(m.wallet_address,''),m.verified_wallet_address,NULLIF(g.wallet_address,''),sw.wallet_address,'') AS recipient_wallet
@@ -2635,7 +2635,7 @@ router.post('/ph-requests/:id/submit-tx', async (req,res,next)=>{
   } finally { client.release(); }
 });
 
-// Verify the actual transaction on-chain before updating PEERGOLD's PH ledger.
+// Verify the actual transaction on-chain before updating PEERORBIT's PH ledger.
 router.post('/ph-requests/:id/confirm-payment', async (req,res,next)=>{
   const client = await pool.connect();
   try {

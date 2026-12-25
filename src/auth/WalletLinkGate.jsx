@@ -57,7 +57,7 @@ export default function WalletLinkGate({ session, onVerified, onLogout }) {
     } finally { setBusy(false); }
   };
 
-  if (loading) return <div className="pg-wallet-gate"><div className="pg-wallet-gate-card">Checking your PEERGOLD wallet status…</div></div>;
+  if (loading) return <div className="pg-wallet-gate"><div className="pg-wallet-gate-card">Checking your PEERORBIT wallet status…</div></div>;
   if (verifiedAddress) return null;
 
   return <main className="pg-wallet-gate">
@@ -65,7 +65,7 @@ export default function WalletLinkGate({ session, onVerified, onLogout }) {
       <div className="pg-wallet-gate-mark">PG</div>
       <p className="pg-wallet-gate-eyebrow">ACCOUNT SECURITY</p>
       <h1>Link your wallet</h1>
-      <p className="pg-wallet-gate-copy">Connect and verify ownership of one wallet on BNB Testnet. Wallet linking is required before you can access your PEERGOLD dashboard.</p>
+      <p className="pg-wallet-gate-copy">Connect and verify ownership of one wallet on BNB Testnet. Wallet linking is required before you can access your PEERORBIT dashboard.</p>
       <div className="pg-wallet-network"><span className="pg-wallet-network-dot"/> BNB Testnet <b>Chain ID 97</b></div>
       {isConnected && <div className="pg-wallet-connected-address">Connected: <strong>{address.slice(0, 8)}…{address.slice(-6)}</strong></div>}
       <button className="pg-wallet-primary" type="button" onClick={() => open({ view: "Connect", namespace: "eip155" })} disabled={busy || switching || signing}>

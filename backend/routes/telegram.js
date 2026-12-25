@@ -12,7 +12,7 @@ const linkTokenLimiter = rateLimit({
   limit: 20,
   standardHeaders: true,
   legacyHeaders: false,
-  // Authenticated users are limited by PEERGOLD member ID. The IP fallback
+  // Authenticated users are limited by PEERORBIT member ID. The IP fallback
   // is normalized by express-rate-limit for IPv6 subnet safety.
   keyGenerator: req => req.auth?.sub
     ? `member:${String(req.auth.sub)}`

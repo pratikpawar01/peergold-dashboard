@@ -200,7 +200,7 @@ async function interceptLink({ phId, ghId, amount, adminEmail, reason = '', exte
       const pair = await client.query(`SELECT id,LOWER(COALESCE(NULLIF(verified_wallet_address,''),NULLIF(wallet_address,''),'')) AS wallet
         FROM members WHERE id=ANY($1::uuid[]) FOR UPDATE`, [[ph.member_id, gh.member_id]]);
       if (pair.rowCount !== 2 || pair.rows[0].wallet && pair.rows[0].wallet === pair.rows[1].wallet) {
-        throw Object.assign(new Error('A member cannot be matched to the same verified wallet, even through another PEERGOLD ID.'), { status: 409 });
+        throw Object.assign(new Error('A member cannot be matched to the same verified wallet, even through another PEERORBIT ID.'), { status: 409 });
       }
     }
     const cycleKey = String(ph.metadata?.streakCycleStart || ph.created_at || ph.id);
@@ -279,7 +279,7 @@ async function swapReceiver({ linkId, newGhId, adminEmail, reason = '', extendHo
         throw Object.assign(new Error('Both members must be active and the GH member must have a registered verified wallet.'), { status: 409 });
       }
       if (pair.rows[0].wallet && pair.rows[0].wallet === pair.rows[1].wallet) {
-        throw Object.assign(new Error('A member cannot be matched to the same verified wallet, even through another PEERGOLD ID.'), { status: 409 });
+        throw Object.assign(new Error('A member cannot be matched to the same verified wallet, even through another PEERORBIT ID.'), { status: 409 });
       }
     }
     if (!newGh.member_id && !newGh.system_wallet_profile_id) throw Object.assign(new Error('Replacement GH receiver is not a valid member or System ID.'), { status: 409 });
@@ -335,7 +335,7 @@ async function swapSender({ linkId, newPhId, adminEmail, blockOldSender = false,
       const pair = await client.query(`SELECT id,LOWER(COALESCE(NULLIF(verified_wallet_address,''),NULLIF(wallet_address,''),'')) AS wallet
         FROM members WHERE id=ANY($1::uuid[]) FOR UPDATE`, [[newPh.member_id, old.receiver_id]]);
       if (pair.rowCount === 2 && pair.rows[0].wallet && pair.rows[0].wallet === pair.rows[1].wallet) {
-        throw Object.assign(new Error('A member cannot be matched to the same verified wallet, even through another PEERGOLD ID.'), { status: 409 });
+        throw Object.assign(new Error('A member cannot be matched to the same verified wallet, even through another PEERORBIT ID.'), { status: 409 });
       }
     } else if (old.system_wallet_profile_id) {
       const systemWallet = await client.query('SELECT LOWER(wallet_address) AS wallet FROM system_wallet_profiles WHERE id=$1 AND active=TRUE FOR UPDATE',[old.system_wallet_profile_id]);
@@ -768,7 +768,7 @@ async function assignBatch({ phIds, ghIds, pairs: explicitPairs, adminEmail, rea
         if(members.rowCount!==2 || members.rows.some(m=>m.status!=='active') || !String(members.rows.find(m=>m.id===gh.member_id)?.wallet_address||'').trim()) throw Object.assign(new Error('Both members must be active and the GH user must have a registered wallet.'),{status:409});
         const senderWallet=members.rows.find(m=>m.id===ph.member_id)?.wallet_address||'';
         const receiverWallet=members.rows.find(m=>m.id===gh.member_id)?.wallet_address||'';
-        if(senderWallet && senderWallet===receiverWallet) throw Object.assign(new Error('A member cannot be matched to the same verified wallet, even through another PEERGOLD ID.'),{status:409});
+        if(senderWallet && senderWallet===receiverWallet) throw Object.assign(new Error('A member cannot be matched to the same verified wallet, even through another PEERORBIT ID.'),{status:409});
       } else {
         if(!gh.system_wallet_profile_id) throw Object.assign(new Error('System GH wallet is missing.'),{status:409});
         const sw=await client.query('SELECT id,LOWER(wallet_address) AS wallet_address FROM system_wallet_profiles WHERE id=$1 AND active=TRUE FOR UPDATE',[gh.system_wallet_profile_id]);

@@ -34,9 +34,9 @@ createAppKit({
   networks,
   defaultNetwork: bscTestnet,
   metadata: {
-    name: "PEERGOLD",
-    description: "PEERGOLD BNB Testnet wallet verification",
-    url: typeof window !== "undefined" ? window.location.origin : "https://peergold.app",
+    name: "PEERORBIT",
+    description: "PEERORBIT BNB Testnet wallet verification",
+    url: typeof window !== "undefined" ? window.location.origin : "https://peerorbit.app",
     icons: []
   },
   features: { analytics: false, email: false, socials: false },

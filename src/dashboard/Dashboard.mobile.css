@@ -1,12 +1,12 @@
 /* ============================================================================
-   PEERGOLD MOBILE CSS COMPATIBILITY MERGE
+   PEERORBIT MOBILE CSS COMPATIBILITY MERGE
    Restores original PH, My Team, working-income, history and streak responsive
    layout rules omitted from the Gemini replacement. The Gemini Royal Neon
    compact rules below are intentionally later in the cascade and take priority.
    Legacy Midnight Violet / Electric Cyan theme overrides are intentionally excluded.
    ============================================================================ */
 
-/* PEERGOLD responsive refinement — mobile-first layout and restrained touch states.
+/* PEERORBIT responsive refinement — mobile-first layout and restrained touch states.
    Imported after Dashboard.css so these rules override legacy mobile declarations. */
 
 /* Prevent the browser's default blue tap flash without removing keyboard focus. */
@@ -215,7 +215,7 @@
 }
 
 
-/* PEERGOLD performance + My Team mobile layout patch */
+/* PEERORBIT performance + My Team mobile layout patch */
 @media (max-width: 760px) {
   .pg-team-level-toggle {
     display: grid;
@@ -296,7 +296,7 @@
 /* Avoid repainting large fixed backgrounds during touch scrolling. */
 .pg-shell { background-attachment: scroll; }
 
-/* PEERGOLD compact mobile layout + horizontally swipeable 10-level chart */
+/* PEERORBIT compact mobile layout + horizontally swipeable 10-level chart */
 @media (max-width: 760px) {
   .pg-team-page { gap: 12px !important; }
   .pg-team-page > .pg-section-heading { margin-bottom: 0 !important; }
@@ -380,7 +380,7 @@
    ============================================================================ */
 
 /* ============================================================================
-   PEERGOLD · ROYAL NEON MOBILE PATCH (Dashboard.mobile.css)
+   PEERORBIT · ROYAL NEON MOBILE PATCH (Dashboard.mobile.css)
    Clean replacement eliminating legacy Manrope / cyan / violet / nuclear white
    overrides & oversized min-heights. Harmonized with Dashboard.royal-neon.css
    (even when imported BEFORE it in Dashboard.jsx).

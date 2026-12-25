@@ -132,7 +132,7 @@ export default function TelegramBotWorkspace() {
 
   return <section className="pg-tg-admin">
     <div className="pg-tg-hero">
-      <div><span className="pg-tg-kicker">PEERORBIT / NOTIFICATION INFRASTRUCTURE</span><h2>Telegram Bot Management</h2><p>Manage the bot connection, linked PEERGOLD UIDs, delivery history and recovery from the PEERGOLD admin console.</p></div>
+      <div><span className="pg-tg-kicker">PEERORBIT / NOTIFICATION INFRASTRUCTURE</span><h2>Telegram Bot Management</h2><p>Manage the bot connection, linked PEERORBIT UIDs, delivery history and recovery from the PEERORBIT admin console.</p></div>
       <button type="button" onClick={refresh} disabled={busy}>↻ Refresh</button>
     </div>
     {error&&<div className="pg-tg-alert error">{error}</div>}
@@ -155,8 +155,8 @@ export default function TelegramBotWorkspace() {
       <button type="button" onClick={registerWebhook} disabled={busy||!status?.configured||!status?.secretConfigured}>Register / Refresh Webhook</button>
     </div>
     <div className="pg-tg-panel">
-      <div className="pg-tg-panel-head"><div><h3>Linked PEERGOLD accounts</h3><p>One Telegram chat can contain multiple independently verified PEERGOLD UIDs.</p></div><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search UID, name, email or Telegram username"/></div>
-      <div className="pg-tg-table-wrap"><table><thead><tr><th>PEERGOLD UID</th><th>Member</th><th>Telegram chat</th><th>Notifications</th><th>Linked</th><th>Action</th></tr></thead>
+      <div className="pg-tg-panel-head"><div><h3>Linked PEERORBIT accounts</h3><p>One Telegram chat can contain multiple independently verified PEERORBIT UIDs.</p></div><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search UID, name, email or Telegram username"/></div>
+      <div className="pg-tg-table-wrap"><table><thead><tr><th>PEERORBIT UID</th><th>Member</th><th>Telegram chat</th><th>Notifications</th><th>Linked</th><th>Action</th></tr></thead>
         <tbody>{accounts.map(a=><tr key={a.user_code}><td><b>{a.user_code}</b></td><td>{a.full_name}<small>{a.email}</small></td><td>{a.username?`@${a.username}`:a.first_name}<small>{a.chat_id}</small></td><td><span className={a.notifications_enabled?'good':'bad'}>{a.notifications_enabled?'ON':'OFF'}</span></td><td>{new Date(a.linked_at).toLocaleString()}</td><td><button className="danger" type="button" onClick={()=>unlink(a.user_code)} disabled={busy}>Unlink</button></td></tr>)}
         {!accounts.length&&<tr><td colSpan="6" className="empty">{busy?'Loading linked accounts…':'No linked Telegram accounts found.'}</td></tr>}</tbody>
       </table></div>
@@ -279,7 +279,7 @@ export default function TelegramBotWorkspace() {
       <div className="pg-tg-controls"><input value={testUid} onChange={e=>setTestUid(e.target.value)} placeholder="Enter linked PeerOrbit UID"/><button type="button" onClick={sendTest} disabled={busy||!testUid.trim()}>Send test notification</button><button type="button" className="secondary" onClick={sendPending} disabled={busy}>Send pending now</button><button type="button" className="secondary" onClick={retry} disabled={busy||!(status?.counts?.failed>0)}>Retry failed notifications</button></div>
     </div>
     <div className="pg-tg-panel">
-      <div className="pg-tg-panel-head"><div><h3>Recent notification activity</h3><p>Delivery results recorded by PEERGOLD's own PostgreSQL database.</p></div></div>
+      <div className="pg-tg-panel-head"><div><h3>Recent notification activity</h3><p>Delivery results recorded by PEERORBIT's own PostgreSQL database.</p></div></div>
       <div className="pg-tg-table-wrap"><table><thead><tr><th>Date</th><th>UID</th><th>Member</th><th>Event</th><th>Status</th><th>Details</th></tr></thead><tbody>
         {logs.map(l=><tr key={l.id}><td>{new Date(l.created_at).toLocaleString()}</td><td>{l.user_code||'—'}</td><td>{l.full_name||'—'}</td><td>{l.event_type}</td><td><span className={l.status==='SENT'?'good':l.status==='FAILED'?'bad':'muted'}>{l.status}</span></td><td>{l.error_message||'—'}</td></tr>)}
         {!logs.length&&<tr><td colSpan="6" className="empty">No notification history yet.</td></tr>}

@@ -41,7 +41,7 @@ const accountInterface = new Interface(ACCOUNT_ABI);
 
 function config() {
   const chainId = Number(process.env.PEERGOLD_CHAIN_ID || 97);
-  if (chainId !== 97) throw new Error("PEERGOLD test integration is restricted to BNB Testnet (chain ID 97).");
+  if (chainId !== 97) throw new Error("PEERORBIT test integration is restricted to BNB Testnet (chain ID 97).");
   const rpcUrl = String(process.env.PEERGOLD_RPC_URL || "https://bsc-testnet-dataseed.bnbchain.org").trim();
   const fallbackUrls = String(process.env.PEERGOLD_RPC_FALLBACK_URLS || "https://bsc-testnet.bnbchain.org,https://bsc-prebsc-dataseed.bnbchain.org")
     .split(",").map((url) => url.trim()).filter(Boolean);
@@ -181,7 +181,7 @@ async function validateAccountConfiguration({ ownerAddress, accountAddress }) {
   if(!privateKey) throw Object.assign(new Error('PEERGOLD_ADMIN_PRIVATE_KEY is not configured on the backend.'),{status:503});
   let signerAddress;
   try { signerAddress=new Wallet(privateKey).address; }
-  catch { throw Object.assign(new Error('The backend PEERGOLD admin signing key is invalid.'),{status:503}); }
+  catch { throw Object.assign(new Error('The backend PEERORBIT admin signing key is invalid.'),{status:503}); }
   if(getAddress(factoryAdmin).toLowerCase()!==getAddress(signerAddress).toLowerCase())
     throw Object.assign(new Error('The backend admin signing wallet does not match the deployed Factory admin. No payment approval should be made.'),{status:409});
   if(getAddress(mappedAccount).toLowerCase()!==getAddress(accountAddress).toLowerCase())
@@ -269,7 +269,7 @@ async function signPHAuthorization({ accountAddress, ownerAddress, phRequestId, 
   if (chainOwner.toLowerCase() !== getAddress(ownerAddress).toLowerCase() ||
       chainToken.toLowerCase() !== cfg.tokenAddress.toLowerCase() ||
       mappedAccount.toLowerCase() !== getAddress(accountAddress).toLowerCase()) {
-    throw Object.assign(new Error("Individual PEERGOLD account does not match the verified member wallet and configured token."), { status: 409 });
+    throw Object.assign(new Error("Individual PEERORBIT account does not match the verified member wallet and configured token."), { status: 409 });
   }
   const phRequestBytes32 = keccak256(toUtf8Bytes(String(phRequestId)));
   const domain = { name: "PEERGOLD User Account", version: "1", chainId: 97, verifyingContract: getAddress(accountAddress) };
@@ -325,7 +325,7 @@ async function signPHBatchAuthorizations({ accountAddress, ownerAddress, instruc
   if (chainOwner.toLowerCase() !== normalizedOwner.toLowerCase() ||
       chainToken.toLowerCase() !== cfg.tokenAddress.toLowerCase() ||
       mappedAccount.toLowerCase() !== normalizedAccount.toLowerCase()) {
-    throw Object.assign(new Error("Individual PEERGOLD account does not match the verified member wallet and configured token."), { status: 409 });
+    throw Object.assign(new Error("Individual PEERORBIT account does not match the verified member wallet and configured token."), { status: 409 });
   }
 
   const domain = { name: "PEERGOLD User Account", version: "1", chainId: 97, verifyingContract: normalizedAccount };
@@ -399,7 +399,7 @@ async function verifySystemFeeTransfer({ txHash, senderAddress, recipientAddress
   }).filter((event) => event?.name === "Transfer" &&
     event.args.from.toLowerCase() === getAddress(senderAddress).toLowerCase() &&
     event.args.to.toLowerCase() === expectedRecipient && event.args.value === expectedAmount);
-  if (matching.length !== 1) throw Object.assign(new Error(`Transaction must contain exactly one ${amount} token transfer to the configured PEERGOLD receiving wallet.`), { status: 400 });
+  if (matching.length !== 1) throw Object.assign(new Error(`Transaction must contain exactly one ${amount} token transfer to the configured PEERORBIT receiving wallet.`), { status: 400 });
   return { transactionHash: receipt.hash, blockNumber: receipt.blockNumber, senderAddress: getAddress(senderAddress), recipientAddress: getAddress(recipientAddress) };
 }
 
@@ -424,7 +424,7 @@ async function verifyPHTransaction({ txHash, accountAddress, ownerAddress, phReq
   }
   if (!receipt || receipt.status !== 1) throw Object.assign(new Error("PH transaction is not confirmed successfully on BNB Testnet."), { status: 400 });
   if (receipt.to?.toLowerCase() !== normalizedAccount.toLowerCase() || receipt.from.toLowerCase() !== normalizedOwner.toLowerCase()) {
-    throw Object.assign(new Error("Transaction sender or destination does not match this PEERGOLD PH request."), { status: 400 });
+    throw Object.assign(new Error("Transaction sender or destination does not match this PEERORBIT PH request."), { status: 400 });
   }
   const transfers = [];
   const paidEvents = [];
@@ -458,13 +458,13 @@ async function verifyPHTransaction({ txHash, accountAddress, ownerAddress, phReq
     event.args.sender.toLowerCase() !== normalizedOwner.toLowerCase() ||
     event.args.recipient.toLowerCase() !== expectedRecipients[index] ||
     event.args.amount !== 10_000_000n || Number(event.args.splitIndex) !== index + 1)) {
-    throw Object.assign(new Error("PEERGOLD account payment events do not match the approved PH instruction."), { status: 400 });
+    throw Object.assign(new Error("PEERORBIT account payment events do not match the approved PH instruction."), { status: 400 });
   }
   if (!executedEvent || executedEvent.args.phRequestId.toLowerCase() !== phRequestBytes32.toLowerCase() ||
       executedEvent.args.sender.toLowerCase() !== normalizedOwner.toLowerCase() ||
       executedEvent.args.recipientA.toLowerCase() !== expectedA || executedEvent.args.recipientB.toLowerCase() !== expectedB ||
       executedEvent.args.totalAmount !== 20_000_000n) {
-    throw Object.assign(new Error("PEERGOLD payment completion event is missing or does not match this PH request."), { status: 400 });
+    throw Object.assign(new Error("PEERORBIT payment completion event is missing or does not match this PH request."), { status: 400 });
   }
   // Wave 2: verify executedPH flag & block timestamp in parallel.
   const [isExecuted, minedBlock] = await Promise.all([
@@ -502,7 +502,7 @@ async function verifyBatchPHTransaction({ txHash, accountAddress, ownerAddress, 
   const normalizedAccountLower = normalizedAccount.toLowerCase();
   const normalizedOwnerLower = normalizedOwner.toLowerCase();
   if (receipt.to?.toLowerCase() !== normalizedAccountLower || receipt.from.toLowerCase() !== normalizedOwnerLower) {
-    throw Object.assign(new Error("Batch transaction sender or destination does not match this PEERGOLD account."), { status: 400 });
+    throw Object.assign(new Error("Batch transaction sender or destination does not match this PEERORBIT account."), { status: 400 });
   }
 
   const expectedRecipients = [];
@@ -561,7 +561,7 @@ async function verifyBatchPHTransaction({ txHash, accountAddress, ownerAddress, 
     throw Object.assign(new Error("One or more PH completion events do not match the authorized batch."), { status: 400 });
   }
 
-  if (batchEvents.length !== 1) throw Object.assign(new Error("The PEERGOLD PHBatchExecuted event is missing or duplicated."), { status: 400 });
+  if (batchEvents.length !== 1) throw Object.assign(new Error("The PEERORBIT PHBatchExecuted event is missing or duplicated."), { status: 400 });
   const batchEvent = batchEvents[0];
   const emittedIds = Array.from(batchEvent.args.phRequestIds, (id) => id.toLowerCase());
   if (emittedIds.length !== expectedIds.length || emittedIds.some((id, index) => id !== expectedIds[index]) ||

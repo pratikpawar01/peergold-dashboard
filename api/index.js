@@ -1,4 +1,4 @@
-// PEERGOLD centralized Vercel API entry point.
+// PEERORBIT centralized Vercel API entry point.
 // Vercel rewrites /api/* here; restore the original Express URL so the
 // same backend/app.js routes work on Vercel and on a VPS.
 import app from "../backend/app.js";
@@ -35,7 +35,7 @@ export default function handler(req, res) {
 
     return app(req, res);
   } catch (error) {
-    console.error("PEERGOLD Vercel API gateway error:", error.message);
+    console.error("PEERORBIT Vercel API gateway error:", error.message);
     return res.status(500).json({
       success: false,
       message: "API gateway error."

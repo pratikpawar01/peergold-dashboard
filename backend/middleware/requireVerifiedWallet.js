@@ -32,7 +32,7 @@ async function requireVerifiedWallet(req, res, next) {
 
     const connectedAddress = String(req.headers["x-connected-wallet"] || "").trim();
     if (!connectedAddress || connectedAddress.toLowerCase() !== String(walletAddress).toLowerCase()) {
-      return res.status(403).json({ success: false, code: "WALLET_NOT_LINKED_TO_ACCOUNT", message: "This wallet address is not linked with your PEERGOLD ID. Connect your whitelisted wallet." });
+      return res.status(403).json({ success: false, code: "WALLET_NOT_LINKED_TO_ACCOUNT", message: "This wallet address is not linked with your PEERORBIT ID. Connect your whitelisted wallet." });
     }
 
     // The wallet ownership proof is permanent and stored in members. Requiring a

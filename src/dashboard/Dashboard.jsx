@@ -612,11 +612,11 @@ function TelegramConnectCard() {
   };
 
   const disconnect = async () => {
-    if (!window.confirm('Disconnect Telegram from this PEERGOLD UID? Other PEERGOLD accounts linked to the same Telegram chat will remain connected.')) return;
+    if (!window.confirm('Disconnect Telegram from this PEERORBIT UID? Other PEERORBIT accounts linked to the same Telegram chat will remain connected.')) return;
     setBusy(true); setError(''); setMessage(''); setPendingLink('');
     try {
       await apiRequest('/telegram/link', { method: 'DELETE' });
-      setAccount(null); setMessage('Telegram has been disconnected from this PEERGOLD account.');
+      setAccount(null); setMessage('Telegram has been disconnected from this PEERORBIT account.');
     } catch (e) { setError(e?.message || 'Could not disconnect Telegram.'); }
     finally { setBusy(false); }
   };
@@ -659,7 +659,7 @@ function TelegramConnectCard() {
           style={{ top: `${infoPos.top}px`, left: `${infoPos.left}px`, width: `${infoPos.width}px` }}
         >
           <div className="pg-streak-info-item">
-            <p>Connect this UID to receive PH, GH and streak notifications. You can link multiple PEERGOLD UIDs to the same Telegram chat by repeating this step from each account.</p>
+            <p>Connect this UID to receive PH, GH and streak notifications. You can link multiple PEERORBIT UIDs to the same Telegram chat by repeating this step from each account.</p>
           </div>
         </div>,
         document.body
@@ -1165,16 +1165,16 @@ export default function Dashboard({ user, onLogout }) {
       setWalletGuardMessage(
         error.code === "WALLET_WHITELISTED_BY_ANOTHER_USER"
           ? "This wallet is associated with another user. Please switch wallets to continue."
-          : "This wallet is not linked with your PEERGOLD account. Please switch wallets to continue."
+          : "This wallet is not linked with your PEERORBIT account. Please switch wallets to continue."
       );
       return false;
     }
     if (!walletAddress) {
-      setWalletGuardMessage("Your PEERGOLD account does not have a verified wallet yet. Please verify the connected wallet using the wallet control above.");
+      setWalletGuardMessage("Your PEERORBIT account does not have a verified wallet yet. Please verify the connected wallet using the wallet control above.");
       return false;
     }
     if (connectedWalletAddress.toLowerCase() !== walletAddress.toLowerCase()) {
-      setWalletGuardMessage("This wallet is not linked with your PEERGOLD account. Please switch to your linked wallet.");
+      setWalletGuardMessage("This wallet is not linked with your PEERORBIT account. Please switch to your linked wallet.");
       return false;
     }
     // Wallet ownership is permanently verified by the backend against the
@@ -1692,7 +1692,7 @@ export default function Dashboard({ user, onLogout }) {
       throw new Error("The USDT transfer reverted on BNB Testnet. The failed order is closed; you can start a new purchase.");
     }
     setPinVerifyStep(3);
-    setPinMessage("Transfer confirmed. PEERGOLD is verifying the payment and issuing your PINs…");
+    setPinMessage("Transfer confirmed. PEERORBIT is verifying the payment and issuing your PINs…");
     const result = await apiRequest("/member/pins/confirm", { method: "POST", timeoutMs: 90000, body: JSON.stringify({ orderId: order.orderId, txHash }) });
     setAvailablePinCount(Number(result.availablePinCount ?? availablePinCount + Number(result.quantity || order.quantity)));
     setMockUsdtBalance((current) => Math.max(0, Number(current || 0) - Number(result.totalAmount || order.totalAmount)).toFixed(6));
@@ -2175,10 +2175,10 @@ export default function Dashboard({ user, onLogout }) {
 
       const totalUnits = BigInt(phRequestIds.length) * 20_000_000n;
       const decimals = Number(decimalsRaw);
-      if (decimals !== 6) throw new Error(`MockUSDT returned ${decimals} decimals; PEERGOLD requires 6. No PH payment was sent.`);
+      if (decimals !== 6) throw new Error(`MockUSDT returned ${decimals} decimals; PEERORBIT requires 6. No PH payment was sent.`);
       if (balance < totalUnits) throw new Error(`Your wallet needs ${(Number(totalUnits) / 1_000_000).toFixed(2)} mUSDT for this batch.`);
       if (allowance < totalUnits) {
-        setPhMessage(`Approve ${(Number(totalUnits) / 1_000_000).toFixed(2)} mUSDT for your verified individual PEERGOLD account…`);
+        setPhMessage(`Approve ${(Number(totalUnits) / 1_000_000).toFixed(2)} mUSDT for your verified individual PEERORBIT account…`);
         const approvalHash = await walletClient.writeContract({ account: connectedWalletAddress, address: PEERGOLD_TOKEN_ADDRESS, abi: TOKEN_ABI, functionName: "approve", args: [activeAccountAddress, totalUnits] });
         const approvalReceipt = await peergoldReadClient.waitForTransactionReceipt({ hash: approvalHash });
         if (approvalReceipt.status !== "success") throw new Error("MockUSDT approval transaction reverted. No PH batch was sent.");
@@ -2297,7 +2297,7 @@ export default function Dashboard({ user, onLogout }) {
     let submittedSingleTxHash = "";
     try {
       if (!activeAccountAddress) {
-        setPhMessage("Checking your individual PEERGOLD account…");
+        setPhMessage("Checking your individual PEERORBIT account…");
         const onChainAccount = await peergoldReadClient.readContract({
           address: PEERGOLD_FACTORY_ADDRESS,
           abi: FACTORY_ABI,
@@ -2344,7 +2344,7 @@ export default function Dashboard({ user, onLogout }) {
       if (balance < 20_000_000n) throw new Error("Your wallet needs at least 20 mUSDT. Ask the testnet administrator to mint MockUSDT to this test wallet.");
       let singleApprovalConfirmed = false;
       if (allowance < 20_000_000n) {
-        setPhMessage("Please approve 20 mUSDT for your individual PEERGOLD account in your wallet…");
+        setPhMessage("Please approve 20 mUSDT for your individual PEERORBIT account in your wallet…");
         const approvalHash = await walletClient.writeContract({
           account: connectedWalletAddress,
           address: PEERGOLD_TOKEN_ADDRESS,
@@ -2459,7 +2459,7 @@ export default function Dashboard({ user, onLogout }) {
       setPinTransferMessage("");
       setPinTransferSuccess({
         quantity: Number(result.quantity ?? pinTransferQuantity),
-        recipientName: result.recipientName || result.recipient?.fullName || pinTransferRecipient.fullName || "PEERGOLD member",
+        recipientName: result.recipientName || result.recipient?.fullName || pinTransferRecipient.fullName || "PEERORBIT member",
         recipientUserId: result.recipientUserId || result.recipient?.userId || pinTransferRecipient.userId || pinTransferUserId.trim(),
         transferId: result.transferId || result.transferBatchId || result.transfer?.transferId || ""
       });
@@ -2822,7 +2822,7 @@ export default function Dashboard({ user, onLogout }) {
             <span className="font-display" style={{ fontSize: "1.25rem", fontWeight: 800 }}>P</span>
           </CrownBadge>
           <span className="pg-brand-text">
-            <b>PEER<span>GOLD</span></b>
+            <b>PEER<span>ORBIT</span></b>
             <small>HELPING NETWORK</small>
           </span>
         </div>
@@ -2859,7 +2859,7 @@ export default function Dashboard({ user, onLogout }) {
             <div>
               <p className="pg-eyebrow">MEMBER AREA</p>
               <h1>{page}</h1>
-              <p className="pg-subheading">Manage your PEERGOLD account.</p>
+              <p className="pg-subheading">Manage your PEERORBIT account.</p>
             </div>
           </div>
         )}
@@ -2914,7 +2914,7 @@ export default function Dashboard({ user, onLogout }) {
               <div style={{ position: "relative", zIndex: 4 }}>
                 <p className="pg-eyebrow">GROW YOUR NETWORK</p>
                 <h2 className="pg-rn-h2">Your invite link</h2>
-                <p className="pg-subheading">Share your referral link to invite new members to PEERGOLD.</p>
+                <p className="pg-subheading">Share your referral link to invite new members to PEERORBIT.</p>
               </div>
               <div className="inset-panel pg-rn-invite-box" style={{ position: "relative", zIndex: 4 }}>
                 <span className="pg-rn-invite-url">{inviteUrl}</span>
@@ -4344,7 +4344,7 @@ export default function Dashboard({ user, onLogout }) {
 
               {phMessage && <p className="pg-wallet-message" role="status">{phMessage}</p>}
               <p className="pg-notice">
-                <Icon name="shield" size={17} /> BNB Testnet: after GH assignment, send one PH individually or use Send All PH for up to 10 fully matched requests in one transaction. PEERGOLD verifies every recipient transfer and PH reference before completing records.
+                <Icon name="shield" size={17} /> BNB Testnet: after GH assignment, send one PH individually or use Send All PH for up to 10 fully matched requests in one transaction. PEERORBIT verifies every recipient transfer and PH reference before completing records.
               </p>
             </HaloShell>
 
@@ -5763,7 +5763,7 @@ export default function Dashboard({ user, onLogout }) {
               const rcptRef = String(pinPurchaseSuccess.reference || "");
               const copyFullReceipt = () => {
                 const text = [
-                  "PeerGold PIN Shop — Payment Confirmed",
+                  "PeerOrbit PIN Shop — Payment Confirmed",
                   `Quantity: ${pinPurchaseSuccess.quantity} PIN(s)`,
                   `Order value: ${formatUsdtAmount(pinPurchaseSuccess.totalAmount)} USDT`,
                   `Order ID: ${rcptRef}`,
@@ -6091,7 +6091,7 @@ export default function Dashboard({ user, onLogout }) {
                 </div>
               ))}
             </div>
-            <p className="pg-notice"><Icon name="shield" size={17} /> Account details and verified wallet are loaded from your PEERGOLD member profile.</p>
+            <p className="pg-notice"><Icon name="shield" size={17} /> Account details and verified wallet are loaded from your PEERORBIT member profile.</p>
           </HaloShell>
         )}
 
@@ -6100,7 +6100,7 @@ export default function Dashboard({ user, onLogout }) {
           <HaloShell halo="saffron-indigo" className="pg-pin-wallet-page" innerClassName="pg-rn-stack pg-rn-stack-lg">
             <div className="between">
               <div>
-                <p className="pg-eyebrow">PEERGOLD PIN LEDGER</p>
+                <p className="pg-eyebrow">PEERORBIT PIN LEDGER</p>
                 <h2 className="pg-rn-h2">Pin Wallet</h2>
                 <p className="pg-subheading">A clear record of PIN purchases, received PINs and PH usage.</p>
               </div>
@@ -6218,7 +6218,7 @@ export default function Dashboard({ user, onLogout }) {
               <div style={{ marginBottom: 8 }}>
                 
                 <h3 className="pg-rn-h3">PIN Received History</h3>
-                <p className="pg-subheading">PINs received from other PEERGOLD members.</p>
+                <p className="pg-subheading">PINs received from other PEERORBIT members.</p>
               </div>
               <div className="table-scroll pg-pin-transfer-history-wrap">
                 <table className="pg-table pg-pin-wallet-table">
@@ -6323,12 +6323,12 @@ export default function Dashboard({ user, onLogout }) {
               <span>Logout</span>
               <Icon name="arrow" size={14} />
             </button>
-            <div className="pg-drawer-foot">PEERGOLD • MEMBER MENU</div>
+            <div className="pg-drawer-foot">PEERORBIT • MEMBER MENU</div>
           </aside>
         </div>
       )}
 
-      <footer className="pg-footer-note">PEERGOLD UI CONCEPT · MIDNIGHT INDIGO × MOLTEN SAFFRON · ROYAL NEON STUDIO</footer>
+      <footer className="pg-footer-note">PEERORBIT UI CONCEPT · MIDNIGHT INDIGO × MOLTEN SAFFRON · ROYAL NEON STUDIO</footer>
 
       {/* PH REQUEST SUCCESS MODAL */}
       {phRequestSuccess && (
@@ -6355,7 +6355,7 @@ export default function Dashboard({ user, onLogout }) {
         const sentTx = String(phPaymentSuccess.txHash || "");
         const copyPhReceipt = () => {
           const text = [
-            "PeerGold PH Transfer — Payment Verified",
+            "PeerOrbit PH Transfer — Payment Verified",
             `PH Quantity: ${sentCount} PH${sentCount > 1 ? "s" : ""}`,
             `Total Value: ${formatUsdtAmount(phPaymentSuccess.amount)} USDT`,
             ...(sentTx ? [`Transaction: ${sentTx}`] : []),

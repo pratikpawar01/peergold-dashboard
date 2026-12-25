@@ -1,4 +1,4 @@
-// PEERGOLD uses three independent clocks. All stored timestamps are UTC;
+// PEERORBIT uses three independent clocks. All stored timestamps are UTC;
 // daily cutoffs are derived from the IST cycle start recorded on each PH.
 const DAILY_STREAK_WINDOW_MS = 24 * 60 * 60 * 1000;
 const PH_GRACE_WINDOW_MS = 24 * 60 * 60 * 1000;

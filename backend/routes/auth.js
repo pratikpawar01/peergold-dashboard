@@ -68,7 +68,7 @@ const MAX_OTP_ATTEMPTS = 5;
 
 
 // --------------------------------------------------
-// PEERGOLD CUSTOM CAPTCHA
+// PEERORBIT CUSTOM CAPTCHA
 // --------------------------------------------------
 const captchaLimiter = createRateLimiter(30, "Too many CAPTCHA requests. Please wait and try again.");
 const captchaAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -297,18 +297,18 @@ async function sendOtpEmail(to, code, purpose, testAlias = false) {
   const isRegistration = purpose === "registration";
   const isPasswordReset = purpose === "password_reset";
   const subject = isRegistration
-    ? "PEERGOLD: Confirm your registration"
+    ? "PEERORBIT: Confirm your registration"
     : isPasswordReset
-      ? "PEERGOLD: Password reset verification"
-      : "PEERGOLD security verification";
+      ? "PEERORBIT: Password reset verification"
+      : "PEERORBIT security verification";
   const emailHeading = isPasswordReset ? "Reset your password" : "Confirm your registration";
   const emailInstruction = isPasswordReset
     ? "Use the secure verification code below to confirm your email before creating a new password."
-    : "Use the secure verification code below to confirm your email and activate your PEERGOLD member account.";
+    : "Use the secure verification code below to confirm your email and activate your PEERORBIT member account.";
 
   const label = testAlias
     ? "TEST ACCOUNT — OTP for the synthetic address shown below"
-    : "Your PEERGOLD verification code";
+    : "Your PEERORBIT verification code";
 
   const html = `
   <!doctype html>
@@ -317,8 +317,8 @@ async function sendOtpEmail(to, code, purpose, testAlias = false) {
     <body style="margin:0;padding:28px 12px;background:#08090c;font-family:Arial,Helvetica,sans-serif;color:#f4f0e4;">
       <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:600px;margin:0 auto;background:#101115;border:1px solid #3b321b;border-radius:20px;overflow:hidden;">
         <tr><td style="padding:30px 28px 24px;text-align:center;background:linear-gradient(135deg,#1c1a13,#0d0e12);border-bottom:1px solid #3b321b;">
-          <div style="display:inline-block;padding:10px 15px;border:1px solid #8d7128;border-radius:14px;color:#f4d36a;font-size:13px;font-weight:bold;letter-spacing:3px;">PG</div>
-          <h1 style="margin:15px 0 5px;color:#f4d36a;font-size:23px;letter-spacing:2px;">PEERGOLD</h1>
+          <div style="display:inline-block;padding:10px 15px;border:1px solid #8d7128;border-radius:14px;color:#f4d36a;font-size:13px;font-weight:bold;letter-spacing:3px;">PO</div>
+          <h1 style="margin:15px 0 5px;color:#f4d36a;font-size:23px;letter-spacing:2px;">PEERORBIT</h1>
           <p style="margin:0;color:#a9a18c;font-size:10px;letter-spacing:2px;">SECURE MEMBER ACCESS</p>
         </td></tr>
         <tr><td style="padding:32px 28px 14px;text-align:center;">
@@ -335,9 +335,9 @@ async function sendOtpEmail(to, code, purpose, testAlias = false) {
         </td></tr>
         <tr><td style="padding:20px 28px 30px;text-align:center;">
           <p style="margin:0 0 8px;color:#f0d47b;font-size:13px;font-weight:bold;">&#9201; This code expires in ${OTP_TTL_MINUTES} minutes.</p>
-          <p style="margin:0 auto;max-width:420px;color:#a9a69d;font-size:12px;line-height:1.7;">For your protection, never share this code with anyone. PEERGOLD support will never ask you to disclose your OTP.</p>
+          <p style="margin:0 auto;max-width:420px;color:#a9a69d;font-size:12px;line-height:1.7;">For your protection, never share this code with anyone. PEERORBIT support will never ask you to disclose your OTP.</p>
           <div style="height:1px;margin:24px 0;background:#302b20;"></div>
-          <p style="margin:0;color:#817d72;font-size:11px;line-height:1.6;">If you did not request this verification, you can safely ignore this email.<br>© 2026 PEERGOLD. All rights reserved.</p>
+          <p style="margin:0;color:#817d72;font-size:11px;line-height:1.6;">If you did not request this verification, you can safely ignore this email.<br>© 2026 PEERORBIT. All rights reserved.</p>
         </td></tr>
       </table>
     </body>
@@ -494,13 +494,13 @@ router.post("/register", registrationOtpLimiter, async (req, res, next) => {
     if (!rootState.rowCount) {
       const count = await pool.query("SELECT COUNT(*)::int AS total FROM members");
       if (Number(count.rows[0]?.total || 0) > 0) {
-        return res.status(503).json({ success:false, message:"The existing PEERGOLD members need a one-time root ADMIN setup before registration can continue." });
+        return res.status(503).json({ success:false, message:"The existing PEERORBIT members need a one-time root ADMIN setup before registration can continue." });
       }
       if (sponsorCode) {
-        return res.status(400).json({ success:false, message:"The first PEERGOLD account does not need a referral code. Leave the sponsor field empty." });
+        return res.status(400).json({ success:false, message:"The first PEERORBIT account does not need a referral code. Leave the sponsor field empty." });
       }
     } else if (rootState.rows[0].status !== "active") {
-      return res.status(503).json({ success:false, message:"The PEERGOLD root ADMIN ID is inactive. Registration is temporarily unavailable." });
+      return res.status(503).json({ success:false, message:"The PEERORBIT root ADMIN ID is inactive. Registration is temporarily unavailable." });
     }
 
     const testAlias = testMode && syntheticEmail;
@@ -693,17 +693,17 @@ router.post(
       if (!rootResult.rowCount) {
         const memberCount = await client.query("SELECT COUNT(*)::int AS total FROM members");
         if (Number(memberCount.rows[0]?.total || 0) !== 0) {
-          throw Object.assign(new Error("The existing PEERGOLD members need a one-time root ADMIN setup before registration can continue."), { status: 503 });
+          throw Object.assign(new Error("The existing PEERORBIT members need a one-time root ADMIN setup before registration can continue."), { status: 503 });
         }
         if (resolvedSponsorCode) {
-          throw Object.assign(new Error("The first PEERGOLD account does not need a referral code. Leave the sponsor field empty."), { status: 400 });
+          throw Object.assign(new Error("The first PEERORBIT account does not need a referral code. Leave the sponsor field empty."), { status: 400 });
         }
         resolvedSponsorCode = "";
         isInitialRoot = true;
       } else {
         const root = rootResult.rows[0];
         if (root.status !== "active") {
-          throw Object.assign(new Error("The PEERGOLD root ADMIN ID is inactive. Registration is temporarily unavailable."), { status: 503 });
+          throw Object.assign(new Error("The PEERORBIT root ADMIN ID is inactive. Registration is temporarily unavailable."), { status: 503 });
         }
         if (!resolvedSponsorCode) {
           resolvedSponsorCode = String(root.referral_code).toUpperCase();

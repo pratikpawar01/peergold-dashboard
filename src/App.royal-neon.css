@@ -1,7 +1,7 @@
 @import url('https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;800&family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
 
 /* ============================================================================
-   PEERGOLD · ROYAL NEON AUTH SHELL (App.royal-neon.css)
+   PEERORBIT · ROYAL NEON AUTH SHELL (App.royal-neon.css)
    Centered single-card auth layout (Welcome back / intro panel removed).
    Scoped strictly to .pg-auth-shell so Dashboard & AdminPanel never clash.
    Locked configuration:
@@ -1041,7 +1041,7 @@
 }
 
 
-/* PEERGOLD CAPTCHA — compact form-field treatment */
+/* PEERORBIT CAPTCHA — compact form-field treatment */
 .pg-captcha-compact{margin:12px 0 10px;width:100%;}
 .pg-captcha-compact .field-label{margin:0 0 7px;align-items:center;}
 .pg-captcha-compact .field-label span{display:inline-flex;align-items:center;gap:6px;}

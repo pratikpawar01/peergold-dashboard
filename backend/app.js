@@ -50,7 +50,7 @@ app.use("/api", (req, _res, next) => {
   next();
 });
 
-app.get("/", (_req, res) => res.json({ success: true, message: "PEERGOLD backend is running." }));
+app.get("/", (_req, res) => res.json({ success: true, message: "PEERORBIT backend is running." }));
 app.get("/api/health", async (_req, res) => {
   try {
     await pool.query("SELECT 1");
@@ -146,7 +146,7 @@ app.use("/api", (req, res) => {
 
 
 app.use((err, req, res, _next) => {
-  console.error("PEERGOLD API ERROR:", {
+  console.error("PEERORBIT API ERROR:", {
     path: req.originalUrl,
     message: err.message,
     code: err.code,

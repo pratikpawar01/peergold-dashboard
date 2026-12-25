@@ -91,7 +91,7 @@ member.post('/tickets', ticketLimiter, async(req,res,next)=>{
       oldWallet=String(memberRow.rows[0].verified_wallet_address).toLowerCase();
       if(proposedWallet===oldWallet) throw fail('The replacement wallet must be different from the current wallet.');
       const assigned=await client.query('SELECT id FROM members WHERE LOWER(verified_wallet_address)=LOWER($1) AND id<>$2::uuid LIMIT 1',[proposedWallet,req.auth.sub]);
-      if(assigned.rowCount) throw fail('This wallet is already linked to another PEERGOLD account.',409);
+      if(assigned.rowCount) throw fail('This wallet is already linked to another PEERORBIT account.',409);
       status='OPEN';
     }
     const ticketId=crypto.randomUUID(), code=ticketCode();
@@ -136,11 +136,11 @@ member.post('/tickets/:id/wallet-challenge', walletProofLimiter, async(req,res,n
     }
     const mapped=String(row.verified_wallet_address||'').toLowerCase();
     if(mapped && mapped!==address) {
-      throw fail('A different wallet is currently mapped to this PEERGOLD account. Contact support before continuing.',409);
+      throw fail('A different wallet is currently mapped to this PEERORBIT account. Contact support before continuing.',409);
     }
     const id=crypto.randomUUID(), nonce=crypto.randomBytes(24).toString('hex'), expires=new Date(Date.now()+5*60*1000);
-    const origin=String(req.headers.origin||process.env.APP_ORIGIN||'PEERGOLD').replace(/[\r\n]/g,'');
-    const message=['PEERGOLD Wallet Change Ownership Verification','',`Ticket: ${row.ticket_code}`,`Account: ${req.auth.sub}`,`Wallet: ${address}`,'Chain ID: 97',`Challenge: ${id}`,`Nonce: ${nonce}`,`Expires At: ${expires.toISOString()}`,`Origin: ${origin}`,'','Sign this message only to prove control of the proposed replacement wallet. It does not authorize a transfer.'].join('\n');
+    const origin=String(req.headers.origin||process.env.APP_ORIGIN||'PEERORBIT').replace(/[\r\n]/g,'');
+    const message=['PEERORBIT Wallet Change Ownership Verification','',`Ticket: ${row.ticket_code}`,`Account: ${req.auth.sub}`,`Wallet: ${address}`,'Chain ID: 97',`Challenge: ${id}`,`Nonce: ${nonce}`,`Expires At: ${expires.toISOString()}`,`Origin: ${origin}`,'','Sign this message only to prove control of the proposed replacement wallet. It does not authorize a transfer.'].join('\n');
     await client.query(`INSERT INTO support_wallet_change_challenges(id,ticket_id,member_id,wallet_address,message,expires_at) VALUES($1::uuid,$2::uuid,$3::uuid,$4,$5,$6)`,[id,row.id,req.auth.sub,address,message,expires]);
     await client.query(`INSERT INTO wallet_change_events(ticket_id,actor_type,actor_id,event_key,event_note,metadata)
       VALUES($1::uuid,'MEMBER',$2::uuid,'NEW_WALLET_CONNECTED','Member connected the exact admin-approved replacement wallet',$3::jsonb)`,
@@ -180,7 +180,7 @@ member.post('/tickets/:id/wallet-verify', walletProofLimiter, async(req,res,next
     const currentMapping=String(member.rows[0].verified_wallet_address||'').toLowerCase();
     const approvedMapping=String(c.wallet_address||'').toLowerCase();
     if(currentMapping && currentMapping!==approvedMapping) {
-      throw fail('A different wallet is currently mapped to this PEERGOLD account. Contact an administrator before completing the migration.',409);
+      throw fail('A different wallet is currently mapped to this PEERORBIT account. Contact an administrator before completing the migration.',409);
     }
     await client.query('UPDATE support_wallet_change_challenges SET consumed_at=NOW() WHERE id=$1::uuid',[challengeId]);
     await client.query(`INSERT INTO wallet_migration_audit(ticket_id,member_id,old_wallet_address,new_wallet_address,previous_peergold_account_address,approved_by,details)
@@ -193,7 +193,7 @@ member.post('/tickets/:id/wallet-verify', walletProofLimiter, async(req,res,next
       [req.params.id,req.auth.sub,JSON.stringify({walletAddress:c.wallet_address,challengeId})]);
     await client.query(`INSERT INTO support_messages(ticket_id,sender_type,sender_id,message) VALUES($1::uuid,'SYSTEM',NULL,'Replacement wallet ownership verified. The wallet migration is complete.')`,[req.params.id]);
     await client.query('COMMIT');
-    res.json({success:true,message:'Replacement wallet verified and activated for your existing PEERGOLD User ID.'});
+    res.json({success:true,message:'Replacement wallet verified and activated for your existing PEERORBIT User ID.'});
   }catch(e){await client.query('ROLLBACK').catch(()=>{});if(e.code==='23505')return res.status(409).json({success:false,message:'The replacement wallet is already linked to another account.'});next(e);}finally{client.release();}
 });
 member.get('/tickets/:id', async(req,res,next)=>{
@@ -377,8 +377,8 @@ admin.post('/wallet-change/:id/decision',async(req,res,next)=>{
       await client.query(`UPDATE support_tickets SET status='AWAITING_NEW_WALLET_VERIFICATION',workflow_state='AWAITING_NEW_WALLET_VERIFICATION',approved_by=$1,approved_at=NOW(),decision='APPROVED',decision_reason=$2,updated_at=NOW() WHERE id=$3::uuid`,[req.auth.email,reason,req.params.id]);
       await client.query(`INSERT INTO support_messages(ticket_id,sender_type,sender_id,message) VALUES($1::uuid,'SYSTEM',NULL,$2)`,[req.params.id,'Admin approved the wallet replacement. The old wallet authorization has been restricted. Connect and verify only the exact approved replacement wallet.']);
       await client.query(`INSERT INTO wallet_change_events(ticket_id,actor_type,actor_label,event_key,event_note) VALUES
-        ($1::uuid,'SYSTEM','PEERGOLD','OLD_WALLET_RESTRICTED','Old wallet removed from active whitelist and wallet authorization restricted'),
-        ($1::uuid,'SYSTEM','PEERGOLD','MEMBER_NOTIFIED','Member notified that the approved replacement wallet is ready for ownership verification')`,[req.params.id]);
+        ($1::uuid,'SYSTEM','PEERORBIT','OLD_WALLET_RESTRICTED','Old wallet removed from active whitelist and wallet authorization restricted'),
+        ($1::uuid,'SYSTEM','PEERORBIT','MEMBER_NOTIFIED','Member notified that the approved replacement wallet is ready for ownership verification')`,[req.params.id]);
     }else if(decision==='REJECT'){
       await client.query(`UPDATE support_tickets SET status='CLOSED',workflow_state='REJECTED',closed_at=NOW(),closed_by=$1,decision='REJECTED',decision_reason=$2,updated_at=NOW() WHERE id=$3::uuid`,[req.auth.email,reason,req.params.id]);
       await client.query(`INSERT INTO support_messages(ticket_id,sender_type,sender_id,message) VALUES($1::uuid,'SYSTEM',NULL,$2)`,[req.params.id,`Wallet replacement request rejected: ${reason}`]);
