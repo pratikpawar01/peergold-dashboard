@@ -3063,49 +3063,103 @@ export default function Dashboard({ user, onLogout }) {
                         View history <Icon name="arrow-up-right" size={14} />
                       </button>
                     </div>
-                    <div className="pg-sr-box">
-                      <div className="pg-sr-head">
-                        <span className="pg-sr-badge">
-                          <FlameIcon size={15} />
-                          <span>Restore Your Streak</span>
-                        </span>
-                        <small>Timers are paused until your streak is restored.</small>
-                      </div>
-                      <p className="pg-subheading" style={{ margin: 0, padding: "7px 10px", borderRadius: 8, background: "rgba(250, 204, 21, 0.12)", border: "1px solid rgba(250, 204, 21, 0.42)", color: "#FDE68A", fontSize: "0.71rem", fontWeight: 600 }}>
-                        {isRestoreFreezeNow
-                          ? "Restoration is frozen from 11:00 PM to 12:00 AM IST."
-                          : "Restoration closes at 11:00 PM IST (frozen 11:00 PM – 12:00 AM IST). Restore before 11:00 PM IST to save your streak."}
-                      </p>
-                      <div className="pg-sr-stats">
-                        <div className="pg-sr-stat">
-                          <small>Total Streak</small>
-                          <strong className="mono">{rTotalStreak}</strong>
-                        </div>
-                        <div className="pg-sr-stat">
-                          <small>Total PH Done</small>
-                          <strong className="mono">{rTotalPh}</strong>
-                        </div>
-                        <div className="pg-sr-stat is-timer">
-                          <small>Time Remaining (23h)</small>
-                          <strong className="mono">{rCappedDisplay}</strong>
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        className="pg-gold-button pg-sr-cta"
-                        disabled={isRestoreFreezeNow}
-                        onClick={() => {
-                          setStreakRestoreSuccess(false);
-                          setStreakRestorePaidFee(null);
-                          setStreakRestoreVerifyStep(0);
-                          setStreakRestoreReceiptTx("");
-                          setStreakRestoreMessage("");
-                          setShowStreakRestoreModal(true);
+                    {isRestoreFreezeNow ? (
+                      <div
+                        className="pg-sr-box"
+                        style={{
+                          textAlign: "center",
+                          gap: 10,
+                          padding: "18px 14px",
+                          borderColor: "rgba(255, 107, 122, 0.48)",
+                          background:
+                            "radial-gradient(90% 80% at 50% 0%, rgba(255, 107, 122, 0.14), transparent 70%), rgba(13, 18, 43, 0.85)"
                         }}
                       >
-                        {isRestoreFreezeNow ? "Restore Frozen (11 PM–12 AM)" : `Restore Streak · ${rFee.toFixed(2)} USDT`}
-                      </button>
-                    </div>
+                        <div className="pg-sr-head" style={{ justifyContent: "center" }}>
+                          <span
+                            className="pg-sr-badge"
+                            style={{
+                              color: "#FFB3BA",
+                              background: "rgba(255, 107, 122, 0.16)",
+                              borderColor: "rgba(255, 107, 122, 0.45)"
+                            }}
+                          >
+                            <FlameIcon size={15} />
+                            <span>Your Streak Journey Ended</span>
+                          </span>
+                        </div>
+                        <p
+                          style={{
+                            margin: 0,
+                            fontSize: "0.84rem",
+                            lineHeight: 1.45,
+                            color: "#F8FAFF",
+                            fontWeight: 600
+                          }}
+                        >
+                          You lost <strong style={{ color: "#FFBA2B" }}>{rTotalStreak} {rTotalStreak === 1 ? "streak" : "streaks"}</strong>. Come tomorrow &amp; start New Streak Journey with PeerOrbit.
+                        </p>
+                        <div
+                          style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            gap: 6,
+                            margin: "2px auto 0",
+                            padding: "6px 12px",
+                            borderRadius: 999,
+                            background: "rgba(124, 138, 255, 0.14)",
+                            border: "1px solid rgba(124, 138, 255, 0.35)",
+                            color: "#C7D2FE",
+                            fontSize: "0.72rem",
+                            fontWeight: 700
+                          }}
+                        >
+                          New cycle opens at 12:00 AM IST
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="pg-sr-box">
+                        <div className="pg-sr-head">
+                          <span className="pg-sr-badge">
+                            <FlameIcon size={15} />
+                            <span>Restore Your Streak</span>
+                          </span>
+                          <small>Timers are paused until your streak is restored.</small>
+                        </div>
+                        <p className="pg-subheading" style={{ margin: 0, padding: "7px 10px", borderRadius: 8, background: "rgba(250, 204, 21, 0.12)", border: "1px solid rgba(250, 204, 21, 0.42)", color: "#FDE68A", fontSize: "0.71rem", fontWeight: 600 }}>
+                          Restoration closes at 11:00 PM IST (frozen 11:00 PM – 12:00 AM IST). Restore before 11:00 PM IST to save your streak.
+                        </p>
+                        <div className="pg-sr-stats">
+                          <div className="pg-sr-stat">
+                            <small>Total Streak</small>
+                            <strong className="mono">{rTotalStreak}</strong>
+                          </div>
+                          <div className="pg-sr-stat">
+                            <small>Total PH Done</small>
+                            <strong className="mono">{rTotalPh}</strong>
+                          </div>
+                          <div className="pg-sr-stat is-timer">
+                            <small>Time Remaining (23h)</small>
+                            <strong className="mono">{rCappedDisplay}</strong>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          className="pg-gold-button pg-sr-cta"
+                          onClick={() => {
+                            setStreakRestoreSuccess(false);
+                            setStreakRestorePaidFee(null);
+                            setStreakRestoreVerifyStep(0);
+                            setStreakRestoreReceiptTx("");
+                            setStreakRestoreMessage("");
+                            setShowStreakRestoreModal(true);
+                          }}
+                        >
+                          Restore Streak · {rFee.toFixed(2)} USDT
+                        </button>
+                      </div>
+                    )}
                   </div>
                 );
               })() : (
