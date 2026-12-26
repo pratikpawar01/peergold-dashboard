@@ -373,7 +373,7 @@ function PinWalletManagementWorkspace() {
 }
 
 function PlatformSettingsWorkspace() {
-  const defaults={pinPrice:5,ghDueHours:24};
+  const defaults={pinPrice:1,ghDueHours:24};
   const [settings,setSettings]=useState(defaults),[busy,setBusy]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState("");
   async function load(){setBusy(true);setError("");try{const r=await fetch(`${API}/admin/platform-settings`,{headers:adminHeaders()});const d=await r.json();if(!r.ok||!d.success)throw new Error(d.message||"Unable to load platform settings.");setSettings({...defaults,...d.settings});}catch(e){setError(e.message||"Unable to load platform settings.");}finally{setBusy(false);}}
   useEffect(()=>{load();},[]);

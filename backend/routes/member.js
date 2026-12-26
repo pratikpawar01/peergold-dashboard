@@ -192,7 +192,7 @@ const getPlatformSettings = async (db=pool) => {
   const r=await db.query("SELECT value FROM app_settings WHERE key='platform_settings'");
   const v=r.rows[0]?.value||{};
   const days=Array.isArray(v.ghInstallmentDays)&&v.ghInstallmentDays.length===2?v.ghInstallmentDays.map(Number):[8,16];
-  const parsed = {pinPrice:Number(v.pinPrice??5),ghInstallmentDays:days,ghDueHours:Math.max(1,Math.min(168,Math.floor(Number(v.ghDueHours??24))))};
+  const parsed = {pinPrice:Number(v.pinPrice??1),ghInstallmentDays:days,ghDueHours:Math.max(1,Math.min(168,Math.floor(Number(v.ghDueHours??24))))};
   if (isDefaultPool) {
     _platformSettingsCache = parsed;
     _platformSettingsCacheAt = Date.now();

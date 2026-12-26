@@ -851,7 +851,7 @@ export default function Dashboard({ user, onLogout }) {
   const [pinWalletHistorySort, setPinWalletHistorySort] = useState("desc");
   const [phBatchQuantity, setPhBatchQuantity] = useState(1);
   const [phRequestsToday, setPhRequestsToday] = useState(0);
-  const [pinPrice, setPinPrice] = useState(5);
+  const [pinPrice, setPinPrice] = useState(1);
   const [ghDueHours, setGhDueHours] = useState(24);
   const [availablePinCount, setAvailablePinCount] = useState(0);
   const [phLinks, setPhLinks] = useState([]);
@@ -1453,7 +1453,7 @@ export default function Dashboard({ user, onLogout }) {
       setWorkingGhHistory(Array.isArray(data.workingIncomeGhHistory) ? data.workingIncomeGhHistory : []);
       setTotalProfitUsdt(Number(data.totalProfitUsdt || 0));
       setPhRequestsToday(Number(data.phRequestsToday ?? data.pinCountToday ?? 0));
-      setPinPrice(Number(data.pinPrice || 5));
+      setPinPrice(Number(data.pinPrice || 1));
       setAvailablePinCount(Number(data.availablePinCount ?? (data.pins || []).filter((row) => row.status === "AVAILABLE").length));
       if (!appendHistory && historyPage === 1) activityLoadedAtRef.current = Date.now();
     };
@@ -1507,7 +1507,7 @@ export default function Dashboard({ user, onLogout }) {
         const data = await apiRequest("/member/platform-settings");
         if (!active) return;
         const nextUsed = Number(data.phRequestsToday || 0);
-        setPinPrice(Number(data.pinPrice || 5));
+        setPinPrice(Number(data.pinPrice || 1));
         setPhRequestsToday(nextUsed);
         if (Array.isArray(data.ghActivity)) setGhActivity(data.ghActivity);
         if (Number.isFinite(Number(data.ghDueHours))) setGhDueHours(Number(data.ghDueHours));
