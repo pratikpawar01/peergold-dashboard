@@ -785,8 +785,8 @@ router.post('/ph-streak/restore', async (req,res,next) => {
     const activeCommitmentTotal=activeGroups.rows.reduce((n,g)=>n+Number(g.ph_quantity||0),0);
     if(activeCommitmentTotal>0){
       const todayPending=await client.query(
-        `INSERT INTO ph_streak_daily_cycles(id,member_id,cycle_date,commitment_total,status)
-         VALUES(gen_random_uuid(),$1::uuid,(NOW() AT TIME ZONE 'Asia/Kolkata')::date,$2,'PENDING')
+        `INSERT INTO ph_streak_daily_cycles(id,member_id,cycle_date,commitment_total,requested_quantity,status)
+         VALUES(gen_random_uuid(),$1::uuid,(NOW() AT TIME ZONE 'Asia/Kolkata')::date,$2,$2,'PENDING')
          ON CONFLICT(member_id,cycle_date) DO NOTHING RETURNING id`,
         [req.auth.sub,activeCommitmentTotal]
       );
