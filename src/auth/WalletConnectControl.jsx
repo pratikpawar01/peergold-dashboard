@@ -98,7 +98,7 @@ export default function WalletConnectControl({ onLinked }) {
         .then(() => {
           if (!active) return;
           setWalletConflict(false);
-          setMessage(chainId !== BSC_CHAIN_ID ? "Switch to BNB Testnet to verify your wallet." : "");
+          setMessage(chainId !== BSC_CHAIN_ID ? "Switch to BNB Smart Chain to verify your wallet." : "");
         })
         .catch((error) => {
           if (!active) return;
@@ -110,7 +110,7 @@ export default function WalletConnectControl({ onLinked }) {
         .then(() => { if (active) setMessage("This wallet address is not linked with your PEERORBIT ID."); })
         .catch((error) => { if (active) setMessage(error.message || "This wallet address is not linked with your PEERORBIT ID."); });
     } else if (isConnected && !linked && chainId !== BSC_CHAIN_ID) {
-      setMessage("Switch to BNB Testnet to verify your wallet.");
+      setMessage("Switch to BNB Smart Chain to verify your wallet.");
     } else setMessage("");
     return () => { active = false; };
   }, [wrongWallet, address, isConnected, linked, chainId]);

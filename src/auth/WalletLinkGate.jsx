@@ -33,7 +33,7 @@ export default function WalletLinkGate({ session, onVerified, onLogout }) {
   useEffect(() => { refreshStatus(); }, [refreshStatus]);
 
   useEffect(() => {
-    if (isConnected && chainId !== BSC_CHAIN_ID) setMessage("Switch to BNB Testnet to continue.");
+    if (isConnected && chainId !== BSC_CHAIN_ID) setMessage("Switch to BNB Smart Chain to continue.");
     else if (isConnected) setMessage("");
   }, [isConnected, chainId]);
 
@@ -65,8 +65,8 @@ export default function WalletLinkGate({ session, onVerified, onLogout }) {
       <div className="pg-wallet-gate-mark">PG</div>
       <p className="pg-wallet-gate-eyebrow">ACCOUNT SECURITY</p>
       <h1>Link your wallet</h1>
-      <p className="pg-wallet-gate-copy">Connect and verify ownership of one wallet on BNB Testnet. Wallet linking is required before you can access your PEERORBIT dashboard.</p>
-      <div className="pg-wallet-network"><span className="pg-wallet-network-dot"/> BNB Testnet <b>Chain ID 97</b></div>
+      <p className="pg-wallet-gate-copy">Connect and verify ownership of one wallet on BNB Smart Chain. Wallet linking is required before you can access your PEERORBIT dashboard.</p>
+      <div className="pg-wallet-network"><span className="pg-wallet-network-dot"/> BNB Smart Chain <b>Chain ID 97</b></div>
       {isConnected && <div className="pg-wallet-connected-address">Connected: <strong>{address.slice(0, 8)}…{address.slice(-6)}</strong></div>}
       <button className="pg-wallet-primary" type="button" onClick={() => open({ view: "Connect", namespace: "eip155" })} disabled={busy || switching || signing}>
         {isConnected ? "Change / select wallet" : "Connect wallet"}

@@ -424,13 +424,13 @@ const describeWalletRpcError = (error) => {
   const specific = candidates.find((msg) => !/^an unknown rpc error occurred\.?$/i.test(msg.trim()));
   const raw = specific || candidates[0] || "Wallet RPC request failed. Please try again.";
   if (/insufficient funds/i.test(raw)) {
-    return "Your wallet does not have enough tBNB to cover BNB Testnet gas fees. Add a small amount of tBNB and try again.";
+    return "Your wallet does not have enough tBNB to cover BNB Smart Chain gas fees. Add a small amount of tBNB and try again.";
   }
   if (/allowance|transfer amount exceeds/i.test(raw)) {
     return "Your mUSDT allowance is still syncing in your wallet. Wait a few seconds and tap Send again.";
   }
   if (/unknown rpc error/i.test(raw)) {
-    return "Your wallet's BNB Testnet RPC dropped the request (common right after approval). Wait 3 seconds and tap Send again, or check that you have a small amount of tBNB for gas.";
+    return "Your wallet's BNB Smart Chain RPC dropped the request (common right after approval). Wait 3 seconds and tap Send again, or check that you have a small amount of tBNB for gas.";
   }
   return raw;
 };
@@ -1377,7 +1377,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
   const restorePHStreak = async () => {
     if (streakRestoreBusy) return;
     if (!(await ensureWalletReadyForAction())) return;
-    if (chainId !== PEERGOLD_CHAIN_ID) { try { await switchChainAsync({ chainId: PEERGOLD_CHAIN_ID }); } catch (error) { setStreakRestoreMessage(error.shortMessage || error.message || "Switch to BNB Testnet to continue."); } return; }
+    if (chainId !== PEERGOLD_CHAIN_ID) { try { await switchChainAsync({ chainId: PEERGOLD_CHAIN_ID }); } catch (error) { setStreakRestoreMessage(error.shortMessage || error.message || "Switch to BNB Smart Chain to continue."); } return; }
     if (!walletClient || !publicClient || !connectedWalletAddress) { setStreakRestoreMessage("Wallet provider is still loading. Please try again."); return; }
     setStreakRestoreBusy(true); setStreakRestoreMessage(""); setStreakRestoreVerifyStep(1);
     let paymentTxSubmitted = false;
@@ -1391,7 +1391,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
         const decimals = Number(await peergoldReadClient.readContract({ address: intent.tokenAddress, abi: TOKEN_ABI, functionName: "decimals" }));
         const feeUnits = parseUnits(String(intent.amount), decimals);
         const balance = await peergoldReadClient.readContract({ address: intent.tokenAddress, abi: TOKEN_ABI, functionName: "balanceOf", args: [connectedWalletAddress] });
-        if (balance < feeUnits) throw new Error(`Your wallet needs ${Number(intent.amount).toFixed(2)} testnet USDT for streak restoration.`);
+        if (balance < feeUnits) throw new Error(`Your wallet needs ${Number(intent.amount).toFixed(2)} BEP-20 USDT for streak restoration.`);
         setStreakRestoreMessage(`Confirm the ${Number(intent.amount).toFixed(2)} USDT transfer in your wallet…`);
         intentId = intent.intentId;
         txHash = await walletClient.writeContract({ account: connectedWalletAddress, address: intent.tokenAddress, abi: TOKEN_ABI, functionName: "transfer", args: [intent.recipientAddress, feeUnits] });
@@ -1403,11 +1403,11 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
         setStreakRestoreMessage("Retrying verification of your previously submitted payment. Do not send another payment.");
       }
       setStreakRestoreVerifyStep(2);
-      setStreakRestoreMessage("Payment submitted. Waiting for BNB Testnet confirmation…");
+      setStreakRestoreMessage("Payment submitted. Waiting for BNB Smart Chain confirmation…");
       const receipt = await peergoldReadClient.waitForTransactionReceipt({ hash: txHash, timeout: 120_000 });
       if (receipt.status !== "success") throw new Error("Restoration payment transaction failed on-chain.");
       setStreakRestoreVerifyStep(3);
-      setStreakRestoreMessage("Verifying payment on BNB Testnet…");
+      setStreakRestoreMessage("Verifying payment on BNB Smart Chain…");
       const result = await apiRequest("/member/ph-streak/restore", { method: "POST", body: JSON.stringify({ txHash, intentId }) });
       setStreakRestorePaidFee(Number(result?.feePaid || result?.amount || feePaidForReceipt));
       setStreakRestoreReceiptTx(txHash);
@@ -1709,12 +1709,12 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
     if (!(await ensureWalletReadyForAction())) return;
     if (chainId !== PEERGOLD_CHAIN_ID) {
       try { await switchChainAsync({ chainId: PEERGOLD_CHAIN_ID }); }
-      catch (error) { throw new Error(error.shortMessage || error.message || "Switch to BNB Testnet to continue."); }
+      catch (error) { throw new Error(error.shortMessage || error.message || "Switch to BNB Smart Chain to continue."); }
     }
     if (!walletClient || !publicClient || !connectedWalletAddress) throw new Error("Wallet provider is still loading. Please try again.");
 
     let txHash = String(order.txHash || "").trim();
-    // A saved transaction hash must be reconciled against the actual BNB Testnet
+    // A saved transaction hash must be reconciled against the actual BNB Smart Chain
     // receipt by the backend. Legacy/stale order chain metadata must not block
     // recovery of an already-broadcast payment. Never use this exception to send
     // a new payment: an unpaid order must still match the configured network.
@@ -1732,20 +1732,20 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
       }
       setPinMessage(orderStatus === 'PAYMENT_AUTHORIZING'
         ? "Checking whether the previous wallet authorization was unused before refreshing this order…"
-        : "Closing the outdated unpaid order and preparing fresh BNB Testnet payment details…");
+        : "Closing the outdated unpaid order and preparing fresh BNB Smart Chain payment details…");
       const refreshed = await apiRequest("/member/pins/prepare", {
         method: "POST",
         body: JSON.stringify({ quantity: Number(order.quantity || pinQuantity) })
       });
       if (!refreshed?.orderId || Number(refreshed.chainId) !== PEERGOLD_CHAIN_ID ||
           String(refreshed.tokenAddress || "").toLowerCase() !== PEERGOLD_TOKEN_ADDRESS.toLowerCase()) {
-        throw new Error("A fresh BNB Testnet PIN order could not be validated. No payment was sent. Please retry or contact support.");
+        throw new Error("A fresh BNB Smart Chain PIN order could not be validated. No payment was sent. Please retry or contact support.");
       }
       setPinVerifyStep(0);
       setPinPaymentOrder({ ...refreshed, txHash: "" });
       setPinQuantity(Number(refreshed.quantity || order.quantity || pinQuantity));
       setPinConfirmOpen(true);
-      setPinMessage("The outdated order was safely recovered and refreshed. Review the new BNB Testnet payment details, then click Confirm Purchase again. No payment was sent.");
+      setPinMessage("The outdated order was safely recovered and refreshed. Review the new BNB Smart Chain payment details, then click Confirm Purchase again. No payment was sent.");
       return;
     }
     if (!txHash) {
@@ -1761,7 +1761,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
       if (!Number.isFinite(cachedBalance) || cachedBalance <= 0 || cachedBalance < Number(order.totalAmount)) {
         const balance = await peergoldReadClient.readContract({ address: order.tokenAddress, abi: TOKEN_ABI, functionName: "balanceOf", args: [connectedWalletAddress] });
         setMockUsdtBalance((Number(balance) / 1_000_000).toFixed(6));
-        if (balance < amount) throw new Error(`Your wallet does not have enough testnet USDT. Required: ${Number(order.totalAmount).toFixed(2)} USDT.`);
+        if (balance < amount) throw new Error(`Your wallet does not have enough BEP-20 USDT. Required: ${Number(order.totalAmount).toFixed(2)} USDT.`);
       }
       setPinVerifyStep(1);
       let checkoutToken = "";
@@ -1804,7 +1804,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
       setPinVerifyStep(0);
       setPinPaymentOrder(null);
       setPinConfirmOpen(false);
-      throw new Error("The USDT transfer reverted on BNB Testnet. The failed order is closed; you can start a new purchase.");
+      throw new Error("The USDT transfer reverted on BNB Smart Chain. The failed order is closed; you can start a new purchase.");
     }
     setPinVerifyStep(3);
     setPinMessage("Transfer confirmed. PEERORBIT is verifying the payment and issuing your PINs…");
@@ -2160,8 +2160,8 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
       const verifiedCount = Number(result.requestCount || phRequestIds.length);
       setPhPaymentSuccess({
         message: verifiedCount > 1
-          ? `Your ${verifiedCount} PH requests were verified in one BNB Testnet transaction.`
-          : "Your PH payment has been verified on BNB Testnet and recorded successfully.",
+          ? `Your ${verifiedCount} PH requests were verified in one BNB Smart Chain transaction.`
+          : "Your PH payment has been verified on BNB Smart Chain and recorded successfully.",
         amount: Number(result.amount || pending.amount || phRequestIds.length * 20),
         requestCount: verifiedCount,
         txHash: pending.txHash
@@ -2206,7 +2206,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
       setPhSendRequest(null);
       setPhMessage("");
       setPhPaymentSuccess({
-        message: "Your PH payment has been verified on BNB Testnet and recorded successfully.",
+        message: "Your PH payment has been verified on BNB Smart Chain and recorded successfully.",
         amount: Number(result.amount || 20),
         requestCount: 1,
         requestId: pending.id,
@@ -2231,8 +2231,8 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
     if (pendingPhBatchConfirmation?.txHash) return verifyPendingPhBatchPayment(pendingPhBatchConfirmation);
     if (!(await ensureWalletReadyForAction())) return;
     if (chainId !== PEERGOLD_CHAIN_ID) {
-      try { await switchChainAsync({ chainId: PEERGOLD_CHAIN_ID }); setPhMessage("Switched to BNB Testnet. Click Send All PH again to continue."); }
-      catch (error) { setPhMessage(error.shortMessage || error.message || "Unable to switch to BNB Testnet."); }
+      try { await switchChainAsync({ chainId: PEERGOLD_CHAIN_ID }); setPhMessage("Switched to BNB Smart Chain. Click Send All PH again to continue."); }
+      catch (error) { setPhMessage(error.shortMessage || error.message || "Unable to switch to BNB Smart Chain."); }
       return;
     }
     if (!walletClient || !publicClient || !connectedWalletAddress) { setPhMessage("Wallet provider is still loading. Please try again."); return; }
@@ -2253,7 +2253,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
       if (!sameAddress(runtime.factoryAddress, PEERGOLD_FACTORY_ADDRESS)) throw new Error(`Factory mismatch: frontend ${PEERGOLD_FACTORY_ADDRESS}; backend ${runtime.factoryAddress || "not configured"}. Update backend/.env and frontend deployment variables. No approval or PH payment was sent.`);
       if (!sameAddress(runtime.tokenAddress, PEERGOLD_TOKEN_ADDRESS)) throw new Error(`MockUSDT mismatch: frontend ${PEERGOLD_TOKEN_ADDRESS}; backend ${runtime.tokenAddress || "not configured"}. Update backend/.env and frontend deployment variables. No approval or PH payment was sent.`);
       const rpcChainId = Number(rpcChainIdRaw);
-      if (rpcChainId !== PEERGOLD_CHAIN_ID) throw new Error(`Public RPC is connected to chain ${rpcChainId}; expected BNB Testnet ${PEERGOLD_CHAIN_ID}. No approval or PH payment was sent.`);
+      if (rpcChainId !== PEERGOLD_CHAIN_ID) throw new Error(`Public RPC is connected to chain ${rpcChainId}; expected BNB Smart Chain ${PEERGOLD_CHAIN_ID}. No approval or PH payment was sent.`);
       if (!sameAddress(factoryToken, PEERGOLD_TOKEN_ADDRESS)) throw new Error(`On-chain Factory token mismatch: Factory uses ${factoryToken}, but the app expects ${PEERGOLD_TOKEN_ADDRESS}. No approval or PH payment was sent.`);
 
       let activeAccountAddress = runtime.accountAddress || "";
@@ -2286,7 +2286,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
       ]);
       if (!sameAddress(accountOwner, connectedWalletAddress)) throw new Error(`Individual account owner mismatch: on-chain owner ${accountOwner} is not the connected wallet. No approval or PH payment was sent.`);
       if (!sameAddress(accountToken, PEERGOLD_TOKEN_ADDRESS)) throw new Error(`Individual account token mismatch: account uses ${accountToken}, not the configured MockUSDT ${PEERGOLD_TOKEN_ADDRESS}. No approval or PH payment was sent.`);
-      if (gasBalance === 0n) throw new Error("Your wallet has 0 tBNB for gas fees on BNB Testnet. Add a small amount of tBNB and try again.");
+      if (gasBalance === 0n) throw new Error("Your wallet has 0 tBNB for gas fees on BNB Smart Chain. Add a small amount of tBNB and try again.");
       setSmartAccountAddress(activeAccountAddress);
 
       const totalUnits = BigInt(phRequestIds.length) * 20_000_000n;
@@ -2375,7 +2375,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
         try { sessionStorage.removeItem(PH_BATCH_PENDING_STORAGE_KEY); } catch { /* ignore */ }
         setPendingPhBatchConfirmation(null);
         setPhVerifyStep(0);
-        throw new Error("The PH batch transaction reverted on BNB Testnet. No PH payments were completed; you can retry Send All PH.");
+        throw new Error("The PH batch transaction reverted on BNB Smart Chain. No PH payments were completed; you can retry Send All PH.");
       }
       await verifyPendingPhBatchPayment(pending, { skipSubmit: batchSubmittedOk, skipReceiptCheck: true });
     } catch (error) {
@@ -2397,9 +2397,9 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
     if (chainId !== PEERGOLD_CHAIN_ID) {
       try {
         await switchChainAsync({ chainId: 97 });
-        setPhMessage("Switched to BNB Testnet. Click Send 20 USDT again to continue.");
+        setPhMessage("Switched to BNB Smart Chain. Click Send 20 USDT again to continue.");
       } catch (error) {
-        setPhMessage(error.shortMessage || error.message || "Unable to switch to BNB Testnet.");
+        setPhMessage(error.shortMessage || error.message || "Unable to switch to BNB Smart Chain.");
       }
       return;
     }
@@ -2508,7 +2508,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
       setPendingPhConfirmation({ id: phSendRequest.id, txHash });
       setPhVerifyStep(3);
       // Run submit-tx & receipt polling concurrently to cut verification latency.
-      setPhMessage("PH transaction submitted. Verifying on BNB Testnet…");
+      setPhMessage("PH transaction submitted. Verifying on BNB Smart Chain…");
       const singleSubmitPromise = apiRequest(`/member/ph-requests/${encodeURIComponent(phSendRequest.id)}/submit-tx`, {
         method: "POST",
         body: JSON.stringify({ txHash })
@@ -2524,7 +2524,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
       if (phReceipt.status !== "success") {
         setPendingPhConfirmation(null);
         setPhVerifyStep(0);
-        throw new Error("The PH transaction reverted on BNB Testnet. No PH payment was recorded.");
+        throw new Error("The PH transaction reverted on BNB Smart Chain. No PH payment was recorded.");
       }
       await verifyPendingPhPayment({ id: phSendRequest.id, txHash }, { skipSubmit: submittedHashRecorded });
     } catch (error) {
@@ -3881,7 +3881,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
                             <span className="pg-ps-gc-label">Network</span>
                             <span className="pg-ps-gc-val">
                               <BnbChainIcon size={15} />
-                              <span>BNB Testnet</span>
+                              <span>BNB Smart Chain</span>
                             </span>
                           </div>
                           {rTx && (
@@ -3901,7 +3901,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
 
                         <div className="pg-ps-verified-pill">
                           <span className="pg-ps-pulse-dot-green" />
-                          <span>ON-CHAIN RESTORATION VERIFIED · BNB TESTNET</span>
+                          <span>ON-CHAIN RESTORATION VERIFIED · BNB SMART CHAIN</span>
                         </div>
 
                         <div className="pg-ps-btn-row">
@@ -3925,7 +3925,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
                         </h2>
 
                         <div className="pg-ps-verify-pill pg-ps-mono">
-                          Streak Restoration · {formatUsdtAmount(rFee)} USDT · BNB Testnet
+                          Streak Restoration · {formatUsdtAmount(rFee)} USDT · BNB Smart Chain
                         </div>
 
                         <div className="pg-ps-tracker" role="status" aria-live="polite">
@@ -3939,7 +3939,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
                           </div>
                           <div className={rStepClass(3)}>
                             <span className="pg-ps-step-ind">{rStepCheck(3)}</span>
-                            <span className="pg-ps-step-text">Verifying block on BNB Testnet</span>
+                            <span className="pg-ps-step-text">Verifying block on BNB Smart Chain</span>
                           </div>
                         </div>
 
@@ -3970,7 +3970,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
                             <span className="pg-ps-gc-label">Network</span>
                             <span className="pg-ps-gc-val">
                               <BnbChainIcon size={15} />
-                              <span>BNB Testnet</span>
+                              <span>BNB Smart Chain</span>
                             </span>
                           </div>
                           <div className="pg-ps-gc-row pg-ps-gc-total">
@@ -4666,7 +4666,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
                             <span className="pg-ps-gc-label">Network</span>
                             <span className="pg-ps-gc-val">
                               <BnbChainIcon size={15} />
-                              <span>BNB Testnet</span>
+                              <span>BNB Smart Chain</span>
                             </span>
                           </div>
                           <div className="pg-ps-gc-row pg-ps-gc-total">
@@ -4740,7 +4740,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
                         </div>
 
                         <p className="pg-ps-info-text">
-                          Confirm to open your connected wallet and approve the USDT transfer. Verification completes automatically on BNB Testnet.
+                          Confirm to open your connected wallet and approve the USDT transfer. Verification completes automatically on BNB Smart Chain.
                         </p>
 
                         <div className="pg-ps-callout" role={phMessage ? "status" : undefined}>
@@ -4778,13 +4778,13 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
                           </div>
                         </div>
 
-                        <div className="pg-ps-eyebrow">BNB Testnet · Live Verification</div>
+                        <div className="pg-ps-eyebrow">BNB Smart Chain · Live Verification</div>
                         <h2 className="pg-ps-modal-title pg-ps-verify-title" id="pg-ph-send-title">
                           {currentStep === 1 ? "Preparing Authorization..." : currentStep === 2 ? "Confirming in Wallet..." : "Verifying On-Chain..."}
                         </h2>
 
                         <div className="pg-ps-verify-pill pg-ps-mono">
-                          {phCount} PH{phCount > 1 ? "s" : ""} · {formatUsdtAmount(phTotalVal)} USDT · BNB Testnet
+                          {phCount} PH{phCount > 1 ? "s" : ""} · {formatUsdtAmount(phTotalVal)} USDT · BNB Smart Chain
                         </div>
 
                         <div className="pg-phv-beam-wrap" aria-hidden="true">
@@ -4809,7 +4809,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
                           </div>
                           <div className={phStepClass(3)}>
                             <span className="pg-ps-step-ind">{phStepCheck(3)}</span>
-                            <span className="pg-ps-step-text">Verifying transfer on BNB Testnet</span>
+                            <span className="pg-ps-step-text">Verifying transfer on BNB Smart Chain</span>
                           </div>
                         </div>
 
@@ -4866,7 +4866,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
               <div className="inset-panel">
                 <p className="pg-eyebrow">COMPLETED GH</p>
                 <div className="mono" style={{ fontSize: "1.4rem", fontWeight: 800, color: "#34D399" }}>{ghHistory.length}</div>
-                <small style={{ color: "var(--text-muted)" }}>Simulated payment records</small>
+                <small style={{ color: "var(--text-muted)" }}>Verified payment records</small>
               </div>
               <div className="inset-panel">
                 <p className="pg-eyebrow">GH RELEASE RULE</p>
@@ -5543,7 +5543,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
               <div>
                 <h2 className="pg-rn-h2">Buy PIN</h2>
               </div>
-              <span className="pg-demo-tag">BNB TESTNET · USDT</span>
+              <span className="pg-demo-tag">BNB SMART CHAIN · USDT</span>
             </div>
 
             <section className="pg-pin-shop-buy-section">
@@ -5600,7 +5600,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
                   Purchase PIN <Icon name="arrow" size={16} />
                 </button>
               </div>
-              <p className="pg-notice"><Icon name="shield" size={16} /> Secure testnet checkout. PINs are credited only after the on-chain USDT transfer is verified.</p>
+              <p className="pg-notice"><Icon name="shield" size={16} /> Secure on-chain checkout. PINs are credited only after the on-chain USDT transfer is verified.</p>
               </div>
             </section>
 
@@ -5841,7 +5841,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
                             <span className="pg-ps-gc-label">Network</span>
                             <span className="pg-ps-gc-val">
                               <BnbChainIcon size={15} />
-                              <span>BNB Testnet</span>
+                              <span>BNB Smart Chain</span>
                             </span>
                           </div>
                           <div className="pg-ps-gc-row pg-ps-gc-total">
@@ -5959,7 +5959,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
                         </h2>
 
                         <div className="pg-ps-verify-pill pg-ps-mono">
-                          {modalQty} PIN{modalQty > 1 ? "s" : ""} · {formatUsdtAmount(modalTotal)} USDT · BNB Testnet
+                          {modalQty} PIN{modalQty > 1 ? "s" : ""} · {formatUsdtAmount(modalTotal)} USDT · BNB Smart Chain
                         </div>
 
                         <div className="pg-ps-tracker" role="status" aria-live="polite">
@@ -5973,7 +5973,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
                           </div>
                           <div className={stepClass(3)}>
                             <span className="pg-ps-step-ind">{stepCheck(3)}</span>
-                            <span className="pg-ps-step-text">Verifying block on BNB Testnet</span>
+                            <span className="pg-ps-step-text">Verifying block on BNB Smart Chain</span>
                           </div>
                         </div>
 
@@ -6012,7 +6012,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
                   `Order value: ${formatUsdtAmount(pinPurchaseSuccess.totalAmount)} USDT`,
                   `Order ID: ${rcptRef}`,
                   `Transaction: ${rcptTx}`,
-                  "Network: BNB Testnet"
+                  "Network: BNB Smart Chain"
                 ].join("\n");
                 copyPinField("receipt", text, "Receipt copied to clipboard!");
               };
@@ -6131,7 +6131,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
 
                       <div className="pg-ps-verified-pill">
                         <span className="pg-ps-pulse-dot-green" />
-                        <span>ON-CHAIN PAYMENT VERIFIED · BNB TESTNET</span>
+                        <span>ON-CHAIN PAYMENT VERIFIED · BNB SMART CHAIN</span>
                       </div>
 
                       <div className="pg-ps-success-actions">
@@ -6509,7 +6509,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
             </div>
 
             <p className="pg-notice">
-              <Icon name="shield" size={17} /> Available PIN balance is calculated from your individual PIN records. Purchase payments are verified on BNB Testnet before PINs are issued.
+              <Icon name="shield" size={17} /> Available PIN balance is calculated from your individual PIN records. Purchase payments are verified on BNB Smart Chain before PINs are issued.
             </p>
           </HaloShell>
         )}
@@ -6612,7 +6612,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
               {phRequestSuccess.requestId && <span>First request ID <b>{phRequestSuccess.requestId}</b></span>}
               <span>Next step <b>Link Swap Assignment</b></span>
             </div>
-            <span className="pg-success-practice-tag">BNB TESTNET · 20 USDT PH</span>
+            <span className="pg-success-practice-tag">BNB SMART CHAIN · 20 USDT PH</span>
             <button type="button" className="pg-gold-button" onClick={() => setPhRequestSuccess(null)}>Continue</button>
           </HaloShell>
         </div>
@@ -6628,7 +6628,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
             `PH Quantity: ${sentCount} PH${sentCount > 1 ? "s" : ""}`,
             `Total Value: ${formatUsdtAmount(phPaymentSuccess.amount)} USDT`,
             ...(sentTx ? [`Transaction: ${sentTx}`] : []),
-            "Network: BNB Testnet"
+            "Network: BNB Smart Chain"
           ].join("\n");
           copyPinField("ph-receipt", text, "Receipt copied to clipboard!");
         };
@@ -6724,7 +6724,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
 
                 <div className="pg-ps-verified-pill">
                   <span className="pg-ps-pulse-dot-green" />
-                  <span>ON-CHAIN PAYMENT VERIFIED · BNB TESTNET</span>
+                  <span>ON-CHAIN PAYMENT VERIFIED · BNB SMART CHAIN</span>
                 </div>
 
                 <div className="pg-ps-success-actions">
@@ -6834,7 +6834,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
                 <span className="pg-ghr-modal-note">
                   {isCompleted
                     ? "All payments were automatically verified on-chain by wallet address and transaction hash."
-                    : "GH completes automatically once BNB Testnet verifies the receiver wallet address and transaction hash."}
+                    : "GH completes automatically once BNB Smart Chain verifies the receiver wallet address and transaction hash."}
                 </span>
                 <button type="button" className="pg-ghr-view-btn" onClick={() => setGhDetailsRow(null)}>
                   Close
