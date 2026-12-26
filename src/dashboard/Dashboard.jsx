@@ -9,6 +9,7 @@ import "./Dashboard.mobile.css";
 import { apiRequest } from "../lib/api";
 import WalletConnectControl from "../auth/WalletConnectControl";
 import SupportCenter from "../support/SupportCenter";
+import { LegalDocumentPage } from "../legal/LegalDocument";
 import { peergoldReadClient } from "../lib/walletKit";
 
 /* ============================================================================
@@ -6291,6 +6292,10 @@ export default function Dashboard({ user, onLogout }) {
         {/* SUPPORT CENTER */}
         {page === "Help & Support" && <SupportCenter user={user} />}
 
+        {/* PRIVACY POLICY & TERMS AND CONDITIONS */}
+        {page === "Privacy Policy" && <LegalDocumentPage type="privacy" />}
+        {page === "Terms & Conditions" && <LegalDocumentPage type="terms" />}
+
         {/* PROFILE PAGE */}
         {page === "Profile" && (
           <HaloShell halo="indigo-dominant" innerClassName="pg-rn-stack pg-rn-stack-lg">
@@ -6535,8 +6540,7 @@ export default function Dashboard({ user, onLogout }) {
                 key={label}
                 onClick={() => {
                   setDrawerOpen(false);
-                  if (label === "Settings" || label === "Help & Support") changePage(label);
-                  else showToast(`${label} opened`, "indigo");
+                  changePage(label);
                 }}
               >
                 <Icon name={icon} size={17} />

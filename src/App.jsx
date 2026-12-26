@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import Dashboard from "./dashboard/Dashboard";
 const AdminPanel = React.lazy(() => import("./admin/AdminPanel"));
 import EmailOtpVerification from "./auth/EmailOtpVerification";
+import { LegalDocumentModal } from "./legal/LegalDocument";
 import { API, readMemberSession, saveMemberSession, clearMemberSession } from "./lib/api";
 import "./App.royal-neon.css";
 import {
@@ -88,6 +89,7 @@ export default function App() {
   const [referralStatus, setReferralStatus] = useState({ state: "", name: "", message: "" });
   const referralLookupRef = useRef(0);
   const [forgotOpen, setForgotOpen] = useState(false);
+  const [legalDocType, setLegalDocType] = useState(null);
   const [forgotStep, setForgotStep] = useState("email");
   const [forgotEmail, setForgotEmail] = useState("");
   const [forgotChallengeId, setForgotChallengeId] = useState("");
@@ -713,7 +715,16 @@ export default function App() {
                         onChange={(e) => update("terms", e.target.checked)}
                       />
                       <span className="custom-check" />
-                      <span>I agree to the <a href="#terms" onClick={(e) => e.preventDefault()}>Terms &amp; Conditions</a></span>
+                      <span>
+                        I agree to the{" "}
+                        <a href="#terms" onClick={(e) => { e.preventDefault(); setLegalDocType("terms"); }}>
+                          Terms &amp; Conditions
+                        </a>
+                        {" "}and{" "}
+                        <a href="#privacy" onClick={(e) => { e.preventDefault(); setLegalDocType("privacy"); }}>
+                          Privacy Policy
+                        </a>
+                      </span>
                     </label>
                   </>
                 )}
@@ -820,6 +831,7 @@ export default function App() {
           </section>
         </div>
       )}
+      <LegalDocumentModal type={legalDocType} onClose={() => setLegalDocType(null)} onSwitch={(next) => setLegalDocType(next)} />
     </main>
   );
 }
