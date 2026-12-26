@@ -5315,7 +5315,6 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
                     <div className="pg-gh-empty-state">
                       <span><Icon name={isActiveTab ? "calendar-check" : "history"} size={24} /></span>
                       <strong>{isActiveTab ? "No active Working Income GH requests" : "No completed Working Income GH yet"}</strong>
-                      {!isActiveTab && <p>Completed Working Income GH requests move here automatically.</p>}
                     </div>
                   );
                 }
