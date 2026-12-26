@@ -828,8 +828,46 @@ router.put('/pin-wallet-management/:slot', requireDepartment('pin_management'), 
 // SYSTEM FALLBACK WALLETS — multiple internal receiver accounts with member-format UIDs.
 router.get('/system-wallet', requireDepartment('system_wallet'), async (_req, res, next) => {
   try {
-    const result = await pool.query("SELECT id,system_id,COALESCE(public_uid,system_id) AS public_uid,full_name,wallet_address,active,created_at,updated_at FROM system_wallet_profiles ORDER BY created_at DESC,id DESC");
-    res.json({ success:true, profiles:result.rows, profile:result.rows.find(row=>row.active) || null });
+    const [profilesRes, auditRes] = await Promise.all([
+      pool.query(`SELECT sw.id,sw.system_id,COALESCE(sw.public_uid,sw.system_id) AS public_uid,sw.full_name,sw.wallet_address,sw.active,sw.created_at,sw.updated_at,
+        COALESCE(gh.gh_received_count,0)::int AS gh_received_count,
+        COALESCE(gh.gh_received_usdt,0)::numeric AS gh_received_usdt
+        FROM system_wallet_profiles sw
+        LEFT JOIN LATERAL (
+          SELECT
+            COUNT(*) FILTER (WHERE g.status='COMPLETED')::int AS gh_received_count,
+            COALESCE(SUM(g.requested_amount) FILTER (WHERE g.status='COMPLETED'),0)::numeric AS gh_received_usdt
+          FROM gh_requests g
+          WHERE g.system_wallet_profile_id=sw.id
+             OR (g.system_id IS NOT NULL AND g.system_id IN (sw.system_id, sw.public_uid))
+        ) gh ON TRUE
+        ORDER BY sw.created_at DESC, sw.id DESC`),
+      pool.query(`SELECT id,actor_email,details,created_at
+        FROM admin_audit_log
+        WHERE action='system_wallet_address_updated'
+        ORDER BY created_at DESC, id DESC
+        LIMIT 1000`)
+    ]);
+    const audits = auditRes.rows;
+    const profiles = profilesRes.rows.map(row => {
+      const uids = new Set([String(row.id), String(row.public_uid || ''), String(row.system_id || '')].filter(Boolean));
+      const addressAudit = audits
+        .filter(a => uids.has(String(a.details?.profileId || '')) || uids.has(String(a.details?.systemId || '')))
+        .map(a => ({
+          id: a.id,
+          oldAddress: a.details?.oldAddress || '',
+          newAddress: a.details?.newAddress || '',
+          updatedBy: a.actor_email || 'Admin',
+          updatedAt: a.created_at
+        }));
+      return {
+        ...row,
+        gh_received_count: Number(row.gh_received_count || 0),
+        gh_received_usdt: Number(row.gh_received_usdt || 0),
+        addressAudit
+      };
+    });
+    res.json({ success:true, profiles, profile:profiles.find(row=>row.active) || null });
   } catch (error) { next(error); }
 });
 router.post('/system-wallet/generate', requireDepartment('system_wallet'), async (req, res, next) => {
@@ -866,9 +904,13 @@ router.put('/system-wallet/:id/address', requireDepartment('system_wallet'), asy
     
     const address=String(req.body?.walletAddress||'').trim();
     if(!/^0x[a-fA-F0-9]{40}$/.test(address)) return res.status(400).json({success:false,message:'Enter a valid BEP-20 wallet address (0x followed by 40 hexadecimal characters).'});
+    const prev=await pool.query("SELECT id,wallet_address,COALESCE(public_uid,system_id) AS public_uid FROM system_wallet_profiles WHERE id=$1",[req.params.id]);
+    if(!prev.rowCount)return res.status(404).json({success:false,message:'System ID not found.'});
+    const oldAddress=String(prev.rows[0].wallet_address||'').trim();
     const result=await pool.query("UPDATE system_wallet_profiles SET wallet_address=$1,updated_at=NOW() WHERE id=$2 RETURNING id,system_id,COALESCE(public_uid,system_id) AS public_uid,full_name,wallet_address,active,created_at,updated_at",[address,req.params.id]);
-    if(!result.rowCount)return res.status(404).json({success:false,message:'System ID not found.'});
-    await audit(req.auth.email,'system_wallet_address_updated',null,{systemId:result.rows[0].public_uid});
+    if(oldAddress.toLowerCase()!==address.toLowerCase()){
+      await audit(req.auth.email,'system_wallet_address_updated',null,{profileId:String(result.rows[0].id),systemId:result.rows[0].public_uid,oldAddress:oldAddress||null,newAddress:address});
+    }
     res.json({success:true,profile:result.rows[0]});
   }catch(error){next(error);}
 });
@@ -886,12 +928,15 @@ router.patch('/system-wallet/:id/status', requireDepartment('system_wallet'), as
 router.put('/system-wallet/address', requireDepartment('system_wallet'), async(req,res,next)=>{
   try{
     
-    const latest=await pool.query("SELECT id FROM system_wallet_profiles WHERE active=TRUE ORDER BY id DESC LIMIT 1");
+    const latest=await pool.query("SELECT id,wallet_address FROM system_wallet_profiles WHERE active=TRUE ORDER BY id DESC LIMIT 1");
     if(!latest.rowCount)return res.status(404).json({success:false,message:'Generate a System ID first.'});
     const address=String(req.body?.walletAddress||'').trim();
     if(!/^0x[a-fA-F0-9]{40}$/.test(address))return res.status(400).json({success:false,message:'Enter a valid BEP-20 wallet address (0x followed by 40 hexadecimal characters).'});
+    const oldAddress=String(latest.rows[0].wallet_address||'').trim();
     const result=await pool.query("UPDATE system_wallet_profiles SET wallet_address=$1,updated_at=NOW() WHERE id=$2 RETURNING id,system_id,COALESCE(public_uid,system_id) AS public_uid,full_name,wallet_address,active,created_at,updated_at",[address,latest.rows[0].id]);
-    await audit(req.auth.email,'system_wallet_address_updated',null,{systemId:result.rows[0].public_uid});
+    if(oldAddress.toLowerCase()!==address.toLowerCase()){
+      await audit(req.auth.email,'system_wallet_address_updated',null,{profileId:String(result.rows[0].id),systemId:result.rows[0].public_uid,oldAddress:oldAddress||null,newAddress:address});
+    }
     return res.json({success:true,profile:result.rows[0]});
   }catch(error){next(error);}
 });
