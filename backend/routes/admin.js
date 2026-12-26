@@ -719,8 +719,68 @@ router.put('/compensation-settings', requireDepartment('system_settings'), async
 
 // PIN WALLET MANAGEMENT — shared receiving address pool for testnet PIN and restoration payments.
 const PIN_WALLET_SETTINGS_KEY = 'pin_wallet_management';
+async function buildPinWalletReport(db, settings) {
+  const [rawRes, pinAggRes, restoreAggRes] = await Promise.all([
+    db.query("SELECT value FROM app_settings WHERE key=$1", [PIN_WALLET_SETTINGS_KEY]),
+    db.query(`SELECT LOWER(BTRIM(recipient_wallet)) AS wallet,
+      COUNT(*)::int AS pin_orders,
+      COALESCE(SUM(quantity),0)::int AS pin_qty,
+      COALESCE(SUM(total_amount),0)::numeric AS pin_amount
+      FROM pin_purchase_orders
+      WHERE recipient_wallet IS NOT NULL AND BTRIM(recipient_wallet)<>'' AND status ~* '^(paid|completed|success)$'
+      GROUP BY LOWER(BTRIM(recipient_wallet))`),
+    db.query(`SELECT LOWER(BTRIM(COALESCE(NULLIF(recipient_wallet,''), system_wallet))) AS wallet,
+      COUNT(*)::int AS restore_count,
+      COALESCE(SUM(amount),0)::numeric AS restore_amount
+      FROM ph_streak_restoration_payments
+      WHERE COALESCE(NULLIF(recipient_wallet,''), system_wallet) IS NOT NULL
+        AND BTRIM(COALESCE(NULLIF(recipient_wallet,''), system_wallet))<>''
+      GROUP BY LOWER(BTRIM(COALESCE(NULLIF(recipient_wallet,''), system_wallet)))`)
+  ]);
+  const pinMap = new Map(pinAggRes.rows.map(r => [r.wallet, r]));
+  const restoreMap = new Map(restoreAggRes.rows.map(r => [r.wallet, r]));
+  const saved = rawRes.rows[0]?.value || {};
+  const history = Array.isArray(saved.walletHistory) ? saved.walletHistory.map(h => ({ ...h })) : [];
+  for (const s of (settings.slots || [])) {
+    const addr = String(s.address || '').trim();
+    if (!addr) continue;
+    const hasOpen = history.some(h => Number(h.slot) === Number(s.slot) && String(h.address || '').toLowerCase() === addr.toLowerCase() && !h.removedAt);
+    if (!hasOpen) {
+      history.push({ slot: s.slot, address: addr, addedAt: s.updatedAt || null, removedAt: null });
+    }
+  }
+  return history
+    .sort((a, b) => new Date(b.addedAt || 0).getTime() - new Date(a.addedAt || 0).getTime())
+    .map((item, idx) => {
+      const key = String(item.address || '').trim().toLowerCase();
+      const pin = pinMap.get(key);
+      const res = restoreMap.get(key);
+      const pinFund = Number(pin?.pin_amount || 0);
+      const restoreFund = Number(res?.restore_amount || 0);
+      const currentSlot = (settings.slots || []).find(s => Number(s.slot) === Number(item.slot));
+      const isCurrent = !item.removedAt && currentSlot && String(currentSlot.address || '').toLowerCase() === key;
+      return {
+        id: `${item.slot}-${key}-${item.addedAt || idx}`,
+        slot: Number(item.slot),
+        address: item.address,
+        status: isCurrent ? (settings.activeSlot === Number(item.slot) ? 'ACTIVE' : 'CONFIGURED') : 'REPLACED',
+        addedAt: item.addedAt || null,
+        removedAt: item.removedAt || null,
+        pinOrders: Number(pin?.pin_orders || 0),
+        pinQty: Number(pin?.pin_qty || 0),
+        pinFundUsdt: pinFund,
+        restoreCount: Number(res?.restore_count || 0),
+        restoreFundUsdt: restoreFund,
+        totalFundUsdt: pinFund + restoreFund
+      };
+    });
+}
 router.get('/pin-wallet-management', requireDepartment('pin_management'), async (_req,res,next)=>{
-  try{res.json({success:true,settings:await readPinWalletSettings(pool)});}catch(error){next(error);}
+  try{
+    const settings=await readPinWalletSettings(pool);
+    const walletReport=await buildPinWalletReport(pool,settings);
+    res.json({success:true,settings,walletReport});
+  }catch(error){next(error);}
 });
 async function savePinWalletSlot(req,res,next) {
   try{
@@ -734,15 +794,30 @@ async function savePinWalletSlot(req,res,next) {
     try{
       await client.query('BEGIN');
       await client.query("SELECT pg_advisory_xact_lock(hashtext($1))",[PIN_WALLET_SETTINGS_KEY]);
+      const rawRes=await client.query("SELECT value FROM app_settings WHERE key=$1",[PIN_WALLET_SETTINGS_KEY]);
+      const raw=rawRes.rows[0]?.value||{};
       const current=await readPinWalletSettings(client);
-      const slots=current.slots.map(item=>item.slot===slot?{...item,address,updatedAt:new Date().toISOString()}:item);
-      const value={slots,rotationStartedAt:current.rotationStartedAt};
+      const nowIso=new Date().toISOString();
+      const prevSlot=current.slots.find(item=>item.slot===slot);
+      const prevAddr=String(prevSlot?.address||'').trim();
+      const walletHistory=Array.isArray(raw.walletHistory)?raw.walletHistory.map(h=>({...h})):[];
+      if(prevAddr && prevAddr.toLowerCase()!==address.toLowerCase()){
+        const openIdx=walletHistory.findIndex(h=>Number(h.slot)===slot && String(h.address||'').toLowerCase()===prevAddr.toLowerCase() && !h.removedAt);
+        if(openIdx>=0){ walletHistory[openIdx].removedAt=nowIso; }
+        else { walletHistory.push({slot,address:prevAddr,addedAt:prevSlot?.updatedAt||null,removedAt:nowIso}); }
+      }
+      if(address && prevAddr.toLowerCase()!==address.toLowerCase()){
+        walletHistory.push({slot,address,addedAt:nowIso,removedAt:null});
+      }
+      const slots=current.slots.map(item=>item.slot===slot?{...item,address,updatedAt:nowIso}:item);
+      const value={slots,rotationStartedAt:current.rotationStartedAt,walletHistory};
       await client.query("INSERT INTO app_settings(key,value) VALUES($1,$2::jsonb) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value",[PIN_WALLET_SETTINGS_KEY,JSON.stringify(value)]);
       await client.query('COMMIT');
       updated=await readPinWalletSettings(pool);
     }catch(error){try{await client.query('ROLLBACK')}catch(_){}throw error;}finally{client.release();}
     await audit(req.auth.email,'pin_wallet_slot_updated',null,{slot,addressConfigured:Boolean(address)});
-    res.json({success:true,settings:updated,message:`Pin Wallet ${slot} saved successfully.`});
+    const walletReport=await buildPinWalletReport(pool,updated);
+    res.json({success:true,settings:updated,walletReport,message:`Pin Wallet ${slot} saved successfully.`});
   }catch(error){next(error);}
 }
 // Keep both URL forms during the Vercel-to-VPS transition. The root form
