@@ -351,7 +351,8 @@ router.get('/ph-streak', async (req,res,next) => {
     }
     // Prioritize any unresolved RESTORATION cycle so the UI always matches the
     // exact row that POST /ph-streak/commit and POST /ph-requests/request-batch lock on.
-    const current = await pool.query(`SELECT id,cycle_date,commitment_total,completed_quantity,status,restoration_deadline_at,restore_available_at,restore_expires_at,restored_at,break_stage,break_total_ph,break_total_ph_value,
+    const [current, memberState, history, todayCycleResult, completedTodayResult, cycleHistory] = await Promise.all([
+      pool.query(`SELECT id,cycle_date,commitment_total,completed_quantity,status,restoration_deadline_at,restore_available_at,restore_expires_at,restored_at,break_stage,break_total_ph,break_total_ph_value,
         post_completion_upgrade_pending,post_completion_upgrade_streak_before,post_completion_upgrade_requested_at,post_completion_upgrade_grace_deadline_at
       FROM ph_streak_daily_cycles
       WHERE member_id=$1
@@ -363,12 +364,12 @@ router.get('/ph-streak', async (req,res,next) => {
           WHERE c2.member_id=$1 AND c2.status='COMPLETED' AND c2.cycle_date > ph_streak_daily_cycles.cycle_date
         )
       ) DESC, cycle_date DESC
-      LIMIT 1`,[req.auth.sub]);
-    const memberState=await pool.query(`SELECT overall_successful_streak_count,restoration_attempts,streak_active,last_break_stage FROM ph_streak_member_state WHERE member_id=$1`,[req.auth.sub]);
-    // One PH-centric history row per submitted request. Status changes from
-    // REQUESTED to COMPLETED only after the verified 20 USDT payment is recorded.
-    // Internal reset, restoration, upgrade and GH events are deliberately hidden.
-    const history = await pool.query(`SELECT p.id,'PH_REQUEST'::text AS event_type,
+      LIMIT 1`,[req.auth.sub]),
+      pool.query(`SELECT overall_successful_streak_count,restoration_attempts,streak_active,last_break_stage FROM ph_streak_member_state WHERE member_id=$1`,[req.auth.sub]),
+      // One PH-centric history row per submitted request. Status changes from
+      // REQUESTED to COMPLETED only after the verified 20 USDT payment is recorded.
+      // Internal reset, restoration, upgrade and GH events are deliberately hidden.
+      pool.query(`SELECT p.id,'PH_REQUEST'::text AS event_type,
         COALESCE(c.successful_cycle_number,0)::int AS streak_number,
         1::int AS ph_quantity,p.amount::numeric AS ph_value,
         CASE WHEN p.payment_sent_at IS NOT NULL THEN 'COMPLETED' WHEN p.status='EXPIRED' THEN 'EXPIRED' ELSE 'REQUESTED' END AS status,
@@ -380,18 +381,18 @@ router.get('/ph-streak', async (req,res,next) => {
       JOIN ph_streak_daily_cycles c ON c.id=cr.cycle_id
       JOIN ph_requests p ON p.id=cr.ph_id
       WHERE c.member_id=$1::uuid
-      ORDER BY COALESCE(p.payment_sent_at,p.created_at) DESC,p.id DESC LIMIT 200`,[req.auth.sub]);
-    const todayCycleResult = await pool.query(`SELECT c.id,c.cycle_date,c.commitment_total,c.requested_quantity,
+      ORDER BY COALESCE(p.payment_sent_at,p.created_at) DESC,p.id DESC LIMIT 200`,[req.auth.sub]),
+      pool.query(`SELECT c.id,c.cycle_date,c.commitment_total,c.requested_quantity,
         c.completed_quantity,c.status,c.successful_cycle_number,c.post_completion_upgrade_pending,
         c.post_completion_upgrade_streak_before,c.post_completion_upgrade_requested_at,c.post_completion_upgrade_grace_deadline_at,
         COUNT(DISTINCT cr.ph_id)::int AS requested_count
       FROM ph_streak_daily_cycles c
       LEFT JOIN ph_streak_cycle_requests cr ON cr.cycle_id=c.id
       WHERE c.member_id=$1::uuid AND c.cycle_date=(NOW() AT TIME ZONE 'Asia/Kolkata')::date
-      GROUP BY c.id LIMIT 1`,[req.auth.sub]);
-    // Also detect a Grace Period cycle completed on TODAY's IST calendar date so the
-    // member cannot run a second streak cycle on the same day (prevents overlapping GH dates).
-    const completedTodayResult = await pool.query(`SELECT id,cycle_date::text AS cycle_date,
+      GROUP BY c.id LIMIT 1`,[req.auth.sub]),
+      // Also detect a Grace Period cycle completed on TODAY's IST calendar date so the
+      // member cannot run a second streak cycle on the same day (prevents overlapping GH dates).
+      pool.query(`SELECT id,cycle_date::text AS cycle_date,
         commitment_total,requested_quantity,completed_quantity,successful_cycle_number,completed_at
       FROM ph_streak_daily_cycles
       WHERE member_id=$1::uuid
@@ -399,8 +400,8 @@ router.get('/ph-streak', async (req,res,next) => {
         AND completed_at IS NOT NULL
         AND (completed_at AT TIME ZONE 'Asia/Kolkata')::date=(NOW() AT TIME ZONE 'Asia/Kolkata')::date
       ORDER BY completed_at DESC
-      LIMIT 1`,[req.auth.sub]);
-    const cycleHistory = await pool.query(`SELECT c.id,
+      LIMIT 1`,[req.auth.sub]),
+      pool.query(`SELECT c.id,
         c.cycle_date::text AS cycle_date,
         c.successful_cycle_number,
         c.commitment_total,
@@ -431,8 +432,10 @@ router.get('/ph-streak', async (req,res,next) => {
         AND c.completed_at IS NOT NULL
         AND COALESCE(c.successful_cycle_number,0) > 0
       ORDER BY c.completed_at DESC, c.cycle_date DESC
-      LIMIT 180`,[req.auth.sub]);
-    const commitmentHistory = await pool.query(`SELECT id,
+      LIMIT 180`,[req.auth.sub]),
+    ]);
+    const [commitmentHistory, restorationHistory, timer, totals, firstPhRequest] = await Promise.all([
+      pool.query(`SELECT id,
         ph_quantity::int AS added_ph,
         COALESCE(NULLIF(details->>'dailyCommitment','')::int, ph_quantity::int) AS daily_commitment,
         CASE
@@ -446,8 +449,8 @@ router.get('/ph-streak', async (req,res,next) => {
       WHERE member_id=$1::uuid
         AND event_type='STREAK_STARTED'
       ORDER BY created_at ASC, id ASC
-      LIMIT 200`,[req.auth.sub]);
-    const restorationHistory = await pool.query(`SELECT id,
+      LIMIT 200`,[req.auth.sub]),
+      pool.query(`SELECT id,
         attempt_number::int AS attempt_number,
         streak_generation::int AS streak_generation,
         amount::numeric AS amount,
@@ -456,8 +459,8 @@ router.get('/ph-streak', async (req,res,next) => {
       FROM ph_streak_restoration_payments
       WHERE member_id=$1::uuid
       ORDER BY created_at DESC, id DESC
-      LIMIT 100`,[req.auth.sub]);
-    const timer = await pool.query(`SELECT NOW() AS server_now,
+      LIMIT 100`,[req.auth.sub]),
+      pool.query(`SELECT NOW() AS server_now,
       ((date_trunc('day', NOW() AT TIME ZONE 'Asia/Kolkata') + INTERVAL '1 day') AT TIME ZONE 'Asia/Kolkata') AS regular_deadline_at,
       COALESCE(
         (SELECT MIN((p.metadata->>'streakCycleStart')::timestamptz + INTERVAL '24 hours')
@@ -508,9 +511,9 @@ router.get('/ph-streak', async (req,res,next) => {
              COALESCE((SELECT overall_successful_streak_count FROM ph_streak_member_state WHERE member_id=$1::uuid), 0) > 0
              OR EXISTS(SELECT 1 FROM ph_requests p2 WHERE p2.member_id=$1::uuid AND p2.payment_sent_at IS NOT NULL)
            ))
-      ) AS grace_deadline_at`,[req.auth.sub]);
-    const totals=await pool.query(`SELECT COUNT(*)::int AS total_ph,COALESCE(SUM(amount),0)::numeric AS total_ph_value FROM ph_requests WHERE member_id=$1 AND payment_sent_at IS NOT NULL`,[req.auth.sub]);
-    const firstPhRequest=await pool.query(`SELECT EXISTS(
+      ) AS grace_deadline_at`,[req.auth.sub]),
+      pool.query(`SELECT COUNT(*)::int AS total_ph,COALESCE(SUM(amount),0)::numeric AS total_ph_value FROM ph_requests WHERE member_id=$1 AND payment_sent_at IS NOT NULL`,[req.auth.sub]),
+      pool.query(`SELECT EXISTS(
        SELECT 1
        FROM ph_streak_cycle_group_requests cgr
        JOIN ph_streak_commitment_groups g ON g.id=cgr.group_id
@@ -519,7 +522,8 @@ router.get('/ph-streak', async (req,res,next) => {
          AND g.status='ACTIVE'
          AND p.member_id=$1::uuid
          AND p.metadata->>'memberSubmitted'='true'
-     ) AS has_submitted_first_ph`,[req.auth.sub]);
+     ) AS has_submitted_first_ph`,[req.auth.sub]),
+    ]);
     const activeCycle=current.rows[0]||null;
     const restorationWalletResult = (activeCycle?.status === 'RESTORATION' && !activeCycle?.restored_at)
       ? await getActivePinWallet(pool).catch(()=>null)
