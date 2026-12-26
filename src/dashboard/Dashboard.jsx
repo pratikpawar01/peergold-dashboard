@@ -5608,18 +5608,12 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
             {pinMessage && <p className="pg-wallet-message" role="status">{pinMessage}</p>}
             </HaloShell>
 
-            <HaloShell halo="indigo-saffron" className="pg-pin-shop pg-pin-shop-master pg-pin-shop-transfer-master" innerClassName="pg-rn-stack pg-rn-stack-lg" sweep>
+            <HaloShell halo="indigo-saffron" className="pg-pin-shop pg-pin-shop-master pg-pin-shop-transfer-master" innerClassName="pg-rn-stack" sweep>
             <div className="between">
               <h2 className="pg-rn-h2">Transfer PIN</h2>
             </div>
             <section className="pg-pin-shop-transfer-section">
-            <div className="between"><div><h3 className="pg-rn-h3">TRANSFER PIN</h3></div></div>
             <div className="inset-panel pg-rn-stack">
-              <div>
-                
-                
-                
-              </div>
               <form className="pg-rn-transfer-form" onSubmit={transferPins}>
                 <label style={{ flex: 1, minWidth: 180 }}>
                   Recipient User ID
@@ -5660,14 +5654,11 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
             </section>
             </HaloShell>
 
-            <HaloShell halo="imperial-dual" className="pg-pin-shop pg-pin-shop-master pg-pin-shop-history-master" innerClassName="pg-rn-stack pg-rn-stack-lg" sweep>
+            <HaloShell halo="imperial-dual" className="pg-pin-shop pg-pin-shop-master pg-pin-shop-history-master" innerClassName="pg-rn-stack" sweep>
             <div className="between">
               <h2 className="pg-rn-h2">PIN Purchase History</h2>
             </div>
             <div>
-              <div style={{ marginBottom: 10 }}>
-                <h3 className="pg-rn-h3">Purchase History</h3>
-              </div>
               {purchaseHistory.length ? (
                 <div className="table-scroll pg-pin-wallet-table-wrap">
                   <table className="pg-table pg-pin-wallet-table">
