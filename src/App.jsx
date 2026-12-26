@@ -90,6 +90,7 @@ export default function App() {
   const referralLookupRef = useRef(0);
   const [forgotOpen, setForgotOpen] = useState(false);
   const [legalDocType, setLegalDocType] = useState(null);
+  const [showAuthScreen, setShowAuthScreen] = useState(false);
   const [forgotStep, setForgotStep] = useState("email");
   const [forgotEmail, setForgotEmail] = useState("");
   const [forgotChallengeId, setForgotChallengeId] = useState("");
@@ -536,6 +537,19 @@ export default function App() {
     return <Dashboard user={session.user} onLogout={handleLogout} />;
   }
 
+  if (!showAuthScreen) {
+    return (
+      <Dashboard
+        user={{ fullName: "Guest Preview", userId: "PREVIEW", email: "" }}
+        isGuestPreview
+        onOpenAuth={(authMode) => {
+          setMode(authMode || "signup");
+          setShowAuthScreen(true);
+        }}
+      />
+    );
+  }
+
   return (
     <main
       className={`pg-auth-shell page-shell${otpChallenge ? " otp-active" : ""}`}
@@ -549,6 +563,28 @@ export default function App() {
       data-bevel="on"
     >
       <section className="form-panel">
+        <div style={{ display: "flex", justifyContent: "flex-start", marginBottom: 10 }}>
+          <button
+            type="button"
+            className="pg-guest-back-btn"
+            onClick={() => setShowAuthScreen(false)}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 6,
+              padding: "7px 14px",
+              borderRadius: 999,
+              border: "1px solid rgba(114, 91, 255, 0.4)",
+              background: "rgba(16, 13, 42, 0.85)",
+              color: "#e2e8f0",
+              fontSize: "0.78rem",
+              fontWeight: 700,
+              cursor: "pointer"
+            }}
+          >
+            ← Back to App Preview
+          </button>
+        </div>
         <div className="form-card bl-section" data-halo="imperial-dual">
           <div className="bl-inner form-inner">
             <div className="bevel-line" aria-hidden="true" />

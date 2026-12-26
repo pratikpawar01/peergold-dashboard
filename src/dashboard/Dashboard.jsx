@@ -699,7 +699,7 @@ function TelegramConnectCard() {
   );
 }
 
-export default function Dashboard({ user, onLogout }) {
+export default function Dashboard({ user, onLogout, isGuestPreview = false, onOpenAuth }) {
   const { open: openWalletModal } = useAppKit();
   const { address: connectedWalletAddress, isConnected: isWalletConnected } = useAccount();
   const { disconnectAsync } = useDisconnect();
@@ -949,6 +949,7 @@ export default function Dashboard({ user, onLogout }) {
   };
 
   useEffect(() => {
+    if (isGuestPreview) return undefined;
     let active = true;
     const checkPulse = async ({ silentBaseline = false } = {}) => {
       if (!active || document.visibilityState !== "visible" || navigator.onLine === false) return;
@@ -1045,6 +1046,7 @@ export default function Dashboard({ user, onLogout }) {
   }, []);
 
   useEffect(() => {
+    if (isGuestPreview) return undefined;
     let active = true;
     const refresh = async () => {
       if (!active || document.visibilityState !== "visible") return;
@@ -1302,7 +1304,7 @@ export default function Dashboard({ user, onLogout }) {
   }, [page]);
 
   useEffect(() => {
-    if (page !== "Home") return undefined;
+    if (isGuestPreview || page !== "Home") return undefined;
     loadPHStreak(false).catch((error) => setPhStreakMessage(error.message || "Unable to load PH streak."));
     const onVisibility = () => {
       if (document.visibilityState === "visible") {
@@ -1546,6 +1548,7 @@ export default function Dashboard({ user, onLogout }) {
   };
 
   useEffect(() => {
+    if (isGuestPreview) return undefined;
     loadMemberActivity(1, false).catch((error) => {
       const msg = error?.message || "Unable to load member activity.";
       setPinMessage(msg);
@@ -1643,7 +1646,7 @@ export default function Dashboard({ user, onLogout }) {
   };
 
   useEffect(() => {
-    if (teamReportLevel == null) return undefined;
+    if (isGuestPreview || teamReportLevel == null) return undefined;
     let active = true;
     setTeamReportData((prev) => ({ ...prev, loading: true, error: "" }));
     const timer = window.setTimeout(async () => {
@@ -1681,6 +1684,7 @@ export default function Dashboard({ user, onLogout }) {
   }, [teamReportLevel, teamReportPage, teamReportSearch]);
 
   useEffect(() => {
+    if (isGuestPreview) return undefined;
     if (page === "GH Activity") {
       loadMemberActivity(1, false, false).catch((error) => setGhMessage(error.message || "Unable to refresh GH activity."));
       return undefined;
@@ -2940,12 +2944,35 @@ export default function Dashboard({ user, onLogout }) {
           </span>
         </div>
         <div className="pg-top-actions">
-          <WalletConnectControl onLinked={handleWalletLinked} />
+          {isGuestPreview ? (
+            <button
+              type="button"
+              className="pg-guest-auth-pill"
+              onClick={() => onOpenAuth?.("signup")}
+            >
+              Sign In / Sign Up
+            </button>
+          ) : (
+            <WalletConnectControl onLinked={handleWalletLinked} />
+          )}
           <button className="pg-icon-button" aria-label="Open menu" onClick={() => setDrawerOpen(true)}>
             <Icon name="menu" size={21} />
           </button>
         </div>
       </header>
+
+      {isGuestPreview && (
+        <div className="pg-guest-preview-bar" role="status">
+          <div className="pg-guest-preview-copy">
+            <span className="pg-guest-badge">PREVIEW MODE</span>
+            <span>Static view with zero data. Sign in or register to activate live PH, GH &amp; Streak features.</span>
+          </div>
+          <div className="pg-guest-preview-actions">
+            <button type="button" className="pg-guest-btn-ghost" onClick={() => onOpenAuth?.("signin")}>Sign In</button>
+            <button type="button" className="pg-guest-btn-primary" onClick={() => onOpenAuth?.("signup")}>Sign Up</button>
+          </div>
+        </div>
+      )}
 
       {walletMessage && <div className="pg-wallet-message" role="status" style={{ maxWidth: 1200, margin: "14px auto 0" }}>{walletMessage}</div>}
       {walletGuardMessage && (
@@ -6290,7 +6317,24 @@ export default function Dashboard({ user, onLogout }) {
         )}
 
         {/* SUPPORT CENTER */}
-        {page === "Help & Support" && <SupportCenter user={user} />}
+        {page === "Help & Support" && (
+          isGuestPreview ? (
+            <HaloShell halo="indigo-dominant" innerClassName="pg-rn-stack pg-rn-stack-lg">
+              <div style={{ textAlign: "center", padding: "24px 12px" }}>
+                <p className="pg-eyebrow">HELP &amp; SUPPORT</p>
+                <h2 className="pg-rn-h1">Sign In Required</h2>
+                <p className="pg-subheading" style={{ margin: "8px auto 16px", maxWidth: 420 }}>
+                  Create an account or sign in to submit support tickets and view ticket replies.
+                </p>
+                <button type="button" className="pg-guest-auth-pill" onClick={() => onOpenAuth?.("signup")}>
+                  Sign In / Sign Up
+                </button>
+              </div>
+            </HaloShell>
+          ) : (
+            <SupportCenter user={user} />
+          )
+        )}
 
         {/* PRIVACY POLICY & TERMS AND CONDITIONS */}
         {page === "Privacy Policy" && <LegalDocumentPage type="privacy" />}
@@ -6553,6 +6597,10 @@ export default function Dashboard({ user, onLogout }) {
               className="pg-drawer-link pg-logout-link"
               onClick={async () => {
                 setDrawerOpen(false);
+                if (isGuestPreview) {
+                  onOpenAuth?.("signup");
+                  return;
+                }
                 try { await disconnectAsync(); } catch { /* wallet disconnect is best-effort */ }
                 try {
                   sessionStorage.removeItem("peergold-connected-wallet");
@@ -6563,7 +6611,7 @@ export default function Dashboard({ user, onLogout }) {
               }}
             >
               <Icon name="logout" size={17} />
-              <span>Logout</span>
+              <span>{isGuestPreview ? "Sign In / Sign Up" : "Logout"}</span>
               <Icon name="arrow" size={14} />
             </button>
             <div className="pg-drawer-foot">PEERORBIT • MEMBER MENU</div>
