@@ -805,7 +805,7 @@ router.put('/system-wallet/address', requireDepartment('system_wallet'), async(r
 router.get('/pin-purchases', requireDepartment('pin_management'), async (req, res, next) => {
   try {
     
-    const [orders,transfers,usage] = await Promise.all([
+    const [orders,transfers,usage,usageByMember] = await Promise.all([
       pool.query(`SELECT po.id,po.member_id,po.quantity,po.total_amount,po.status,po.transaction_hash,po.practice_reference,po.created_at,
         COALESCE(NULLIF(m.full_name,''),'Member') AS member_name,
         COALESCE(NULLIF(m.user_code,''),NULLIF(m.referral_code,''),'—') AS public_member_id
@@ -823,12 +823,44 @@ router.get('/pin-purchases', requireDepartment('pin_management'), async (req, re
         FROM pin_purchases pp LEFT JOIN ph_requests pr ON pr.metadata->>'pinId'=pp.id
         LEFT JOIN members m ON m.id=pp.member_id
         LEFT JOIN pin_wallet_ledger pl ON pl.pin_id=pp.id AND pl.event_type='PH_ALLOCATED'
-        WHERE pp.status IN ('REQUESTED','CONSUMED','BURNED') ORDER BY event_at DESC NULLS LAST LIMIT 500`)
+        WHERE pp.status IN ('REQUESTED','CONSUMED','BURNED') ORDER BY event_at DESC NULLS LAST LIMIT 500`),
+      pool.query(`SELECT m.id AS member_id,
+        COALESCE(NULLIF(m.user_code,''),m.referral_code,'—') AS member_user_id,
+        COALESCE(NULLIF(m.full_name,''),'Member') AS member_name,
+        COUNT(*)::int AS total_pins_used,
+        COALESCE(inv.inventory_pins,0)::int AS inventory_pins,
+        MAX(COALESCE(pl.created_at,pr.payment_sent_at,pr.expired_at,pr.approved_at,pr.created_at)) AS latest_event_at,
+        json_agg(
+          json_build_object(
+            'pin_id',pp.id,
+            'ph_id',pr.id,
+            'event_at',COALESCE(pl.created_at,pr.payment_sent_at,pr.expired_at,pr.approved_at,pr.created_at),
+            'status',pp.status
+          )
+          ORDER BY COALESCE(pl.created_at,pr.payment_sent_at,pr.expired_at,pr.approved_at,pr.created_at) DESC NULLS LAST, pp.id DESC
+        ) AS pins
+        FROM pin_purchases pp
+        JOIN members m ON m.id=pp.member_id
+        LEFT JOIN ph_requests pr ON pr.metadata->>'pinId'=pp.id
+        LEFT JOIN LATERAL (
+          SELECT created_at FROM pin_wallet_ledger
+          WHERE pin_id=pp.id AND event_type='PH_ALLOCATED'
+          ORDER BY created_at DESC LIMIT 1
+        ) pl ON TRUE
+        LEFT JOIN (
+          SELECT member_id,COUNT(*)::int AS inventory_pins
+          FROM pin_purchases WHERE status='AVAILABLE'
+          GROUP BY member_id
+        ) inv ON inv.member_id=pp.member_id
+        WHERE pp.status IN ('REQUESTED','CONSUMED','BURNED')
+        GROUP BY m.id,m.user_code,m.referral_code,m.full_name,inv.inventory_pins
+        ORDER BY latest_event_at DESC NULLS LAST LIMIT 500`)
     ]);
     res.json({success:true,
       purchases:orders.rows.map(row=>({id:row.id,memberId:row.public_member_id,memberName:row.member_name,quantity:Number(row.quantity||0),amount:Number(row.total_amount||0),status:row.status,createdAt:row.created_at,transactionHash:row.transaction_hash,practiceReference:row.practice_reference})),
       transfers:transfers.rows,
-      pinUsage:usage.rows
+      pinUsage:usage.rows,
+      pinUsageByMember:usageByMember.rows
     });
   } catch (error) { next(error); }
 });
