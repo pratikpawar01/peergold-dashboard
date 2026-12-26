@@ -2945,13 +2945,22 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
         </div>
         <div className="pg-top-actions">
           {isGuestPreview ? (
-            <button
-              type="button"
-              className="pg-guest-auth-pill"
-              onClick={() => onOpenAuth?.("signup")}
-            >
-              Sign In / Sign Up
-            </button>
+            <div className="pg-guest-header-btns">
+              <button
+                type="button"
+                className="pg-guest-auth-pill is-signin"
+                onClick={() => onOpenAuth?.("signin")}
+              >
+                Sign In
+              </button>
+              <button
+                type="button"
+                className="pg-guest-auth-pill is-signup"
+                onClick={() => onOpenAuth?.("signup")}
+              >
+                Sign Up
+              </button>
+            </div>
           ) : (
             <WalletConnectControl onLinked={handleWalletLinked} />
           )}
@@ -2960,19 +2969,6 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
           </button>
         </div>
       </header>
-
-      {isGuestPreview && (
-        <div className="pg-guest-preview-bar" role="status">
-          <div className="pg-guest-preview-copy">
-            <span className="pg-guest-badge">PREVIEW MODE</span>
-            <span>Static view with zero data. Sign in or register to activate live PH, GH &amp; Streak features.</span>
-          </div>
-          <div className="pg-guest-preview-actions">
-            <button type="button" className="pg-guest-btn-ghost" onClick={() => onOpenAuth?.("signin")}>Sign In</button>
-            <button type="button" className="pg-guest-btn-primary" onClick={() => onOpenAuth?.("signup")}>Sign Up</button>
-          </div>
-        </div>
-      )}
 
       {walletMessage && <div className="pg-wallet-message" role="status" style={{ maxWidth: 1200, margin: "14px auto 0" }}>{walletMessage}</div>}
       {walletGuardMessage && (
