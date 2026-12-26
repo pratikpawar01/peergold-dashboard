@@ -57,6 +57,24 @@ export default function WalletConnectControl({ onLinked }) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [success, verificationOpen, busy, signing, switching]);
 
+  useEffect(() => {
+    if (!message || verificationOpen) return undefined;
+    const autoHide = window.setTimeout(() => setMessage(""), 10000);
+    let attachTimer = 0;
+    const onDocClick = (event) => {
+      if (event.target?.closest?.(".pg-wallet-control")) return;
+      setMessage("");
+    };
+    attachTimer = window.setTimeout(() => {
+      document.addEventListener("click", onDocClick);
+    }, 0);
+    return () => {
+      window.clearTimeout(autoHide);
+      window.clearTimeout(attachTimer);
+      document.removeEventListener("click", onDocClick);
+    };
+  }, [message, verificationOpen]);
+
   const linked = Boolean(verifiedAddress);
   const sameWallet = Boolean(linked && address && verifiedAddress.toLowerCase() === address.toLowerCase());
   const wrongWallet = Boolean(isConnected && linked && !sameWallet);

@@ -733,6 +733,23 @@ export default function Dashboard({ user, onLogout }) {
 
   /* Original Dashboard State (100% preserved) */
   const [walletGuardMessage, setWalletGuardMessage] = useState("");
+  useEffect(() => {
+    if (!walletGuardMessage) return undefined;
+    const autoHide = window.setTimeout(() => setWalletGuardMessage(""), 10000);
+    let attachTimer = 0;
+    const onDocClick = (event) => {
+      if (event.target?.closest?.(".pg-wallet-action-alert")) return;
+      setWalletGuardMessage("");
+    };
+    attachTimer = window.setTimeout(() => {
+      document.addEventListener("click", onDocClick);
+    }, 0);
+    return () => {
+      window.clearTimeout(autoHide);
+      window.clearTimeout(attachTimer);
+      document.removeEventListener("click", onDocClick);
+    };
+  }, [walletGuardMessage]);
   const [pinQuantity, setPinQuantity] = useState(1);
   const [pinConfirmOpen, setPinConfirmOpen] = useState(false);
   const [pinMessage, setPinMessage] = useState("");
