@@ -4457,7 +4457,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
                       <div className="pg-empty-state">
                         <span><Icon name="shield" size={25} /></span>
                         <b>{phRequests.length ? "No requests in this category" : "No PH requests yet"}</b>
-                        <p>{phRequests.length ? "Choose another filter to view your PH activity." : "Purchase PINs in the PIN Shop, then choose how many to submit together (up to your remaining daily PH quota)."}</p>
+                        {!phRequests.length && <p>Purchase PINs in the PIN Shop, then choose how many to submit together (up to your remaining daily PH quota).</p>}
                       </div>
                     )}
                   </div>
@@ -4605,9 +4605,6 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
               ), document.querySelector(".pg-shell") || document.body)}
 
               {phMessage && <p className="pg-wallet-message" role="status">{phMessage}</p>}
-              <p className="pg-notice">
-                <Icon name="shield" size={17} /> BNB Testnet: after GH assignment, send one PH individually or use Send All PH for up to 10 fully matched requests in one transaction. PEERORBIT verifies every recipient transfer and PH reference before completing records.
-              </p>
             </HaloShell>
 
             {phSendRequest && createPortal((() => {
@@ -4927,11 +4924,6 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
                     <div className="pg-gh-empty-state">
                       <span><Icon name={isActiveTab ? "calendar-check" : "history"} size={24} /></span>
                       <strong>{isActiveTab ? "No active GH schedules" : "No completed GH yet"}</strong>
-                      <p>
-                        {isActiveTab
-                          ? "Your streak-linked GH entitlement will appear here after the required successful PH streak is completed."
-                          : "Completed GH records will move here once all payments for a streak PH are received."}
-                      </p>
                     </div>
                   );
                 }
@@ -5323,7 +5315,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
                     <div className="pg-gh-empty-state">
                       <span><Icon name={isActiveTab ? "calendar-check" : "history"} size={24} /></span>
                       <strong>{isActiveTab ? "No active Working Income GH requests" : "No completed Working Income GH yet"}</strong>
-                      <p>{isActiveTab ? "Request a Working Income GH above when you have 20 USDT eligible." : "Completed Working Income GH requests move here automatically."}</p>
+                      {!isActiveTab && <p>Completed Working Income GH requests move here automatically.</p>}
                     </div>
                   );
                 }
