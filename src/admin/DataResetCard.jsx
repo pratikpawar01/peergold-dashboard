@@ -49,6 +49,7 @@ export default function DataResetCard() {
   const [nowMs, setNowMs] = useState(Date.now());
   const [scope, setScope] = useState("TRANSACTIONS");
   const [includeSystemRecords, setIncludeSystemRecords] = useState(true);
+  const [includeRootIdentity, setIncludeRootIdentity] = useState(false);
   const [confirmation, setConfirmation] = useState("");
   const [useBackup, setUseBackup] = useState(false);
   const [totpCode, setTotpCode] = useState("");
@@ -189,7 +190,8 @@ export default function DataResetCard() {
           confirmation,
           totpCode: useBackup ? "" : totpCode,
           backupCode: useBackup ? backupCode : "",
-          includeSystemRecords: scope === "USERS_KEEP_ROOT" ? includeSystemRecords : false
+          includeSystemRecords: scope === "USERS_KEEP_ROOT" ? includeSystemRecords : false,
+          includeRootIdentity: scope === "USERS_KEEP_ROOT" ? includeRootIdentity : false
         })
       });
       const d = await r.json().catch(() => ({}));
@@ -460,27 +462,50 @@ export default function DataResetCard() {
           </div>
 
           {scope === "USERS_KEEP_ROOT" && (
-            <label
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 9,
-                padding: "10px 12px",
-                borderRadius: 10,
-                background: "rgba(255, 186, 43, 0.08)",
-                border: "1px solid rgba(255, 186, 43, 0.42)",
-                cursor: "pointer"
-              }}
-            >
-              <input
-                type="checkbox"
-                checked={includeSystemRecords}
-                onChange={e => setIncludeSystemRecords(e.target.checked)}
-              />
-              <span style={{ fontSize: 12, color: "#ffe08a" }}>
-                <b>Complete Fresh Reset:</b> also wipe System ID wallets (<code>system_wallet_profiles</code>), System PIN inventory (<code>system_pins</code>), and Telegram chat history (<code>telegram_chats</code> / <code>telegram_webhook_updates</code>). Only the root <b>ADMIN</b> ID, admin logins &amp; 2FA settings remain.
-              </span>
-            </label>
+            <div style={{ display: "grid", gap: 8 }}>
+              <label
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 9,
+                  padding: "10px 12px",
+                  borderRadius: 10,
+                  background: "rgba(255, 186, 43, 0.08)",
+                  border: "1px solid rgba(255, 186, 43, 0.42)",
+                  cursor: "pointer"
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={includeSystemRecords}
+                  onChange={e => setIncludeSystemRecords(e.target.checked)}
+                />
+                <span style={{ fontSize: 12, color: "#ffe08a" }}>
+                  <b>Complete Fresh Reset:</b> also wipe System ID wallets (<code>system_wallet_profiles</code>), System PIN inventory (<code>system_pins</code>), and Telegram chat history (<code>telegram_chats</code> / <code>telegram_webhook_updates</code>). Admin logins &amp; 2FA settings remain.
+                </span>
+              </label>
+              <label
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 9,
+                  padding: "10px 12px",
+                  borderRadius: 10,
+                  background: "rgba(255, 107, 122, 0.1)",
+                  border: "1px solid rgba(255, 107, 122, 0.45)",
+                  cursor: "pointer"
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={includeRootIdentity}
+                  onChange={e => setIncludeRootIdentity(e.target.checked)}
+                />
+                <span style={{ fontSize: 12, color: "#ffb3ba" }}>
+                  <b>Also delete 1st Root Member ID:</b> clears <code>system_root_identity</code> and deletes all member accounts (the next user who registers becomes the new 1st Root ID). Admin credentials remain intact.
+                </span>
+              </label>
+            </div>
           )}
 
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 12 }}>

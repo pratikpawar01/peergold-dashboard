@@ -278,7 +278,7 @@ async function verifySecondFactor(client, cfg, { totpCode, backupCode }) {
   return { method: "GOOGLE_AUTH_TOTP", backupCodesRemaining: Array.isArray(cfg.backupHashes) ? cfg.backupHashes.length : 0 };
 }
 
-async function executeDataReset({ auth, unlockToken, scope, confirmation, totpCode, backupCode, includeSystemRecords = false }) {
+async function executeDataReset({ auth, unlockToken, scope, confirmation, totpCode, backupCode, includeSystemRecords = false, includeRootIdentity = false }) {
   assertResetEnabled();
   const normalizedScope = String(scope || "").trim().toUpperCase();
   if (!VALID_SCOPES.has(normalizedScope)) {
@@ -352,11 +352,18 @@ async function executeDataReset({ auth, unlockToken, scope, confirmation, totpCo
         );
         if (r.rowCount) deleted.system_pins_released = r.rowCount;
       }
+      if (includeRootIdentity && (await tableExists(client, "system_root_identity"))) {
+        const rDel = await client.query("DELETE FROM system_root_identity");
+        if (rDel.rowCount) deleted.system_root_identity = rDel.rowCount;
+        totalDeleted += Number(rDel.rowCount || 0);
+      }
       if (await tableExists(client, "members")) {
-        const mDel = await client.query(
-          `DELETE FROM members m
-           WHERE NOT EXISTS (SELECT 1 FROM system_root_identity r WHERE r.member_id = m.id)`
-        );
+        const mDel = includeRootIdentity
+          ? await client.query("DELETE FROM members")
+          : await client.query(
+              `DELETE FROM members m
+               WHERE NOT EXISTS (SELECT 1 FROM system_root_identity r WHERE r.member_id = m.id)`
+            );
         if (mDel.rowCount) deleted.members = mDel.rowCount;
         totalDeleted += Number(mDel.rowCount || 0);
       }

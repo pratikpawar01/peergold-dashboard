@@ -1068,7 +1068,8 @@ router.post("/data-reset/execute", requireMaster, dataResetLimiter, async (req, 
       confirmation: req.body?.confirmation,
       totpCode: req.body?.totpCode,
       backupCode: req.body?.backupCode,
-      includeSystemRecords: req.body?.includeSystemRecords === true
+      includeSystemRecords: req.body?.includeSystemRecords === true,
+      includeRootIdentity: req.body?.includeRootIdentity === true
     });
     res.json(result);
   } catch (error) { next(error); }
