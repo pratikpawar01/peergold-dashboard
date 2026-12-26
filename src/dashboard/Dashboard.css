@@ -1110,12 +1110,21 @@ body {
   margin: 0 !important;
 }
 .pg-shell .pg-welcome-row h1 {
-  font-family: var(--font-display) !important;
+  font-family: var(--font-sans) !important;
   font-size: clamp(1.2rem, 2.4vw, 1.55rem) !important;
   font-weight: 800 !important;
+  letter-spacing: 0.015em !important;
+  word-spacing: 0.08em !important;
   color: var(--text-main) !important;
-  line-height: 1.15 !important;
+  line-height: 1.2 !important;
   margin: 0 !important;
+}
+
+.pg-shell h1,
+.pg-shell h2,
+.pg-shell h3 {
+  letter-spacing: 0.01em;
+  word-spacing: 0.06em;
 }
 
 .pg-shell .pg-rn-h1 {
