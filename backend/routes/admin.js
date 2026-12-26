@@ -911,7 +911,7 @@ router.get('/system-pins', requireDepartment('pin_management'), async (req, res,
       pool.query("SELECT COUNT(*) FILTER(WHERE status='AVAILABLE')::int AS available, COUNT(*) FILTER(WHERE status='ASSIGNED')::int AS assigned, COUNT(*) FILTER(WHERE status='REDEEMED')::int AS redeemed, COUNT(*)::int AS total FROM system_pins"),
       pool.query("SELECT p.id,p.pin_code,p.status,p.generated_at,p.assigned_at,COALESCE(m.user_code,m.referral_code) AS assigned_user_id,m.full_name AS assigned_user_name FROM system_pins p LEFT JOIN members m ON m.id=p.assigned_member_id ORDER BY p.generated_at DESC LIMIT 300"),
       pool.query(`SELECT
-        date_trunc('minute', generated_at)::text || '|' || COALESCE(generated_by,'Admin') AS batch_key,
+        date_trunc('minute', generated_at)::text || '|' || COALESCE(NULLIF(generated_by,''),'Admin') AS batch_key,
         COALESCE(NULLIF(generated_by,''),'Admin') AS generated_by,
         COUNT(*)::int AS total_pins,
         COUNT(*) FILTER(WHERE status='AVAILABLE')::int AS available_pins,
@@ -919,7 +919,7 @@ router.get('/system-pins', requireDepartment('pin_management'), async (req, res,
         COUNT(*) FILTER(WHERE status='REDEEMED')::int AS redeemed_pins,
         MIN(generated_at) AS generated_at
         FROM system_pins
-        GROUP BY date_trunc('minute', generated_at), COALESCE(generated_by,'Admin')
+        GROUP BY date_trunc('minute', generated_at), COALESCE(NULLIF(generated_by,''),'Admin')
         ORDER BY MIN(generated_at) DESC LIMIT 500`)
     ]);
     res.json({ success:true, counts:counts.rows[0], pins:pins.rows, generateReport:generateReport.rows });
