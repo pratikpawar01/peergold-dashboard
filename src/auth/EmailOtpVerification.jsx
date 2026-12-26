@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Volume2, VolumeX, MailCheck, KeyRound, AlertCircle, LockOpen, ArrowLeft } from "lucide-react";
+import { Volume2, VolumeX, MailCheck, KeyRound, AlertCircle, LockOpen, ArrowLeft, ClipboardPaste } from "lucide-react";
 import { API } from "../lib/api";
 import "./EmailOtpVerification.css";
 
@@ -702,6 +702,27 @@ export default function EmailOtpVerification({
     if (pasted) cascadePasteCode(pasted);
   };
 
+  const handleClipboardPasteClick = async () => {
+    if (isBusyRef.current || isVerifiedRef.current || inputsDisabled) return;
+    try {
+      if (!navigator.clipboard?.readText) {
+        inputRefs.current[0]?.focus();
+        setHelper({ type: "", text: "Long-press or Ctrl+V in the first box to paste." });
+        return;
+      }
+      const clipText = await navigator.clipboard.readText();
+      const pasted = String(clipText || "").replace(/\D/g, "").slice(0, 6);
+      if (!pasted) {
+        setHelper({ type: "error", text: "No verification digits found in clipboard." });
+        return;
+      }
+      cascadePasteCode(pasted);
+    } catch {
+      inputRefs.current[0]?.focus();
+      setHelper({ type: "", text: "Tap & hold the first box to paste your code." });
+    }
+  };
+
   const padlockBladePath = stageMode === "padlock" ? buildKeyBladePath(targetDepthsRef.current, 174, 198) : INITIAL_KEY_BLADE_PATH;
   const inputsDisabled = stageMode !== "cutting" || btnState === "success" || btnState === "verifying" || btnState === "verifying-success";
 
@@ -737,34 +758,47 @@ export default function EmailOtpVerification({
       <div ref={stageRef} className="pg-otp-stage">
         <canvas ref={canvasRef} className="pg-otp-canvas" />
 
-        {/* 6 Segmented OTP Inputs */}
+        {/* 6 Segmented OTP Inputs + Paste Button */}
         <div className={`pg-otp-inputs-layer${stageMode !== "cutting" ? " hidden" : ""}`}>
-          <div className="pg-otp-row">
-            {digits.map((digit, idx) => (
-              <input
-                key={idx}
-                ref={(el) => {
-                  inputRefs.current[idx] = el;
-                }}
-                type="text"
-                inputMode="numeric"
-                maxLength={1}
-                autoComplete={idx === 0 ? "one-time-code" : "off"}
-                aria-label={`Verification digit ${idx + 1}`}
-                value={digit}
-                disabled={inputsDisabled}
-                className={[
-                  "pg-otp-digit",
-                  digit !== "" ? "filled" : "",
-                  inputStatus,
-                ]
-                  .filter(Boolean)
-                  .join(" ")}
-                onChange={(e) => handleInputChange(idx, e)}
-                onKeyDown={(e) => handleKeyDown(idx, e)}
-                onPaste={handlePaste}
-              />
-            ))}
+          <div className="pg-otp-inputs-wrap">
+            <div className="pg-otp-row">
+              {digits.map((digit, idx) => (
+                <input
+                  key={idx}
+                  ref={(el) => {
+                    inputRefs.current[idx] = el;
+                  }}
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  autoComplete={idx === 0 ? "one-time-code" : "off"}
+                  aria-label={`Verification digit ${idx + 1}`}
+                  value={digit}
+                  disabled={inputsDisabled}
+                  className={[
+                    "pg-otp-digit",
+                    digit !== "" ? "filled" : "",
+                    inputStatus,
+                  ]
+                    .filter(Boolean)
+                    .join(" ")}
+                  onChange={(e) => handleInputChange(idx, e)}
+                  onKeyDown={(e) => handleKeyDown(idx, e)}
+                  onPaste={handlePaste}
+                  onFocus={(e) => e.target.select()}
+                />
+              ))}
+            </div>
+            <button
+              type="button"
+              className="pg-otp-paste-btn"
+              onClick={handleClipboardPasteClick}
+              disabled={inputsDisabled}
+              title="Paste 6-digit code from clipboard"
+            >
+              <ClipboardPaste size={13} />
+              <span>Paste</span>
+            </button>
           </div>
         </div>
 
