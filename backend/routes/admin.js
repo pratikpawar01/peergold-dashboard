@@ -989,6 +989,9 @@ router.post('/link-swap/system-gh', requireDepartment('link_swap'), async (req,r
   try {
     const amount='10.000000';
     const profileId=String(req.body?.systemWalletProfileId??'').trim();
+    const rawCount=req.body?.count===undefined||req.body?.count===null||req.body?.count==='' ? 1 : Number(req.body.count);
+    if(!Number.isInteger(rawCount)||rawCount<1||rawCount>100)
+      return res.status(400).json({success:false,message:'Enter a valid GH count between 1 and 100.'});
     if(!/^\d+$/.test(profileId))
       return res.status(400).json({success:false,message:'Select a System ID receiver before creating GH.'});
     await client.query('BEGIN');
@@ -999,30 +1002,42 @@ router.post('/link-swap/system-gh', requireDepartment('link_swap'), async (req,r
       await client.query('ROLLBACK');
       return res.status(409).json({success:false,message:'Selected System ID is inactive or does not have a valid wallet address.'});
     }
-    const masterGhId=generateId('GH');
-    let requestId='';
-    for(let attempt=0;attempt<10;attempt++){
-      const candidate=generateId('GHO');
-      const exists=await client.query('SELECT 1 FROM gh_requests WHERE id=$1 LIMIT 1',[candidate]);
-      if(!exists.rowCount){requestId=candidate;break;}
+    const createdRows=[];
+    for(let i=0;i<rawCount;i++){
+      const masterGhId=generateId('GH');
+      let requestId='';
+      for(let attempt=0;attempt<10;attempt++){
+        const candidate=generateId('GHO');
+        const exists=await client.query('SELECT 1 FROM gh_requests WHERE id=$1 LIMIT 1',[candidate]);
+        if(!exists.rowCount){requestId=candidate;break;}
+      }
+      if(!requestId){await client.query('ROLLBACK');return res.status(503).json({success:false,message:'Could not generate a unique System GH ID. Please retry.'});}
+      const result=await client.query(`INSERT INTO gh_requests(
+          id,member_id,member_name,requested_amount,unmatched_balance,status,priority,metadata,
+          gh_type,eligible_at,system_wallet_profile_id,system_id,wallet_address
+        ) VALUES($1,NULL,$2,$3::numeric,$3::numeric,'OPEN',-1,$4::jsonb,'SYSTEM_ID',NOW(),$5,$6,$7)
+        RETURNING *`,[
+          requestId,
+          `System ID: ${selected.public_uid}`,
+          amount,
+          JSON.stringify({source:'SYSTEM_ID',adminCreatedBy:req.auth.email,systemUid:selected.public_uid,masterGhId,batchCount:rawCount}),
+          selected.id,
+          selected.public_uid,
+          selected.wallet_address
+        ]);
+      createdRows.push(result.rows[0]);
     }
-    if(!requestId){await client.query('ROLLBACK');return res.status(503).json({success:false,message:'Could not generate a unique System GH ID. Please retry.'});}
-    const result=await client.query(`INSERT INTO gh_requests(
-        id,member_id,member_name,requested_amount,unmatched_balance,status,priority,metadata,
-        gh_type,eligible_at,system_wallet_profile_id,system_id,wallet_address
-      ) VALUES($1,NULL,$2,$3::numeric,$3::numeric,'OPEN',-1,$4::jsonb,'SYSTEM_ID',NOW(),$5,$6,$7)
-      RETURNING *`,[
-        requestId,
-        `System ID: ${selected.public_uid}`,
-        amount,
-        JSON.stringify({source:'SYSTEM_ID',adminCreatedBy:req.auth.email,systemUid:selected.public_uid,masterGhId}),
-        selected.id,
-        selected.public_uid,
-        selected.wallet_address
-      ]);
     await client.query('COMMIT');
-    await audit(req.auth.email,'SYSTEM_ID_GH_CREATED',null,{ghId:result.rows[0].id,systemId:selected.public_uid,systemWalletProfileId:selected.id,amount});
-    res.status(201).json({success:true,request:result.rows[0],message:`Green-tagged System ID GH created for ${selected.public_uid}.`});
+    await audit(req.auth.email,'SYSTEM_ID_GH_CREATED',null,{count:rawCount,ghIds:createdRows.map(r=>r.id),ghId:createdRows[0].id,systemId:selected.public_uid,systemWalletProfileId:selected.id,amount,totalAmount:(rawCount*10).toFixed(6)});
+    res.status(201).json({
+      success:true,
+      count:rawCount,
+      requests:createdRows,
+      request:createdRows[0],
+      message:rawCount===1
+        ? `Green-tagged System ID GH created for ${selected.public_uid}.`
+        : `${rawCount} green-tagged System ID GH requests (${(rawCount*10).toFixed(2)} USDT total) created for ${selected.public_uid}.`
+    });
   } catch(error) {
     await client.query('ROLLBACK').catch(()=>{});
     next(error);

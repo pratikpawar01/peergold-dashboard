@@ -177,6 +177,7 @@ export default function LinkSwapWorkspace() {
   const [systemGhOpen, setSystemGhOpen] = useState(false);
   const [systemGhProfiles, setSystemGhProfiles] = useState([]);
   const [systemGhProfileId, setSystemGhProfileId] = useState("");
+  const [systemGhCount, setSystemGhCount] = useState("1");
   const [systemGhLoading, setSystemGhLoading] = useState(false);
   const [pairSlots, setPairSlots] = useState([]);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -524,6 +525,7 @@ export default function LinkSwapWorkspace() {
       setSystemGhProfiles(profiles);
       // Require an explicit admin choice; never silently allocate to a default System UID.
       setSystemGhProfileId("");
+      setSystemGhCount("1");
       setSystemGhOpen(true);
     } catch (e) {
       setError(e.message || "Unable to load System ID receivers.");
@@ -535,13 +537,15 @@ export default function LinkSwapWorkspace() {
   async function submitSystemGh(event) {
     event.preventDefault();
     const amount = "10.000000";
+    const count = Number(systemGhCount);
     if (!systemGhProfileId) { setError("Select an active System ID with a configured wallet address."); return; }
+    if (!Number.isInteger(count) || count < 1 || count > 100) { setError("Enter a valid GH count between 1 and 100."); return; }
     if (!/^\d+(?:\.\d{1,6})?$/.test(amount) || Number(amount) <= 0) { setError("Enter a valid positive GH amount in USDT."); return; }
     setBusy(true); setError(""); setNotice("");
     try {
       const result = await request("/admin/link-swap/system-gh", {
         method: "POST",
-        body: JSON.stringify({ systemWalletProfileId: systemGhProfileId, amount })
+        body: JSON.stringify({ systemWalletProfileId: systemGhProfileId, amount, count })
       });
       setNotice(result.message || "System ID GH created.");
       setSystemGhOpen(false); setTab("gh"); setGhTypeFilter("green");
@@ -840,11 +844,27 @@ export default function LinkSwapWorkspace() {
           ))}
           {!systemGhProfiles.length && <Empty text="No System IDs found. Generate and configure a System ID wallet first."/>}
         </div>
-        <div className="pg-ls-modal-note"><b>Fixed System GH amount: 10.00 USDT</b></div>
-        <div className="pg-ls-modal-note"><ShieldCheck size={16}/> The selected System UID and its saved wallet address will be attached to this GH request. This action is recorded in the admin audit log.</div>
+        <Field label="GH Count (10 USDT each · Max 100)">
+          <input
+            type="number"
+            min="1"
+            max="100"
+            step="1"
+            required
+            value={systemGhCount}
+            onChange={e => setSystemGhCount(e.target.value.replace(/[^\d]/g, ""))}
+            placeholder="Enter GH count (e.g. 5)"
+          />
+        </Field>
+        <div className="pg-ls-modal-note">
+          <b>Fixed System GH amount: 10.00 USDT × {Math.max(0, Number(systemGhCount) || 0)} = {(Math.max(0, Number(systemGhCount) || 0) * 10).toFixed(2)} USDT</b>
+        </div>
+        <div className="pg-ls-modal-note"><ShieldCheck size={16}/> The selected System UID and its saved wallet address will be attached to {Number(systemGhCount) > 1 ? "these GH requests" : "this GH request"}. This action is recorded in the admin audit log.</div>
         <div className="pg-ls-modal-actions">
           <button type="button" className="pg-ls-btn secondary" onClick={() => setSystemGhOpen(false)}>Cancel</button>
-          <button type="submit" className="pg-ls-btn gold" disabled={busy || !systemGhProfileId || !systemGhProfiles.some(p => String(p.id) === systemGhProfileId && p.active && /^0x[a-fA-F0-9]{40}$/.test(String(p.wallet_address || "")))}>{busy ? "Creating…" : "Confirm & Add GH"}</button>
+          <button type="submit" className="pg-ls-btn gold" disabled={busy || !systemGhProfileId || !Number.isInteger(Number(systemGhCount)) || Number(systemGhCount) < 1 || Number(systemGhCount) > 100 || !systemGhProfiles.some(p => String(p.id) === systemGhProfileId && p.active && /^0x[a-fA-F0-9]{40}$/.test(String(p.wallet_address || "")))}>
+            {busy ? "Creating…" : `Confirm & Add ${Number(systemGhCount) > 1 ? `${Number(systemGhCount)} GH` : "GH"}`}
+          </button>
         </div>
       </form>
     </div>
