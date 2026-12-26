@@ -229,6 +229,11 @@ router.get('/ph-streak', async (req,res,next) => {
           COALESCE((SELECT SUM(amount) FROM ph_requests WHERE member_id=$1 AND payment_sent_at IS NOT NULL),0)
         WHERE EXISTS(SELECT 1 FROM ph_streak_commitment_groups WHERE member_id=$1 AND created_at < ((NOW() AT TIME ZONE 'Asia/Kolkata')::date::timestamp AT TIME ZONE 'Asia/Kolkata'))
           AND NOT EXISTS(SELECT 1 FROM ph_streak_daily_cycles WHERE member_id=$1 AND cycle_date=(NOW() AT TIME ZONE 'Asia/Kolkata')::date - 1)
+          AND NOT EXISTS(
+            SELECT 1 FROM ph_streak_daily_cycles c2
+            WHERE c2.member_id=$1 AND c2.status='COMPLETED' AND c2.completed_at IS NOT NULL
+              AND (c2.completed_at AT TIME ZONE 'Asia/Kolkata')::date=(NOW() AT TIME ZONE 'Asia/Kolkata')::date - 1
+          )
         ON CONFLICT(member_id,cycle_date) DO NOTHING RETURNING id,break_stage,break_total_ph,break_total_ph_value`,[req.auth.sub,total]);
       if (missed.rowCount) for (const group of groups.rows) await pool.query(`INSERT INTO ph_streak_cycle_groups(cycle_id,group_id) VALUES($1::uuid,$2::uuid) ON CONFLICT DO NOTHING`,[missed.rows[0].id,group.id]);
       // Heal any premature RESTORATION rows created before the Grace-Period fix (where
@@ -249,7 +254,12 @@ router.get('/ph-streak', async (req,res,next) => {
         break_total_ph=CASE WHEN break_total_ph=0 THEN COALESCE((SELECT COUNT(*)::int FROM ph_requests WHERE member_id=$1 AND payment_sent_at IS NOT NULL),0) ELSE break_total_ph END,
         break_total_ph_value=CASE WHEN break_total_ph_value=0 THEN COALESCE((SELECT SUM(amount) FROM ph_requests WHERE member_id=$1 AND payment_sent_at IS NOT NULL),0) ELSE break_total_ph_value END
         WHERE member_id=$1 AND status='PENDING' AND cycle_date < (NOW() AT TIME ZONE 'Asia/Kolkata')::date
-          AND ((cycle_date + 2)::timestamp AT TIME ZONE 'Asia/Kolkata') <= NOW()`,[req.auth.sub]);
+          AND ((cycle_date + 2)::timestamp AT TIME ZONE 'Asia/Kolkata') <= NOW()
+          AND NOT EXISTS(
+            SELECT 1 FROM ph_streak_daily_cycles c2
+            WHERE c2.member_id=$1 AND c2.status='COMPLETED' AND c2.completed_at IS NOT NULL
+              AND (c2.completed_at AT TIME ZONE 'Asia/Kolkata')::date=ph_streak_daily_cycles.cycle_date
+          )`,[req.auth.sub]);
       const restoreState=await pool.query(`SELECT restoration_attempts FROM ph_streak_member_state WHERE member_id=$1::uuid`,[req.auth.sub]);
       const expiredBatchIntents=await pool.query(`SELECT id FROM ph_payment_batch_intents WHERE member_id=$1::uuid AND status='PREPARED' AND expires_at<=NOW()`,[req.auth.sub]);
       for(const expiredIntent of expiredBatchIntents.rows){
@@ -415,6 +425,11 @@ router.get('/ph-streak', async (req,res,next) => {
          FROM ph_streak_daily_cycles c WHERE c.member_id=$1::uuid AND c.status='PENDING'
            AND c.cycle_date < (NOW() AT TIME ZONE 'Asia/Kolkata')::date
            AND ((c.cycle_date + 2)::timestamp AT TIME ZONE 'Asia/Kolkata') > NOW()
+           AND NOT EXISTS(
+             SELECT 1 FROM ph_streak_daily_cycles c2
+             WHERE c2.member_id=$1::uuid AND c2.status='COMPLETED' AND c2.completed_at IS NOT NULL
+               AND (c2.completed_at AT TIME ZONE 'Asia/Kolkata')::date=c.cycle_date
+           )
            AND (
              COALESCE((SELECT overall_successful_streak_count FROM ph_streak_member_state WHERE member_id=$1::uuid), 0) > 0
              OR EXISTS(SELECT 1 FROM ph_requests p2 WHERE p2.member_id=$1::uuid AND p2.payment_sent_at IS NOT NULL)
@@ -435,6 +450,11 @@ router.get('/ph-streak', async (req,res,next) => {
          FROM ph_streak_daily_cycles c WHERE c.member_id=$1::uuid AND c.status='PENDING'
            AND c.cycle_date < (NOW() AT TIME ZONE 'Asia/Kolkata')::date
            AND ((c.cycle_date + 2)::timestamp AT TIME ZONE 'Asia/Kolkata') > NOW()
+           AND NOT EXISTS(
+             SELECT 1 FROM ph_streak_daily_cycles c2
+             WHERE c2.member_id=$1::uuid AND c2.status='COMPLETED' AND c2.completed_at IS NOT NULL
+               AND (c2.completed_at AT TIME ZONE 'Asia/Kolkata')::date=c.cycle_date
+           )
            AND (
              COALESCE((SELECT overall_successful_streak_count FROM ph_streak_member_state WHERE member_id=$1::uuid), 0) > 0
              OR EXISTS(SELECT 1 FROM ph_requests p2 WHERE p2.member_id=$1::uuid AND p2.payment_sent_at IS NOT NULL)
@@ -482,6 +502,11 @@ router.get('/ph-streak', async (req,res,next) => {
           AND c.status='PENDING'
           AND c.cycle_date < (NOW() AT TIME ZONE 'Asia/Kolkata')::date
           AND ((c.cycle_date + 2)::timestamp AT TIME ZONE 'Asia/Kolkata') > NOW()
+          AND NOT EXISTS(
+            SELECT 1 FROM ph_streak_daily_cycles c2
+            WHERE c2.member_id=$1::uuid AND c2.status='COMPLETED' AND c2.completed_at IS NOT NULL
+              AND (c2.completed_at AT TIME ZONE 'Asia/Kolkata')::date=c.cycle_date
+          )
         ORDER BY c.cycle_date ASC
         LIMIT 1`, [req.auth.sub])
       : { rows: [] };
@@ -696,6 +721,21 @@ router.post('/ph-streak/restore', async (req,res,next) => {
       last_successful_cycle_date=(NOW() AT TIME ZONE 'Asia/Kolkata')::date - 1,updated_at=NOW() WHERE member_id=$1::uuid`,
       [req.auth.sub,intent.attempt_number,Boolean(cycle.post_completion_upgrade_pending),Number(cycle.post_completion_upgrade_streak_before||cycle.break_stage||0)]);
     await client.query(`UPDATE ph_streak_daily_cycles SET restored_at=NOW(),post_completion_upgrade_pending=FALSE WHERE id=$1::uuid`,[cycle.id]);
+    const activeGroups=await client.query(`SELECT id,ph_quantity FROM ph_streak_commitment_groups WHERE member_id=$1::uuid AND status='ACTIVE' ORDER BY group_number`,[req.auth.sub]);
+    const activeCommitmentTotal=activeGroups.rows.reduce((n,g)=>n+Number(g.ph_quantity||0),0);
+    if(activeCommitmentTotal>0){
+      const todayPending=await client.query(
+        `INSERT INTO ph_streak_daily_cycles(id,member_id,cycle_date,commitment_total,status)
+         VALUES(gen_random_uuid(),$1::uuid,(NOW() AT TIME ZONE 'Asia/Kolkata')::date,$2,'PENDING')
+         ON CONFLICT(member_id,cycle_date) DO NOTHING RETURNING id`,
+        [req.auth.sub,activeCommitmentTotal]
+      );
+      if(todayPending.rowCount){
+        for(const g of activeGroups.rows){
+          await client.query(`INSERT INTO ph_streak_cycle_groups(cycle_id,group_id) VALUES($1::uuid,$2::uuid) ON CONFLICT DO NOTHING`,[todayPending.rows[0].id,g.id]);
+        }
+      }
+    }
     await client.query(`INSERT INTO ph_streak_event_history(member_id,cycle_id,event_key,event_type,streak_number,ph_quantity,ph_value,status,transaction_hash,details)
       VALUES($1::uuid,$2::uuid,$3,'STREAK_RESTORED',$4,$5,$6,'RESTORED',$7,$8::jsonb) ON CONFLICT(event_key) DO NOTHING`,
       [req.auth.sub,cycle.id,`streak-restored:${cycle.id}:${intent.attempt_number}`,cycle.break_stage,cycle.break_total_ph,cycle.break_total_ph_value,verified.transactionHash,
