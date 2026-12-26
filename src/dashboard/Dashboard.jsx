@@ -1981,7 +1981,6 @@ export default function Dashboard({ user, onLogout }) {
   const phCounts = {
     all: phRequests.length,
     pending: phRequests.filter((item) => !["Completed", "COMPLETED", "Payment Sent"].includes(item.status) && item.status !== "EXPIRED" && item.status !== "Rejected By Admin").length,
-    approved: phRequests.filter((item) => item.status === "Approved").length,
     completed: phRequests.filter((item) => ["Completed", "COMPLETED", "Payment Sent"].includes(item.status)).length
   };
   const visiblePHRequests = phRequests.filter((request) => phFilter === "Completed"
@@ -3931,7 +3930,7 @@ export default function Dashboard({ user, onLogout }) {
 
               {phTab === "Activity" && (
                 <>
-                  <div className="pg-rn-grid-4">
+                  <div className="pg-rn-grid-3">
                     <div className="inset-panel">
                       <p className="pg-eyebrow">Available PINs</p>
                       <div className="mono" style={{ fontSize: "1.3rem", fontWeight: 800 }}>{availablePinCount}</div>
@@ -3939,10 +3938,6 @@ export default function Dashboard({ user, onLogout }) {
                     <div className="inset-panel">
                       <p className="pg-eyebrow">PH requests today</p>
                       <div className="mono" style={{ fontSize: "1.3rem", fontWeight: 800, color: "#FFBA2B" }}>{phRequestsToday}</div>
-                    </div>
-                    <div className="inset-panel">
-                      <p className="pg-eyebrow">Approved</p>
-                      <div className="mono" style={{ fontSize: "1.3rem", fontWeight: 800, color: "#C2B8FF" }}>{phCounts.approved}</div>
                     </div>
                     <div className="inset-panel">
                       <p className="pg-eyebrow">PH completed</p>
