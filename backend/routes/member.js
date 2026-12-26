@@ -447,6 +447,16 @@ router.get('/ph-streak', async (req,res,next) => {
         AND event_type='STREAK_STARTED'
       ORDER BY created_at ASC, id ASC
       LIMIT 200`,[req.auth.sub]);
+    const restorationHistory = await pool.query(`SELECT id,
+        attempt_number::int AS attempt_number,
+        streak_generation::int AS streak_generation,
+        amount::numeric AS amount,
+        transaction_hash,
+        created_at
+      FROM ph_streak_restoration_payments
+      WHERE member_id=$1::uuid
+      ORDER BY created_at DESC, id DESC
+      LIMIT 100`,[req.auth.sub]);
     const timer = await pool.query(`SELECT NOW() AS server_now,
       ((date_trunc('day', NOW() AT TIME ZONE 'Asia/Kolkata') + INTERVAL '1 day') AT TIME ZONE 'Asia/Kolkata') AS regular_deadline_at,
       COALESCE(
@@ -602,7 +612,7 @@ router.get('/ph-streak', async (req,res,next) => {
     history:history.rows.reverse(),cycle:current.rows[0]||null,todayCycle,
     streakReinstatementPending:false,
     streakReinstatementDeadline:null,
-    todayRequestedCount,remainingPhToRequest,gracePeriodActive,cycleHistory:cycleHistory.rows.reverse(),commitmentHistory:commitmentHistory.rows,
+    todayRequestedCount,remainingPhToRequest,gracePeriodActive,cycleHistory:cycleHistory.rows.reverse(),commitmentHistory:commitmentHistory.rows,restorationHistory:restorationHistory.rows,
     timer:{...timer.rows[0],buffer_deadline_at:timer.rows[0]?.grace_deadline_at||null},
     restoration:{walletAddress:restorationWalletResult?.address||null,attempts:restorationAttempts,fee:restorationFee,availableAt:activeCycle?.restore_available_at||null,expiresAt:activeCycle?.restore_expires_at||null,available:restoreWindowOpen,breakStage:Number(activeCycle?.break_stage||0),totalStreak:Number(activeCycle?.break_stage||0),totalPH:Number(activeCycle?.break_total_ph||0),totalPHUsdt:Number(activeCycle?.break_total_ph_value||0)}});
   } catch(error) { next(error); }

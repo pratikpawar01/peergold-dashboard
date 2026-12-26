@@ -1257,6 +1257,7 @@ export default function Dashboard({ user, onLogout }) {
           history: Array.isArray(data.history) ? data.history : [],
           cycleHistory: Array.isArray(data.cycleHistory) ? data.cycleHistory : [],
           commitmentHistory: Array.isArray(data.commitmentHistory) ? data.commitmentHistory : [],
+          restorationHistory: Array.isArray(data.restorationHistory) ? data.restorationHistory : [],
           groups: Array.isArray(data.groups) ? data.groups : [],
           cycle: data.cycle || null,
           todayCycle: data.todayCycle || null,
@@ -3432,6 +3433,7 @@ export default function Dashboard({ user, onLogout }) {
                   (c) => c && c.status === "COMPLETED" && c.completed_at && Number(c.successful_cycle_number || 0) > 0
                 );
                 const commitRows = Array.isArray(phStreakData.commitmentHistory) ? phStreakData.commitmentHistory : [];
+                const restoreRows = Array.isArray(phStreakData.restorationHistory) ? phStreakData.restorationHistory : [];
                 const formatCountedDate = (iso) => {
                   const d = new Date(iso);
                   if (Number.isNaN(d.getTime())) return "—";
@@ -3582,6 +3584,55 @@ export default function Dashboard({ user, onLogout }) {
                               <tr>
                                 <td colSpan="4" style={{ textAlign: "center", color: "var(--text-muted)", padding: "18px" }}>
                                   Your PH commitment and upgrade records will appear here.
+                                </td>
+                              </tr>
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+
+                    <div className="inset-panel pg-sh-commit-panel">
+                      <div className="between" style={{ gap: 8, marginBottom: 10 }}>
+                        <div>
+                          <strong className="pg-sh-subhead">Streak Restore History</strong>
+                          <small className="pg-sh-subhint">Every 1st &amp; 2nd streak restoration payment</small>
+                        </div>
+                        <span className="badge b-warn">{restoreRows.length} {restoreRows.length === 1 ? "RESTORE" : "RESTORES"}</span>
+                      </div>
+
+                      <div className="table-scroll pg-sh-commit-table-wrap">
+                        <table className="pg-table pg-sh-commit-table">
+                          <thead>
+                            <tr>
+                              <th>Sr. No.</th>
+                              <th>Restore</th>
+                              <th>Amount Paid</th>
+                              <th>Date &amp; Time</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {restoreRows.length > 0 ? restoreRows.map((row, idx) => {
+                              const attempt = Number(row.attempt_number || 1);
+                              const attemptLabel = attempt === 1 ? "1st Restore" : attempt === 2 ? "2nd Restore" : `${attempt}th Restore`;
+                              return (
+                                <tr key={row.id || idx}>
+                                  <td className="mono">{idx + 1}</td>
+                                  <td>
+                                    <span className={`pg-sh-commit-pill ${attempt === 1 ? "is-commit" : "is-upgrade"}`}>
+                                      {attemptLabel}
+                                    </span>
+                                  </td>
+                                  <td className="mono" style={{ color: "#FFBA2B", fontWeight: 700 }}>
+                                    {Number(row.amount || 0).toFixed(2)} USDT
+                                  </td>
+                                  <td>{formatCompletedDateTime(row.created_at)}</td>
+                                </tr>
+                              );
+                            }) : (
+                              <tr>
+                                <td colSpan="4" style={{ textAlign: "center", color: "var(--text-muted)", padding: "18px" }}>
+                                  No streak restoration payments recorded yet.
                                 </td>
                               </tr>
                             )}
