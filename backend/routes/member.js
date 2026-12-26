@@ -1203,6 +1203,24 @@ router.get('/income-history', async(req,res,next)=>{
   }catch(error){next(error);}
 });
 
+// Lightweight pulse used only while a member is actively viewing the dashboard
+// to detect newly assigned GH links without polling the full activity payload.
+router.get('/ph-links/pulse', async (req, res, next) => {
+  try {
+    const r = await pool.query(
+      `SELECT COUNT(*)::int AS active_link_count, COALESCE(MAX(id), 0)::bigint AS latest_link_id
+       FROM help_links
+       WHERE sender_id=$1::uuid AND status IN ('PENDING','SLIP_UPLOADED')`,
+      [req.auth.sub]
+    );
+    res.json({
+      success: true,
+      activeLinkCount: Number(r.rows[0]?.active_link_count || 0),
+      latestLinkId: Number(r.rows[0]?.latest_link_id || 0)
+    });
+  } catch (error) { next(error); }
+});
+
 router.get('/activity', async (req, res, next) => {
   try {
     

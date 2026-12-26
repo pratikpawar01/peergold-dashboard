@@ -911,6 +911,10 @@ export default function Dashboard({ user, onLogout }) {
   const [chartTip, setChartTip] = useState(null);
   const [toast, setToast] = useState(null);
   const toastTimerRef = useRef(null);
+  const [ghLinkNotice, setGhLinkNotice] = useState(false);
+  const [ghLinkRefreshing, setGhLinkRefreshing] = useState(false);
+  const lastKnownLinkRef = useRef(null);
+  const wasOfflineOrHiddenRef = useRef(false);
 
   const showToast = useCallback((msg, type = "saffron") => {
     setToast({ msg, type });
@@ -920,6 +924,84 @@ export default function Dashboard({ user, onLogout }) {
 
   useEffect(() => () => {
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+  }, []);
+
+  const refreshPhGhDataNow = async () => {
+    if (ghLinkRefreshing) return;
+    setGhLinkRefreshing(true);
+    try {
+      await Promise.all([
+        loadMemberActivity(1, false, true).catch(() => {}),
+        loadPHStreak(true).catch(() => {})
+      ]);
+      const pulse = await apiRequest("/member/ph-links/pulse").catch(() => null);
+      if (pulse?.success) {
+        lastKnownLinkRef.current = {
+          activeLinkCount: Number(pulse.activeLinkCount || 0),
+          latestLinkId: Number(pulse.latestLinkId || 0)
+        };
+      }
+      setGhLinkNotice(false);
+    } finally {
+      setGhLinkRefreshing(false);
+    }
+  };
+
+  useEffect(() => {
+    let active = true;
+    const checkPulse = async ({ silentBaseline = false } = {}) => {
+      if (!active || document.visibilityState !== "visible" || navigator.onLine === false) return;
+      try {
+        const data = await apiRequest("/member/ph-links/pulse");
+        if (!active || !data?.success) return;
+        const next = {
+          activeLinkCount: Number(data.activeLinkCount || 0),
+          latestLinkId: Number(data.latestLinkId || 0)
+        };
+        const prev = lastKnownLinkRef.current;
+        if (!prev || silentBaseline) {
+          lastKnownLinkRef.current = next;
+          return;
+        }
+        if (next.latestLinkId > prev.latestLinkId || next.activeLinkCount > prev.activeLinkCount) {
+          lastKnownLinkRef.current = next;
+          setGhLinkNotice(true);
+        } else if (next.activeLinkCount !== prev.activeLinkCount || next.latestLinkId !== prev.latestLinkId) {
+          lastKnownLinkRef.current = next;
+        }
+      } catch {
+        // Ignore transient network errors during background pulse.
+      }
+    };
+
+    checkPulse({ silentBaseline: true });
+    const interval = window.setInterval(() => {
+      checkPulse({ silentBaseline: false });
+    }, 18000);
+
+    const handleReturn = async () => {
+      if (!active) return;
+      if (document.visibilityState !== "visible" || navigator.onLine === false) {
+        wasOfflineOrHiddenRef.current = true;
+        return;
+      }
+      if (wasOfflineOrHiddenRef.current) {
+        wasOfflineOrHiddenRef.current = false;
+        await refreshPhGhDataNow();
+      }
+    };
+    const handleOffline = () => { wasOfflineOrHiddenRef.current = true; };
+
+    document.addEventListener("visibilitychange", handleReturn);
+    window.addEventListener("online", handleReturn);
+    window.addEventListener("offline", handleOffline);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", handleReturn);
+      window.removeEventListener("online", handleReturn);
+      window.removeEventListener("offline", handleOffline);
+    };
   }, []);
 
   const copyGeneric = async (value, label = "Copied to clipboard", type = "saffron") => {
@@ -6737,6 +6819,81 @@ export default function Dashboard({ user, onLogout }) {
       {chartTip && (
         <div className="chart-tip" style={{ left: chartTip.x, top: chartTip.y, opacity: 1 }}>
           {chartTip.text}
+        </div>
+      )}
+
+      {/* NEW GH LINK ASSIGNED NOTIFICATION */}
+      {ghLinkNotice && (
+        <div
+          className="toast-box"
+          role="status"
+          aria-live="polite"
+          style={{
+            gap: "10px",
+            borderColor: "rgba(255, 186, 43, 0.72)",
+            boxShadow: "0 0 22px rgba(255, 186, 43, 0.35), 0 8px 24px rgba(0, 0, 0, 0.7)",
+            padding: "9px 12px 9px 14px",
+            maxWidth: "calc(100vw - 24px)",
+            zIndex: 170
+          }}
+        >
+          <span
+            className="toast-dot"
+            style={{ background: "#22C55E", boxShadow: "0 0 8px #22C55E" }}
+          />
+          <span>GH links assigned — Please refresh</span>
+          <button
+            type="button"
+            onClick={refreshPhGhDataNow}
+            disabled={ghLinkRefreshing}
+            aria-label="Refresh GH links"
+            title="Refresh GH links"
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              justifyContent: "center",
+              width: "28px",
+              height: "28px",
+              borderRadius: "999px",
+              border: "1px solid rgba(255, 186, 43, 0.65)",
+              background: "rgba(255, 186, 43, 0.16)",
+              color: "#FFBA2B",
+              cursor: ghLinkRefreshing ? "wait" : "pointer",
+              flexShrink: 0
+            }}
+          >
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.3"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              style={ghLinkRefreshing ? { animation: "spin 0.8s linear infinite" } : undefined}
+            >
+              <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+              <polyline points="21 3 21 9 15 9" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            onClick={() => setGhLinkNotice(false)}
+            aria-label="Dismiss notification"
+            style={{
+              background: "transparent",
+              border: "none",
+              color: "rgba(255,255,255,0.65)",
+              fontSize: "15px",
+              lineHeight: 1,
+              cursor: "pointer",
+              padding: "2px 4px",
+              flexShrink: 0
+            }}
+          >
+            ×
+          </button>
         </div>
       )}
 
