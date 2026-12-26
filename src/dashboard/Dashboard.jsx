@@ -3039,8 +3039,17 @@ export default function Dashboard({ user, onLogout }) {
                 const rFee = Number(phStreakData.restoration?.fee || 5);
                 const rTotalStreak = Number(phStreakData.restoration?.totalStreak || phStreakData.restoration?.breakStage || phStreakData.streak?.successful_streak_count || 0);
                 const rTotalPh = Number(phStreakData.streak?.total_ph_count ?? phStreakData.restoration?.totalPH ?? 0);
-                const rRemainingSec = getRemainingSeconds(phStreakData.restoration?.expiresAt);
-                const rCappedDisplay = rRemainingSec === null ? "—" : streakCountdown(new Date(istNow.getTime() + Math.min(rRemainingSec, 86400) * 1000).toISOString());
+                const istHourNow = new Date(istNow.getTime() + 330 * 60 * 1000).getUTCHours();
+                const isRestoreFreezeNow = istHourNow === 23;
+                const rCutoffIso = phStreakData.restoration?.expiresAt
+                  ? new Date(new Date(phStreakData.restoration.expiresAt).getTime() - 3600 * 1000).toISOString()
+                  : null;
+                const rRemainingSec = isRestoreFreezeNow ? 0 : getRemainingSeconds(rCutoffIso);
+                const rCappedDisplay = isRestoreFreezeNow
+                  ? "Frozen"
+                  : rRemainingSec === null
+                    ? "—"
+                    : streakCountdown(new Date(istNow.getTime() + Math.min(rRemainingSec, 82800) * 1000).toISOString());
                 return (
                   <div className="inset-panel pg-rn-stack" style={{ gap: 12 }} aria-label="Latest seven streak events">
                     <div className="between">
@@ -3062,6 +3071,11 @@ export default function Dashboard({ user, onLogout }) {
                         </span>
                         <small>Timers are paused until your streak is restored.</small>
                       </div>
+                      <p className="pg-subheading" style={{ margin: 0, padding: "7px 10px", borderRadius: 8, background: "rgba(250, 204, 21, 0.12)", border: "1px solid rgba(250, 204, 21, 0.42)", color: "#FDE68A", fontSize: "0.71rem", fontWeight: 600 }}>
+                        {isRestoreFreezeNow
+                          ? "Restoration is frozen from 11:00 PM to 12:00 AM IST."
+                          : "Restoration closes at 11:00 PM IST (frozen 11:00 PM – 12:00 AM IST). Restore before 11:00 PM IST to save your streak."}
+                      </p>
                       <div className="pg-sr-stats">
                         <div className="pg-sr-stat">
                           <small>Total Streak</small>
@@ -3072,13 +3086,14 @@ export default function Dashboard({ user, onLogout }) {
                           <strong className="mono">{rTotalPh}</strong>
                         </div>
                         <div className="pg-sr-stat is-timer">
-                          <small>Time Remaining</small>
+                          <small>Time Remaining (23h)</small>
                           <strong className="mono">{rCappedDisplay}</strong>
                         </div>
                       </div>
                       <button
                         type="button"
                         className="pg-gold-button pg-sr-cta"
+                        disabled={isRestoreFreezeNow}
                         onClick={() => {
                           setStreakRestoreSuccess(false);
                           setStreakRestorePaidFee(null);
@@ -3088,7 +3103,7 @@ export default function Dashboard({ user, onLogout }) {
                           setShowStreakRestoreModal(true);
                         }}
                       >
-                        Restore Streak · {rFee.toFixed(2)} USDT
+                        {isRestoreFreezeNow ? "Restore Frozen (11 PM–12 AM)" : `Restore Streak · ${rFee.toFixed(2)} USDT`}
                       </button>
                     </div>
                   </div>

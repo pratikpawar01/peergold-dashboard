@@ -687,6 +687,13 @@ router.post('/ph-streak/commit', async (req,res,next) => {
 
 // Prepare a restoration payment against the same rotating PIN receiving wallet.
 router.post('/ph-streak/restore/prepare', async(req,res,next)=>{
+  if (isZeroStreakFreezeWindow(Date.now())) {
+    return res.status(403).json({
+      success: false,
+      code: 'RESTORE_FREEZE_WINDOW',
+      message: 'Restoration is frozen from 11:00 PM to 12:00 AM IST. Restore before 11:00 PM IST to save your streak.'
+    });
+  }
   const client=await pool.connect();
   try{
     await client.query('BEGIN');
@@ -732,6 +739,13 @@ router.post('/ph-streak/restore/prepare', async(req,res,next)=>{
 
 // Verify the exact payment to the recipient snapshotted in the prepared intent.
 router.post('/ph-streak/restore', async (req,res,next) => {
+  if (isZeroStreakFreezeWindow(Date.now())) {
+    return res.status(403).json({
+      success: false,
+      code: 'RESTORE_FREEZE_WINDOW',
+      message: 'Restoration is frozen from 11:00 PM to 12:00 AM IST. Restore before 11:00 PM IST to save your streak.'
+    });
+  }
   const txHash=String(req.body?.txHash||'').trim();
   const intentId=String(req.body?.intentId||'').trim();
   if(!/^0x[0-9a-fA-F]{64}$/.test(txHash)||!intentId) return res.status(400).json({success:false,message:'A valid payment intent and BNB Testnet transaction hash are required.'});
