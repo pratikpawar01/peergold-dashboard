@@ -522,6 +522,17 @@ export default function DataResetCard() {
             )}
           </div>
 
+          {error && <div className="pg-admin-alert" role="alert" style={{ margin: 0 }}>{error}</div>}
+          {!canSubmitReset && (
+            <small style={{ color: "#fbbf24", fontSize: 11 }}>
+              {confirmation.trim().toUpperCase() !== "RESET DATA"
+                ? 'Type "RESET DATA" in the confirmation box to enable Execute Verified Reset.'
+                : useBackup
+                  ? "Enter your 8+ character backup code to enable Execute Verified Reset."
+                  : "Enter your 6-digit Google Authenticator code to enable Execute Verified Reset."}
+            </small>
+          )}
+
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
             <button
               type="button"
