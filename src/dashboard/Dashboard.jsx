@@ -866,6 +866,7 @@ export default function Dashboard({ user, onLogout }) {
   const autoVerifyBatchRef = useRef(false);
   const autoVerifySingleRef = useRef(false);
   const streakLoadedAtRef = useRef(0);
+  const serverClockOffsetRef = useRef(0);
   const activityLoaderRef = useRef(createLatestLoader());
   const streakLoaderRef = useRef(createLatestLoader());
   // "" = confirmed, "checking" = waiting for the server, "unknown" = could not confirm.
@@ -1215,7 +1216,7 @@ export default function Dashboard({ user, onLogout }) {
   /* 1-second local tick so dual SVG arc rings & payment countdown stay smooth */
   useEffect(() => {
     if (page !== "Home" && page !== "GH Activity" && page !== "My Team") return undefined;
-    const timer = window.setInterval(() => setIstNow(new Date()), 1000);
+    const timer = window.setInterval(() => setIstNow(new Date(Date.now() + serverClockOffsetRef.current)), 1000);
     return () => window.clearInterval(timer);
   }, [page]);
 
@@ -1224,6 +1225,13 @@ export default function Dashboard({ user, onLogout }) {
       return null;
     }
     return streakLoaderRef.current(force, () => apiRequest("/member/ph-streak"), (data) => {
+        if (data.timer?.server_now) {
+          const parsedServerMs = new Date(data.timer.server_now).getTime();
+          if (Number.isFinite(parsedServerMs)) {
+            serverClockOffsetRef.current = parsedServerMs - Date.now();
+            setIstNow(new Date(Date.now() + serverClockOffsetRef.current));
+          }
+        }
         setPhStreakData({
           streak: data.streak || null,
           streakStarted: Boolean(data.streakStarted),
@@ -1241,6 +1249,8 @@ export default function Dashboard({ user, onLogout }) {
           graceFreezeActive: Boolean(data.graceFreezeActive),
           graceRemainingToRequest: Number(data.graceRemainingToRequest || 0),
           graceHasUnpaidPh: Boolean(data.graceHasUnpaidPh),
+          zeroStreakNoGrace: data.zeroStreakNoGrace,
+          zeroStreakFreezeActive: Boolean(data.zeroStreakFreezeActive),
           todayRequestedCount: Number(data.todayRequestedCount || 0),
           remainingPhToRequest: Number(data.remainingPhToRequest ?? data.streak?.daily_ph_commitment ?? 0),
           gracePeriodActive: Boolean(data.gracePeriodActive),
@@ -2582,7 +2592,8 @@ export default function Dashboard({ user, onLogout }) {
     phStreakData.todayPhAlreadyRequested ||
     phStreakData.todayStreakCompleted ||
     Number(phStreakData.todayRequestedCount || 0) > 0 ||
-    ["PENDING", "COMPLETED"].includes(phStreakData.todayCycle?.status)
+    Number(phStreakData.todayCycle?.requested_count || 0) > 0 ||
+    phStreakData.todayCycle?.status === "COMPLETED"
   );
   const hasUpcomingGrace = Boolean(
     phStreakData.timer?.grace_started_at &&

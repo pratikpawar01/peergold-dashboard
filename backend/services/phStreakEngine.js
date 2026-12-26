@@ -1,5 +1,5 @@
 const { generateId } = require('../idGenerator');
-const { getStreakCycleStartMs, getPhGraceDeadlineMs } = require('./phStreakDeadlines');
+const { isZeroStreakPh, getStreakCycleStartMs, getPhGraceDeadlineMs } = require('./phStreakDeadlines');
 
 // PostgreSQL DATE columns come back from node-pg as JS Date objects in local time.
 // String(date).slice(0, 10) produces "Thu Dec 24" (Invalid Date!) instead of "2026-12-24".
@@ -103,13 +103,15 @@ async function recordVerifiedPH(client, { ph, memberId, transactionHash, verifie
   // reconciliation cannot invalidate an on-time blockchain payment.
   if (graceDeadlineMs !== null && minedAtMs > graceDeadlineMs) {
     const deadline = new Date(graceDeadlineMs).toISOString();
-    await client.query(`UPDATE ph_streak_daily_cycles
-      SET status=CASE WHEN status IN ('PENDING','RESTORATION') OR post_completion_upgrade_pending=TRUE THEN 'RESTORATION' ELSE status END,
-          restoration_deadline_at=COALESCE(restoration_deadline_at,$2::timestamptz),
-          restore_available_at=COALESCE(restore_available_at,$2::timestamptz),
-          restore_expires_at=COALESCE(restore_expires_at,$2::timestamptz+INTERVAL '24 hours'),
-          break_stage=CASE WHEN post_completion_upgrade_pending=TRUE THEN COALESCE(post_completion_upgrade_streak_before,successful_cycle_number,break_stage) ELSE break_stage END
-      WHERE id=$1::uuid`,[cycleId,deadline]);
+    if (!isZeroStreakPh(ph)) {
+      await client.query(`UPDATE ph_streak_daily_cycles
+        SET status=CASE WHEN status IN ('PENDING','RESTORATION') OR post_completion_upgrade_pending=TRUE THEN 'RESTORATION' ELSE status END,
+            restoration_deadline_at=COALESCE(restoration_deadline_at,$2::timestamptz),
+            restore_available_at=COALESCE(restore_available_at,$2::timestamptz),
+            restore_expires_at=COALESCE(restore_expires_at,$2::timestamptz+INTERVAL '24 hours'),
+            break_stage=CASE WHEN post_completion_upgrade_pending=TRUE THEN COALESCE(post_completion_upgrade_streak_before,successful_cycle_number,break_stage) ELSE break_stage END
+        WHERE id=$1::uuid`,[cycleId,deadline]);
+    }
     await client.query(`INSERT INTO ph_streak_event_history(member_id,cycle_id,event_key,event_type,ph_quantity,ph_value,status,transaction_hash,details)
       VALUES($1::uuid,$2::uuid,$3,'PH_COMPLETED_LATE',1,$4,'LATE_NOT_COUNTED',$5,$6::jsonb)
       ON CONFLICT(event_key) DO NOTHING`,
@@ -247,7 +249,8 @@ async function recordVerifiedPH(client, { ph, memberId, transactionHash, verifie
       const source = await client.query(
         `SELECT c.id FROM ph_streak_cycle_groups scg
          JOIN ph_streak_daily_cycles c ON c.id=scg.cycle_id
-         WHERE scg.group_id=$1::uuid AND scg.success_number=$2 AND c.status='COMPLETED'`,
+         WHERE scg.group_id=$1::uuid AND scg.success_number=$2
+           AND (c.status='COMPLETED' OR (c.status='RESTORATION' AND c.restored_at IS NOT NULL))`,
         [group.id, next - 6]
       );
       if (source.rowCount) {

@@ -238,7 +238,9 @@ async function reconcilePendingPhTransactions({ limit = 20, memberId = null, act
         const intent = intentRes.rows[0];
         if (!intent || intent.status === "CONFIRMED") continue;
         const savedInstructions = Array.isArray(intent.instructions) ? intent.instructions : [];
-        const phRequestIds = Array.isArray(intent.ph_request_ids) ? intent.ph_request_ids : [];
+        const phRequestIds = Array.isArray(intent.request_ids)
+          ? intent.request_ids
+          : (Array.isArray(intent.ph_request_ids) ? intent.ph_request_ids : []);
         const verified = await blockchain.verifyBatchPHTransaction({
           txHash,
           accountAddress: intent.account_address || row.peergold_account_address,

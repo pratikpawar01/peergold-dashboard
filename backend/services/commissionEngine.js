@@ -13,15 +13,15 @@ async function getSettings(client) {
 async function getUplines(client, memberId, limit = 10) {
   const result = await client.query(`
     WITH RECURSIVE uplines AS (
-      SELECT m.id,m.full_name,m.referral_code,m.sponsor_code,1 AS generation
+      SELECT m.id,m.full_name,m.referral_code,m.sponsor_code,m.status,1 AS generation
       FROM members m WHERE m.id=$1
       UNION ALL
-      SELECT parent.id,parent.full_name,parent.referral_code,parent.sponsor_code,u.generation+1
+      SELECT parent.id,parent.full_name,parent.referral_code,parent.sponsor_code,parent.status,u.generation+1
       FROM uplines u JOIN members parent ON parent.referral_code=u.sponsor_code
       WHERE u.generation < $2 AND COALESCE(u.sponsor_code,'')<>''
     )
-    SELECT id,full_name,referral_code,sponsor_code,generation
-    FROM uplines WHERE generation>1 ORDER BY generation
+    SELECT id,full_name,referral_code,sponsor_code,status,generation
+    FROM uplines WHERE generation>1 AND status='active' ORDER BY generation
   `, [memberId, limit + 1]);
   return result.rows.map(row => ({ ...row, generation: Number(row.generation) - 1 }));
 }
@@ -83,6 +83,9 @@ async function recordCompletedPhIncome(client, { phId, memberId, phAmount, membe
   const eventKey = `PH:${String(phId)}`;
   await recordDirectQualification(client, memberId, phId, asOf);
   const settings = await getSettings(client);
+  if (settings && settings.enabled === false) {
+    return [];
+  }
   const levelAmounts = Array.isArray(settings.levelAmounts) && settings.levelAmounts.length === 10
     ? settings.levelAmounts.map(normalizeAmount)
     : Array(10).fill(0.5);

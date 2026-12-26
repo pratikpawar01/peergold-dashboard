@@ -228,6 +228,10 @@ router.get('/ph-streak', async (req,res,next) => {
           COALESCE((SELECT COUNT(*)::int FROM ph_requests WHERE member_id=$1 AND payment_sent_at IS NOT NULL),0),
           COALESCE((SELECT SUM(amount) FROM ph_requests WHERE member_id=$1 AND payment_sent_at IS NOT NULL),0)
         WHERE EXISTS(SELECT 1 FROM ph_streak_commitment_groups WHERE member_id=$1 AND created_at < ((NOW() AT TIME ZONE 'Asia/Kolkata')::date::timestamp AT TIME ZONE 'Asia/Kolkata'))
+          AND (
+            COALESCE((SELECT overall_successful_streak_count FROM ph_streak_member_state WHERE member_id=$1), 0) > 0
+            OR EXISTS(SELECT 1 FROM ph_requests p2 WHERE p2.member_id=$1 AND p2.payment_sent_at IS NOT NULL)
+          )
           AND NOT EXISTS(SELECT 1 FROM ph_streak_daily_cycles WHERE member_id=$1 AND cycle_date=(NOW() AT TIME ZONE 'Asia/Kolkata')::date - 1)
           AND NOT EXISTS(
             SELECT 1 FROM ph_streak_daily_cycles c2
@@ -255,6 +259,10 @@ router.get('/ph-streak', async (req,res,next) => {
         break_total_ph_value=CASE WHEN break_total_ph_value=0 THEN COALESCE((SELECT SUM(amount) FROM ph_requests WHERE member_id=$1 AND payment_sent_at IS NOT NULL),0) ELSE break_total_ph_value END
         WHERE member_id=$1 AND status='PENDING' AND cycle_date < (NOW() AT TIME ZONE 'Asia/Kolkata')::date
           AND ((cycle_date + 2)::timestamp AT TIME ZONE 'Asia/Kolkata') <= NOW()
+          AND (
+            COALESCE((SELECT overall_successful_streak_count FROM ph_streak_member_state WHERE member_id=$1), 0) > 0
+            OR EXISTS(SELECT 1 FROM ph_requests p2 WHERE p2.member_id=$1 AND p2.payment_sent_at IS NOT NULL)
+          )
           AND NOT EXISTS(
             SELECT 1 FROM ph_streak_daily_cycles c2
             WHERE c2.member_id=$1 AND c2.status='COMPLETED' AND c2.completed_at IS NOT NULL
@@ -544,7 +552,8 @@ router.get('/ph-streak', async (req,res,next) => {
     // (works identically inside regular daily timer AND unrequested Grace Period).
     const todayPhAlreadyRequested = Boolean(
       todayRequestedCount > 0 ||
-      ['PENDING','COMPLETED'].includes(todayCycle?.status) ||
+      Number(todayCycle?.requested_count || 0) > 0 ||
+      todayCycle?.status === 'COMPLETED' ||
       todayStreakCompleted
     );
     res.json({success:true,hasSubmittedFirstPh:Boolean(firstPhRequest.rows[0]?.has_submitted_first_ph),
@@ -603,7 +612,7 @@ router.post('/ph-streak/commit', async (req,res,next) => {
       LEFT JOIN ph_streak_cycle_requests cr ON cr.cycle_id=c.id
       WHERE c.member_id=$1::uuid AND c.cycle_date=(NOW() AT TIME ZONE 'Asia/Kolkata')::date
       GROUP BY c.id LIMIT 1`,[req.auth.sub]);
-    if(todayCycle.rowCount && (Number(todayCycle.rows[0].requested_count||0)>0 || ['PENDING','COMPLETED'].includes(todayCycle.rows[0].status))){
+    if(todayCycle.rowCount && (Number(todayCycle.rows[0].requested_count||0)>0 || todayCycle.rows[0].status==='COMPLETED')){
       throw fail("Today's PH has already been requested. PH commitment can only be upgraded before requesting PH.",409);
     }
     const completedToday=await client.query(`SELECT id FROM ph_streak_daily_cycles
