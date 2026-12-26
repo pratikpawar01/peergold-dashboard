@@ -303,6 +303,17 @@ router.get('/ph-streak', async (req,res,next) => {
       const expiredRestore = await pool.query(`SELECT id,break_stage,break_total_ph,break_total_ph_value FROM ph_streak_daily_cycles
         WHERE member_id=$1 AND status='RESTORATION' AND restored_at IS NULL
           AND restore_expires_at IS NOT NULL AND restore_expires_at<=NOW()
+          AND NOT EXISTS(
+            SELECT 1 FROM ph_streak_daily_cycles c2
+            WHERE c2.member_id=$1 AND c2.status='COMPLETED' AND c2.cycle_date > ph_streak_daily_cycles.cycle_date
+          )
+          AND (
+            break_stage > 0
+            OR EXISTS(
+              SELECT 1 FROM ph_streak_daily_cycles c3
+              WHERE c3.member_id=$1 AND c3.status='COMPLETED' AND c3.cycle_date < ph_streak_daily_cycles.cycle_date
+            )
+          )
         ORDER BY cycle_date DESC LIMIT 1`,[req.auth.sub]);
       if (expiredRestore.rowCount && !activeBatchIntent.rowCount) {
         await pool.query(`UPDATE ph_streak_commitment_groups SET status='ARCHIVED' WHERE member_id=$1 AND status='ACTIVE'`,[req.auth.sub]);
