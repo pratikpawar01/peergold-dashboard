@@ -355,7 +355,14 @@ router.get('/ph-streak', async (req,res,next) => {
         post_completion_upgrade_pending,post_completion_upgrade_streak_before,post_completion_upgrade_requested_at,post_completion_upgrade_grace_deadline_at
       FROM ph_streak_daily_cycles
       WHERE member_id=$1
-      ORDER BY (status='RESTORATION' AND restored_at IS NULL) DESC, cycle_date DESC
+      ORDER BY (
+        status='RESTORATION'
+        AND restored_at IS NULL
+        AND NOT EXISTS(
+          SELECT 1 FROM ph_streak_daily_cycles c2
+          WHERE c2.member_id=$1 AND c2.status='COMPLETED' AND c2.cycle_date > ph_streak_daily_cycles.cycle_date
+        )
+      ) DESC, cycle_date DESC
       LIMIT 1`,[req.auth.sub]);
     const memberState=await pool.query(`SELECT overall_successful_streak_count,restoration_attempts,streak_active,last_break_stage FROM ph_streak_member_state WHERE member_id=$1`,[req.auth.sub]);
     // One PH-centric history row per submitted request. Status changes from
@@ -611,7 +618,13 @@ router.post('/ph-streak/commit', async (req,res,next) => {
     await client.query('BEGIN');
     const member=await client.query("SELECT id,status FROM members WHERE id=$1::uuid FOR UPDATE",[req.auth.sub]);
     if(!member.rowCount||member.rows[0].status!=='active') throw fail('Active member account required.',403);
-    const pendingRestore=await client.query(`SELECT id FROM ph_streak_daily_cycles WHERE member_id=$1::uuid AND status='RESTORATION' AND restored_at IS NULL LIMIT 1 FOR UPDATE`,[req.auth.sub]);
+    const pendingRestore=await client.query(`SELECT id FROM ph_streak_daily_cycles
+      WHERE member_id=$1::uuid AND status='RESTORATION' AND restored_at IS NULL
+        AND NOT EXISTS(
+          SELECT 1 FROM ph_streak_daily_cycles c2
+          WHERE c2.member_id=$1::uuid AND c2.status='COMPLETED' AND c2.cycle_date > ph_streak_daily_cycles.cycle_date
+        )
+      LIMIT 1 FOR UPDATE`,[req.auth.sub]);
     if(pendingRestore.rowCount) throw fail('Restore your streak before changing your daily PH commitment.',409);
     // Single universal rule (regular timer AND Grace Period):
     // Upgrade is allowed as long as PH has NOT been requested yet for the open cycle.
@@ -2129,7 +2142,13 @@ router.post('/ph-requests/request-batch', async (req,res,next)=>{
     if(isZeroStreakUser && isZeroStreakFreezeWindow(Date.now())) {
       throw Object.assign(new Error('Zero-streak PH requests are paused from 11:00 PM to 12:00 AM IST. Requests reopen at 12:00 AM IST.'), { status: 403, code: 'ZERO_STREAK_FREEZE_WINDOW' });
     }
-    const pendingRestore=await client.query(`SELECT id FROM ph_streak_daily_cycles WHERE member_id=$1::uuid AND status='RESTORATION' AND restored_at IS NULL LIMIT 1 FOR UPDATE`,[req.auth.sub]);
+    const pendingRestore=await client.query(`SELECT id FROM ph_streak_daily_cycles
+      WHERE member_id=$1::uuid AND status='RESTORATION' AND restored_at IS NULL
+        AND NOT EXISTS(
+          SELECT 1 FROM ph_streak_daily_cycles c2
+          WHERE c2.member_id=$1::uuid AND c2.status='COMPLETED' AND c2.cycle_date > ph_streak_daily_cycles.cycle_date
+        )
+      LIMIT 1 FOR UPDATE`,[req.auth.sub]);
     if(pendingRestore.rowCount) throw fail('Your streak is awaiting restoration. Complete the restoration process before requesting PH again.',409);
     const pendingUpgrade=await client.query(`SELECT id FROM ph_streak_daily_cycles
       WHERE member_id=$1::uuid AND post_completion_upgrade_pending=TRUE AND restored_at IS NULL
