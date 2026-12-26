@@ -197,10 +197,20 @@ router.get("/gh-management",requireDepartment("treasury"),async(req,res,next)=>{
       COALESCE(NULLIF(g.member_name,''),m.full_name,'Member') AS member_name,
       COALESCE(NULLIF(g.wallet_address,''),NULLIF(m.wallet_address,''),sw.wallet_address,'') AS wallet_address,
       COALESCE(m.user_code,m.referral_code,g.system_id,'—') AS member_uid,
+      COALESCE(ph.ph_user_uid,'') AS ph_user_uid,
+      COALESCE(ph.ph_user_name,'') AS ph_user_name,
       COALESCE(NULLIF(g.metadata->>'receiverConfirmedAt','')::timestamptz,g.created_at) AS paid_at
       FROM gh_requests g
       LEFT JOIN members m ON m.id=g.member_id
       LEFT JOIN system_wallet_profiles sw ON sw.id=g.system_wallet_profile_id
+      LEFT JOIN LATERAL (
+        SELECT
+          string_agg(DISTINCT COALESCE(NULLIF(pm.user_code,''),pm.referral_code,'—'), ', ') AS ph_user_uid,
+          string_agg(DISTINCT COALESCE(NULLIF(pm.full_name,''),'Member'), ', ') AS ph_user_name
+        FROM help_links hl
+        JOIN members pm ON pm.id=hl.sender_id
+        WHERE hl.gh_id=g.id AND hl.status NOT IN ('EXPIRED','SWAPPED')
+      ) ph ON TRUE
       WHERE 1=1${dateFilter} ORDER BY COALESCE(NULLIF(g.metadata->>'receiverConfirmedAt','')::timestamptz,g.created_at) DESC LIMIT 5000`,values);
     const rows=q.rows;
     const paid=rows.filter(r=>r.status==='COMPLETED');
@@ -216,7 +226,7 @@ router.get("/gh-management",requireDepartment("treasury"),async(req,res,next)=>{
     res.json({success:true,summary:{
       totalPaid:bucket(paid),totalPending:bucket(pending),upcoming24h:bucket(upcoming),paid24h:bucket(paid24),
       workingIncomePaid:bucket(working),systemGHPaid:bucket(system),phUserGHPaid:bucket(phUser)
-    },records:rows.map(r=>({id:r.id,ghType:r.gh_type,amount:Number(r.requested_amount||0),remaining:Number(r.unmatched_balance||0),status:r.status,eligibleAt:r.eligible_at,createdAt:r.created_at,paidAt:r.status==='COMPLETED'?r.paid_at:null,memberName:r.member_name,memberUid:r.member_uid,walletAddress:r.wallet_address||'',metadata:r.metadata||{},system:isSystem(r)})),dateRange:range,timezone:"Asia/Kolkata"});
+    },records:rows.map(r=>({id:r.id,ghType:r.gh_type,amount:Number(r.requested_amount||0),remaining:Number(r.unmatched_balance||0),status:r.status,eligibleAt:r.eligible_at,createdAt:r.created_at,paidAt:r.status==='COMPLETED'?r.paid_at:null,memberName:r.member_name,memberUid:r.member_uid,phUserName:r.ph_user_name||'',phUserUid:r.ph_user_uid||'',walletAddress:r.wallet_address||'',metadata:r.metadata||{},system:isSystem(r)})),dateRange:range,timezone:"Asia/Kolkata"});
   }catch(e){next(e);}
 });
 router.get("/gh-management/export.csv",requireDepartment("treasury"),async(req,res,next)=>{
@@ -226,10 +236,20 @@ router.get("/gh-management/export.csv",requireDepartment("treasury"),async(req,r
       COALESCE(NULLIF(g.metadata->>'receiverConfirmedAt','')::timestamptz,g.created_at) AS paid_at,
       COALESCE(NULLIF(g.member_name,''),m.full_name,'Member') AS member_name,
       COALESCE(NULLIF(g.wallet_address,''),NULLIF(m.wallet_address,''),sw.wallet_address,'') AS wallet_address,
-      COALESCE(m.user_code,m.referral_code,g.system_id,'—') AS member_uid
+      COALESCE(m.user_code,m.referral_code,g.system_id,'—') AS member_uid,
+      COALESCE(ph.ph_user_uid,'') AS ph_user_uid,
+      COALESCE(ph.ph_user_name,'') AS ph_user_name
       FROM gh_requests g LEFT JOIN members m ON m.id=g.member_id LEFT JOIN system_wallet_profiles sw ON sw.id=g.system_wallet_profile_id
+      LEFT JOIN LATERAL (
+        SELECT
+          string_agg(DISTINCT COALESCE(NULLIF(pm.user_code,''),pm.referral_code,'—'), ', ') AS ph_user_uid,
+          string_agg(DISTINCT COALESCE(NULLIF(pm.full_name,''),'Member'), ', ') AS ph_user_name
+        FROM help_links hl
+        JOIN members pm ON pm.id=hl.sender_id
+        WHERE hl.gh_id=g.id AND hl.status NOT IN ('EXPIRED','SWAPPED')
+      ) ph ON TRUE
       WHERE 1=1${dateFilter} ORDER BY g.created_at DESC`,values);
-    sendCsv(res,"peerorbit-gh-management.csv",["GH ID","GH Type","Member UID","Member Name","Wallet Address","Amount USDT","Remaining USDT","Status","Eligible At","Paid At"],q.rows.map(r=>[r.id,r.gh_type,r.member_uid,r.member_name,r.wallet_address,r.requested_amount,r.unmatched_balance,r.status,r.eligible_at?new Date(r.eligible_at).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"}):"",r.status==="COMPLETED"?new Date(r.paid_at).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"}):""]));
+    sendCsv(res,"peerorbit-gh-management.csv",["GH ID","GH Type","Member UID","Member Name","PH User ID","PH User Name","Wallet Address","Amount USDT","Remaining USDT","Status","Eligible At","Paid At"],q.rows.map(r=>[r.id,r.gh_type,r.member_uid,r.member_name,r.ph_user_uid,r.ph_user_name,r.wallet_address,r.requested_amount,r.unmatched_balance,r.status,r.eligible_at?new Date(r.eligible_at).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"}):"",r.status==="COMPLETED"?new Date(r.paid_at).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"}):""]));
   }catch(e){next(e);}
 });
 router.get("/audit",requireDepartment("admin_roles"),async(_req,res,next)=>{try{const r=await pool.query("SELECT id,actor_email,action,target_email,details,created_at FROM admin_audit_log ORDER BY created_at DESC LIMIT 200");res.json({success:true,events:r.rows});}catch(e){next(e);}});
