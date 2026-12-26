@@ -717,7 +717,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
   const { switchChainAsync } = useSwitchChain();
   const memberPageStorageKey = `pg-member-active-page:${user?.userId || user?.id || user?.email || "session"}`;
   const streakRestoreStorageKey = `pg-streak-restore-tx:${user?.userId || user?.id || user?.email || "session"}`;
-  const memberPages = ["Home", "GH Activity", "My Team", "PIN Shop", "Profile", "Pin Wallet", "Settings", "Help & Support"];
+  const memberPages = ["Home", "GH Activity", "My Team", "PIN Shop", "Profile", "Pin Wallet", "Settings", "Help & Support", "Privacy Policy", "Terms & Conditions"];
   const [page, setPage] = useState(() => {
     try {
       const savedPage = sessionStorage.getItem(memberPageStorageKey);
