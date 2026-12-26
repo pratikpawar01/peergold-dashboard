@@ -3311,7 +3311,7 @@ export default function Dashboard({ user, onLogout }) {
 
               {phStreakData.streakStarted && (
                 <div className="pg-rn-stack" style={{ gap: 14 }}>
-                  <div className="pg-rn-grid-2">
+                  <div className="pg-rn-grid-2 pg-streak-commit-pair">
                     <div className="inset-panel">
                       <p className="pg-eyebrow">FIXED DAILY COMMITMENT</p>
                       <div className="mono" style={{ fontSize: "1.35rem", fontWeight: 800 }}>{Number(phStreakData.streak.daily_ph_commitment)} PH</div>

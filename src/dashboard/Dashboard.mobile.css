@@ -1235,5 +1235,21 @@ html body button.pg-streak-info-btn:not(#_) {
     height: clamp(114px, 33vw, 138px) !important;
     border-radius: 20px !important;
   }
+  .pg-shell.pg-shell .pg-streak-commit-pair {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 8px !important;
+  }
+  .pg-shell.pg-shell .pg-streak-commit-pair > .inset-panel {
+    padding: 10px 10px !important;
+    min-width: 0 !important;
+  }
+  .pg-shell.pg-shell .pg-streak-commit-pair .pg-eyebrow {
+    font-size: 0.58rem !important;
+    line-height: 1.2 !important;
+    letter-spacing: 0.04em !important;
+  }
+  .pg-shell.pg-shell .pg-streak-commit-pair .mono {
+    font-size: 1.05rem !important;
+  }
 }
  
