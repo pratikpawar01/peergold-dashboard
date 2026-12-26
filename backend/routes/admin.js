@@ -613,21 +613,19 @@ router.get('/platform-settings', requireDepartment('system_settings'), async(_re
   try {
     const r=await pool.query("SELECT value FROM app_settings WHERE key='platform_settings'");
     const v=r.rows[0]?.value||{};
-    const ghInstallmentDays=Array.isArray(v.ghInstallmentDays)&&v.ghInstallmentDays.length===2?v.ghInstallmentDays.map(Number):[8,16];
-    res.json({success:true,settings:{pinPrice:Number(v.pinPrice??5),ghInstallmentDays,ghDueHours:Number(v.ghDueHours??24)}});
+    res.json({success:true,settings:{pinPrice:Number(v.pinPrice??5),ghDueHours:Number(v.ghDueHours??24)}});
   } catch(e){next(e);}
 });
 router.put('/platform-settings', requireDepartment('system_settings'), async(req,res,next)=>{
   try {
     const body=req.body||{}, updates={};
     if(Object.prototype.hasOwnProperty.call(body,'pinPrice')){const n=Number(body.pinPrice);if(!Number.isFinite(n)||n<=0||n>100000)return res.status(400).json({success:false,message:'PIN price must be greater than 0 and no more than 100,000 USDT.'});updates.pinPrice=n;}
-    if(Object.prototype.hasOwnProperty.call(body,'ghInstallmentDays')){const d=body.ghInstallmentDays;if(!Array.isArray(d)||d.length!==2||!d.every(x=>Number.isInteger(Number(x))&&Number(x)>=1&&Number(x)<=365)||Number(d[0])>=Number(d[1]))return res.status(400).json({success:false,message:'GH installment days must be two whole numbers from 1 to 365, in increasing order.'});updates.ghInstallmentDays=d.map(Number);}
     if(Object.prototype.hasOwnProperty.call(body,'ghDueHours')){const n=Number(body.ghDueHours);if(!Number.isInteger(n)||n<1||n>720)return res.status(400).json({success:false,message:'GH action window must be a whole number from 1 to 720 hours.'});updates.ghDueHours=n;}
     if(!Object.keys(updates).length)return res.status(400).json({success:false,message:'No supported platform settings were supplied.'});
     // Merge supplied keys atomically; do not replace unrelated settings.
     await pool.query("INSERT INTO app_settings(key,value) VALUES('platform_settings',$1::jsonb) ON CONFLICT(key) DO UPDATE SET value=COALESCE(app_settings.value,'{}'::jsonb) || EXCLUDED.value",[JSON.stringify(updates)]);
     const r=await pool.query("SELECT value FROM app_settings WHERE key='platform_settings'");const v=r.rows[0]?.value||{};
-    const settings={pinPrice:Number(v.pinPrice??5),ghInstallmentDays:Array.isArray(v.ghInstallmentDays)&&v.ghInstallmentDays.length===2?v.ghInstallmentDays.map(Number):[8,16],ghDueHours:Number(v.ghDueHours??24)};
+    const settings={pinPrice:Number(v.pinPrice??5),ghDueHours:Number(v.ghDueHours??24)};
     await audit(req.auth.email,'platform_settings_updated',null,{updated:updates,settings});
     res.json({success:true,settings});
   } catch(e){next(e);}
