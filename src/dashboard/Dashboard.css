@@ -202,9 +202,9 @@ body {
 }
 
 .pg-shell {
-  min-height: 100vh;
+  min-height: 100svh;
   background: var(--canvas-mesh) !important;
-  background-attachment: fixed !important;
+  background-attachment: scroll !important;
   color: var(--text-main) !important;
   font-family: var(--font-sans) !important;
   overflow-x: clip !important;

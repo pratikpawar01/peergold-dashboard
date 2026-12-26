@@ -163,7 +163,7 @@
    3. AUTH PAGE SHELL (CENTERED SINGLE-CARD LAYOUT)
    ============================================================================ */
 .pg-auth-shell.page-shell {
-  min-height: 100vh;
+  min-height: 100svh;
   width: 100%;
   box-sizing: border-box;
   display: flex;
@@ -172,7 +172,6 @@
   justify-content: center;
   padding: clamp(28px, 4.5vw, 56px) clamp(16px, 4vw, 32px);
   background: var(--canvas-mesh);
-  background-attachment: fixed;
   color: var(--text-main);
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
@@ -186,7 +185,11 @@
 .pg-auth-shell.page-shell::before {
   content: "";
   position: fixed;
-  inset: 0;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 100lvh;
+  min-height: 100%;
   background: var(--canvas-mesh);
   z-index: -10;
   pointer-events: none;

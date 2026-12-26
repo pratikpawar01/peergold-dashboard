@@ -628,9 +628,9 @@ export default function EmailOtpVerification({
 
       code.split("").forEach((ch, idx) => {
         schedule(() => {
-          inputRefs.current[idx]?.focus();
           setDigitAt(idx, ch, true);
           if (idx === code.length - 1) {
+            inputRefs.current[idx]?.focus();
             isBusyRef.current = false;
             if (code.length === 6) {
               setBtnState("ready");
@@ -705,12 +705,14 @@ export default function EmailOtpVerification({
   const handleClipboardPasteClick = async () => {
     if (isBusyRef.current || isVerifiedRef.current || inputsDisabled) return;
     try {
-      if (!navigator.clipboard?.readText) {
+      let clipText = "";
+      if (navigator.clipboard?.readText) {
+        clipText = await navigator.clipboard.readText();
+      } else {
         inputRefs.current[0]?.focus();
-        setHelper({ type: "", text: "Long-press or Ctrl+V in the first box to paste." });
+        try { document.execCommand("paste"); } catch { /* ignore */ }
         return;
       }
-      const clipText = await navigator.clipboard.readText();
       const pasted = String(clipText || "").replace(/\D/g, "").slice(0, 6);
       if (!pasted) {
         setHelper({ type: "error", text: "No verification digits found in clipboard." });
@@ -719,6 +721,9 @@ export default function EmailOtpVerification({
       cascadePasteCode(pasted);
     } catch {
       inputRefs.current[0]?.focus();
+      try {
+        if (document.execCommand("paste")) return;
+      } catch { /* ignore */ }
       setHelper({ type: "", text: "Tap & hold the first box to paste your code." });
     }
   };
@@ -792,6 +797,7 @@ export default function EmailOtpVerification({
             <button
               type="button"
               className="pg-otp-paste-btn"
+              onPointerDown={(e) => e.preventDefault()}
               onClick={handleClipboardPasteClick}
               disabled={inputsDisabled}
               title="Paste 6-digit code from clipboard"
