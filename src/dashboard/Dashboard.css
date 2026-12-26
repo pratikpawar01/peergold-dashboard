@@ -1119,28 +1119,34 @@ body {
 }
 
 .pg-shell .pg-rn-h1 {
-  font-family: var(--font-display) !important;
+  font-family: var(--font-sans) !important;
   font-size: clamp(1.16rem, 2.2vw, 1.48rem) !important;
   font-weight: 800 !important;
-  color: var(--text-main) !important;
-  margin: 0 !important;
-  line-height: 1.15;
-}
-.pg-shell .pg-rn-h2 {
-  font-family: var(--font-display) !important;
-  font-size: 1.06rem !important;
-  font-weight: 800 !important;
+  letter-spacing: 0.01em !important;
+  word-spacing: 0.08em !important;
   color: var(--text-main) !important;
   margin: 0 !important;
   line-height: 1.2;
 }
-.pg-shell .pg-rn-h3 {
-  font-family: var(--font-display) !important;
-  font-size: 0.94rem !important;
+.pg-shell .pg-rn-h2 {
+  font-family: var(--font-sans) !important;
+  font-size: 1.06rem !important;
   font-weight: 800 !important;
+  letter-spacing: 0.01em !important;
+  word-spacing: 0.08em !important;
   color: var(--text-main) !important;
   margin: 0 !important;
-  line-height: 1.22;
+  line-height: 1.24;
+}
+.pg-shell .pg-rn-h3 {
+  font-family: var(--font-sans) !important;
+  font-size: 0.94rem !important;
+  font-weight: 800 !important;
+  letter-spacing: 0.01em !important;
+  word-spacing: 0.08em !important;
+  color: var(--text-main) !important;
+  margin: 0 !important;
+  line-height: 1.24;
 }
 
 /* Compact inset panel — fits its data tightly without dead space */
@@ -4333,11 +4339,12 @@ body {
 
 .pg-shell .pg-ghr-title {
   margin: 0;
-  font-family: var(--font-display);
+  font-family: var(--font-sans);
   font-size: 0.98rem;
   font-weight: 800;
   color: var(--text-main);
-  letter-spacing: -0.01em;
+  letter-spacing: 0.01em;
+  word-spacing: 0.08em;
 }
 
 .pg-shell .pg-ghr-sub {
