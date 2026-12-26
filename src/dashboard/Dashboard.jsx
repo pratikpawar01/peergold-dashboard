@@ -2235,8 +2235,8 @@ export default function Dashboard({ user, onLogout }) {
       const deadlines = instructions.map((item) => BigInt(item.deadline));
       const signatures = instructions.map((item) => item.signature);
       if (approvalConfirmed) {
-        // Brief pause so mobile wallets' own RPC nodes sync the new mUSDT allowance before simulation.
-        await new Promise((resolve) => setTimeout(resolve, 1500));
+        // Wait 3.5s so mobile wallets' own RPC nodes sync the new mUSDT allowance before simulation.
+        await new Promise((resolve) => setTimeout(resolve, 3500));
       }
       setPhVerifyStep(2);
       setPhMessage(`Confirm transfer in your connected wallet: ${prepared.phCount} PH · ${(Number(totalUnits) / 1_000_000).toFixed(2)} USDT`);
@@ -2273,7 +2273,7 @@ export default function Dashboard({ user, onLogout }) {
       }).then(() => ({ ok: true })).catch((submitError) => ({ ok: false, error: submitError }));
       const [submitOutcome, receipt] = await Promise.all([
         submitPromise,
-        peergoldReadClient.waitForTransactionReceipt({ hash: submittedTxHash })
+        peergoldReadClient.waitForTransactionReceipt({ hash: submittedTxHash, pollingInterval: 1000 })
       ]);
       const batchSubmittedOk = submitOutcome.ok;
       if (!batchSubmittedOk) {
