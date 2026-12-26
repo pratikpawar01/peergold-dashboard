@@ -752,7 +752,11 @@ export default function App() {
                   </div>
                 )}
 
-                <button className="submit-button" type="submit" disabled={isSubmitting}>
+                <button
+                  className="submit-button"
+                  type="submit"
+                  disabled={isSubmitting || captcha.status !== "verified" || !captcha.proof}
+                >
                   {isSubmitting ? "Please wait..." : isSignup ? "Create account" : "Sign in"}
                   <ArrowRight size={18} />
                 </button>
