@@ -286,7 +286,25 @@ router.get("/income", requireDepartment("reports"), async (req,res,next)=>{
     if(req.query.search){values.push(`%${String(req.query.search).slice(0,100)}%`);where.push(`(m.user_code ILIKE $${values.length} OR m.referral_code ILIKE $${values.length} OR m.full_name ILIKE $${values.length} OR m.sponsor_code ILIKE $${values.length})`);}
     if(req.query.from){values.push(req.query.from);where.push(`COALESCE(l.claimed_at,l.earned_at) >= $${values.length}::date`);}
     if(req.query.to){values.push(req.query.to);where.push(`COALESCE(l.claimed_at,l.earned_at) < ($${values.length}::date + INTERVAL '1 day')`);}
-    const q=await pool.query(`SELECT m.id,m.user_code,m.referral_code,m.full_name,m.sponsor_code,s.full_name AS sponsor_name,COALESCE(p.total_pins,0)::int AS total_pins,COALESCE(SUM(l.amount) FILTER(WHERE l.status='claimed'),0)::numeric AS claimed_income,COALESCE(SUM(l.amount) FILTER(WHERE l.status='unclaimed'),0)::numeric AS unclaimed_income,COALESCE(SUM(l.amount),0)::numeric AS level_income,MAX(l.claimed_at) AS last_claimed_at,CASE WHEN COUNT(l.id)=0 THEN 'No income' WHEN BOOL_AND(l.status='claimed') THEN 'Claimed' WHEN BOOL_AND(l.status='unclaimed') THEN 'Unclaimed' ELSE 'Partially claimed' END AS income_status FROM members m LEFT JOIN members s ON s.referral_code=m.sponsor_code LEFT JOIN (SELECT member_id,SUM(quantity) AS total_pins FROM pin_purchases WHERE status IN ('AVAILABLE','REQUESTED','CONSUMED','BURNED','Paid','paid','Completed','completed','Success','success') GROUP BY member_id) p ON p.member_id=m.id LEFT JOIN member_income_ledger l ON l.member_id=m.id AND l.source_type='LEVEL_INCOME' AND l.status<>'reversed' ${where.length?'WHERE '+where.join(' AND '):''} GROUP BY m.id,s.full_name,p.total_pins ORDER BY m.created_at DESC LIMIT 1000`,values);
+    const q=await pool.query(`SELECT m.id,m.user_code,m.referral_code,m.full_name,m.sponsor_code,s.full_name AS sponsor_name,COALESCE(p.total_pins,0)::int AS total_pins,
+      (COALESCE(SUM(l.amount) FILTER(WHERE l.status='claimed'),0)+COALESCE(gh.claimed_amount,0))::numeric AS claimed_income,
+      GREATEST(0,COALESCE(SUM(l.amount) FILTER(WHERE l.status='unclaimed'),0)-COALESCE(gh.claimed_amount,0))::numeric AS unclaimed_income,
+      COALESCE(SUM(l.amount),0)::numeric AS level_income,
+      GREATEST(MAX(l.claimed_at),gh.last_claimed_at) AS last_claimed_at,
+      CASE
+        WHEN COALESCE(SUM(l.amount),0)<=0 THEN 'No income'
+        WHEN GREATEST(0,COALESCE(SUM(l.amount) FILTER(WHERE l.status='unclaimed'),0)-COALESCE(gh.claimed_amount,0))<=0 THEN 'Claimed'
+        WHEN (COALESCE(SUM(l.amount) FILTER(WHERE l.status='claimed'),0)+COALESCE(gh.claimed_amount,0))<=0 THEN 'Unclaimed'
+        ELSE 'Partially claimed'
+      END AS income_status
+      FROM members m
+      LEFT JOIN members s ON s.referral_code=m.sponsor_code
+      LEFT JOIN (SELECT member_id,SUM(quantity) AS total_pins FROM pin_purchases WHERE status IN ('AVAILABLE','REQUESTED','CONSUMED','BURNED','Paid','paid','Completed','completed','Success','success') GROUP BY member_id) p ON p.member_id=m.id
+      LEFT JOIN member_income_ledger l ON l.member_id=m.id AND l.source_type='LEVEL_INCOME' AND l.status<>'reversed'
+      LEFT JOIN (SELECT member_id,COALESCE(SUM(requested_amount),0)::numeric AS claimed_amount,MAX(created_at) AS last_claimed_at FROM gh_requests WHERE gh_type='WORKING_INCOME' AND status<>'CANCELLED' GROUP BY member_id) gh ON gh.member_id=m.id
+      ${where.length?'WHERE '+where.join(' AND '):''}
+      GROUP BY m.id,s.full_name,p.total_pins,gh.claimed_amount,gh.last_claimed_at
+      ORDER BY m.created_at DESC LIMIT 1000`,values);
     res.json({success:true,incomes:q.rows.map(r=>({userId:r.user_code||r.referral_code,userName:r.full_name,sponsorId:r.sponsor_code,sponsorName:r.sponsor_name||'',totalPins:Number(r.total_pins),claimedIncome:Number(r.claimed_income),unclaimedIncome:Number(r.unclaimed_income),levelIncome:Number(r.level_income),claimedAt:r.last_claimed_at,status:r.income_status}))});
   }catch(e){next(e);}
 });
@@ -372,7 +390,18 @@ router.get("/income/export.csv", requireDepartment("reports"), async(req,res,nex
     if(req.query.search){values.push(`%${String(req.query.search).slice(0,100)}%`);where.push(`(m.user_code ILIKE $${values.length} OR m.referral_code ILIKE $${values.length} OR m.full_name ILIKE $${values.length} OR m.sponsor_code ILIKE $${values.length})`);}
     if(req.query.from){values.push(req.query.from);where.push(`COALESCE(l.claimed_at,l.earned_at) >= $${values.length}::date`);}
     if(req.query.to){values.push(req.query.to);where.push(`COALESCE(l.claimed_at,l.earned_at) < ($${values.length}::date + INTERVAL '1 day')`);}
-    const q=await pool.query(`SELECT m.user_code,m.referral_code,m.full_name,m.sponsor_code,s.full_name AS sponsor_name,COALESCE(p.total_pins,0)::int AS total_pins,COALESCE(SUM(l.amount) FILTER(WHERE l.status='claimed'),0)::numeric AS claimed_income,COALESCE(SUM(l.amount) FILTER(WHERE l.status='unclaimed'),0)::numeric AS unclaimed_income,MAX(l.claimed_at) AS claimed_at FROM members m LEFT JOIN members s ON s.referral_code=m.sponsor_code LEFT JOIN (SELECT member_id,SUM(quantity) AS total_pins FROM pin_purchases WHERE status IN ('AVAILABLE','REQUESTED','CONSUMED','BURNED','Paid','paid','Completed','completed','Success','success') GROUP BY member_id) p ON p.member_id=m.id LEFT JOIN member_income_ledger l ON l.member_id=m.id AND l.source_type='LEVEL_INCOME' AND l.status<>'reversed' ${where.length?'WHERE '+where.join(' AND '):''} GROUP BY m.id,s.full_name,p.total_pins ORDER BY m.created_at DESC`,values);
+    const q=await pool.query(`SELECT m.user_code,m.referral_code,m.full_name,m.sponsor_code,s.full_name AS sponsor_name,COALESCE(p.total_pins,0)::int AS total_pins,
+      (COALESCE(SUM(l.amount) FILTER(WHERE l.status='claimed'),0)+COALESCE(gh.claimed_amount,0))::numeric AS claimed_income,
+      GREATEST(0,COALESCE(SUM(l.amount) FILTER(WHERE l.status='unclaimed'),0)-COALESCE(gh.claimed_amount,0))::numeric AS unclaimed_income,
+      GREATEST(MAX(l.claimed_at),gh.last_claimed_at) AS claimed_at
+      FROM members m
+      LEFT JOIN members s ON s.referral_code=m.sponsor_code
+      LEFT JOIN (SELECT member_id,SUM(quantity) AS total_pins FROM pin_purchases WHERE status IN ('AVAILABLE','REQUESTED','CONSUMED','BURNED','Paid','paid','Completed','completed','Success','success') GROUP BY member_id) p ON p.member_id=m.id
+      LEFT JOIN member_income_ledger l ON l.member_id=m.id AND l.source_type='LEVEL_INCOME' AND l.status<>'reversed'
+      LEFT JOIN (SELECT member_id,COALESCE(SUM(requested_amount),0)::numeric AS claimed_amount,MAX(created_at) AS last_claimed_at FROM gh_requests WHERE gh_type='WORKING_INCOME' AND status<>'CANCELLED' GROUP BY member_id) gh ON gh.member_id=m.id
+      ${where.length?'WHERE '+where.join(' AND '):''}
+      GROUP BY m.id,s.full_name,p.total_pins,gh.claimed_amount,gh.last_claimed_at
+      ORDER BY m.created_at DESC`,values);
     sendCsv(res,'peerorbit-income-report.csv',['User ID','User Name','Sponsor ID','Sponsor Name','Total Pins','Claimed Income','Unclaimed Income','Last Claimed At'],q.rows.map(r=>[r.user_code||r.referral_code,r.full_name,r.sponsor_code,r.sponsor_name,r.total_pins,r.claimed_income,r.unclaimed_income,r.claimed_at]));
   }catch(e){next(e);}
 });
