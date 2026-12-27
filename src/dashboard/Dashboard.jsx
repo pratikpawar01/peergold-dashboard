@@ -4350,9 +4350,14 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
                             {isComplete && (
                               <span><b>Completed</b>{formatPHDate(request.sentAt)}</span>
                             )}
-                            {!isComplete && (request.status === "EXPIRED" || request.status === "Rejected By Admin") && request.expiredAt && (
-                              <span><b>Cancelled</b>{formatPHDate(request.expiredAt)}</span>
-                            )}
+                            {!isComplete && (request.status === "EXPIRED" || request.status === "Rejected By Admin") && (() => {
+                              const cancelledAt = request.status === "EXPIRED"
+                                ? (request.zeroStreakNoGrace
+                                  ? (request.paymentRegularDeadline || request.paymentDeadline || request.expiredAt)
+                                  : (request.paymentGraceDeadline || request.paymentDeadline || request.expiredAt))
+                                : (request.expiredAt || request.paymentDeadline);
+                              return cancelledAt ? <span><b>Cancelled</b>{formatPHDate(cancelledAt)}</span> : null;
+                            })()}
                           </div>
 
                           {request.status === "Not Requested" && (
