@@ -202,6 +202,60 @@ const getPlatformSettings = async (db=pool) => {
 
 
 
+async function resetThirdBreakIfExhausted(db, memberId) {
+  const restoreState = await db.query(`SELECT restoration_attempts FROM ph_streak_member_state WHERE member_id=$1::uuid`, [memberId]);
+  if (Number(restoreState.rows[0]?.restoration_attempts || 0) < 2) return false;
+  const activeBatchIntent = await db.query(
+    `SELECT id FROM ph_payment_batch_intents WHERE member_id=$1::uuid
+     AND (status='SUBMITTED' OR (status='PREPARED' AND expires_at>NOW())) LIMIT 1`,
+    [memberId]
+  );
+  if (activeBatchIntent.rowCount) return false;
+  const thirdBreakCycle = await db.query(
+    `SELECT id,break_stage,break_total_ph,break_total_ph_value FROM ph_streak_daily_cycles
+     WHERE member_id=$1::uuid AND status='RESTORATION' AND restored_at IS NULL
+       AND NOT EXISTS(
+         SELECT 1 FROM ph_streak_daily_cycles c2
+         WHERE c2.member_id=$1::uuid AND c2.status='COMPLETED' AND c2.cycle_date > ph_streak_daily_cycles.cycle_date
+       )
+     ORDER BY cycle_date DESC LIMIT 1`,
+    [memberId]
+  );
+  if (!thirdBreakCycle.rowCount) return false;
+  const broken = thirdBreakCycle.rows[0];
+  await db.query(`UPDATE ph_streak_commitment_groups SET status='ARCHIVED' WHERE member_id=$1::uuid AND status='ACTIVE'`, [memberId]);
+  await db.query(
+    `UPDATE gh_requests SET status='CANCELLED',unmatched_balance=0,metadata=metadata || jsonb_build_object('lapsedByStreakReset',true,'lapsedAt',NOW())
+     WHERE member_id=$1::uuid AND gh_type='PH_USER' AND metadata->>'source'='PH_STREAK' AND status NOT IN ('COMPLETED','CANCELLED')`,
+    [memberId]
+  );
+  await db.query(
+    `UPDATE pin_purchases pp SET status='AVAILABLE' FROM ph_requests p
+     WHERE p.member_id=$1::uuid AND p.payment_sent_at IS NULL AND p.payment_tx_hash IS NULL AND p.payment_batch_intent_id IS NULL AND p.status NOT IN ('Completed','COMPLETED','EXPIRED')
+       AND p.metadata->>'streakCycleId' IS NOT NULL AND p.metadata->>'pinId'=pp.id AND pp.member_id=$1::uuid AND pp.status='REQUESTED'`,
+    [memberId]
+  );
+  await db.query(
+    `UPDATE ph_requests SET status='EXPIRED',expired_at=COALESCE(expired_at,NOW()),unmatched_balance=0,
+       metadata=metadata || jsonb_build_object('lapsedByStreakReset',true,'lapsedAt',NOW())
+     WHERE member_id=$1::uuid AND payment_sent_at IS NULL AND payment_tx_hash IS NULL AND payment_batch_intent_id IS NULL AND status NOT IN ('Completed','COMPLETED','EXPIRED') AND metadata->>'streakCycleId' IS NOT NULL`,
+    [memberId]
+  );
+  await db.query(
+    `UPDATE ph_streak_member_state SET overall_successful_streak_count=0,last_successful_cycle_date=NULL,streak_active=FALSE,
+       last_break_stage=$2,updated_at=NOW() WHERE member_id=$1::uuid`,
+    [memberId, broken.break_stage]
+  );
+  await db.query(`UPDATE ph_streak_daily_cycles SET status='MISSED',post_completion_upgrade_pending=FALSE WHERE id=$1::uuid`, [broken.id]);
+  await db.query(
+    `INSERT INTO ph_streak_event_history(member_id,cycle_id,event_key,event_type,streak_number,ph_quantity,ph_value,status,details)
+     VALUES($1::uuid,$2::uuid,$3,'STREAK_RESET',$4,$5,$6,'RESET',$7::jsonb) ON CONFLICT(event_key) DO NOTHING`,
+    [memberId, broken.id, `streak-reset:${broken.id}`, broken.break_stage, broken.break_total_ph, broken.break_total_ph_value,
+      JSON.stringify({ reason: 'THIRD_BREAK_NO_RESTORATION', historyPreserved: true, unreceivedGhLapsed: true })]
+  );
+  return true;
+}
+
 // Progressive PH streak API. Each upgrade creates an independent qualification group.
 router.get('/ph-streak', async (req,res,next) => {
   try {
@@ -281,7 +335,6 @@ router.get('/ph-streak', async (req,res,next) => {
             WHERE c2.member_id=$1 AND c2.status='COMPLETED' AND c2.completed_at IS NOT NULL
               AND (c2.completed_at AT TIME ZONE 'Asia/Kolkata')::date=ph_streak_daily_cycles.cycle_date
           )`,[req.auth.sub]);
-      const restoreState=await pool.query(`SELECT restoration_attempts FROM ph_streak_member_state WHERE member_id=$1::uuid`,[req.auth.sub]);
       const expiredBatchIntents=await pool.query(`SELECT id FROM ph_payment_batch_intents WHERE member_id=$1::uuid AND status='PREPARED' AND expires_at<=NOW()`,[req.auth.sub]);
       for(const expiredIntent of expiredBatchIntents.rows){
         await pool.query(`UPDATE ph_payment_batch_intents SET status='EXPIRED' WHERE id=$1 AND status='PREPARED'`,[expiredIntent.id]);
@@ -289,31 +342,7 @@ router.get('/ph-streak', async (req,res,next) => {
       }
       const activeBatchIntent=await pool.query(`SELECT id FROM ph_payment_batch_intents WHERE member_id=$1::uuid
         AND (status='SUBMITTED' OR (status='PREPARED' AND expires_at>NOW())) LIMIT 1`,[req.auth.sub]);
-      const thirdBreakCycle=await pool.query(`SELECT id,break_stage,break_total_ph,break_total_ph_value FROM ph_streak_daily_cycles
-        WHERE member_id=$1::uuid AND status='RESTORATION' AND restored_at IS NULL
-          AND NOT EXISTS(
-            SELECT 1 FROM ph_streak_daily_cycles c2
-            WHERE c2.member_id=$1::uuid AND c2.status='COMPLETED' AND c2.cycle_date > ph_streak_daily_cycles.cycle_date
-          )
-        ORDER BY cycle_date DESC LIMIT 1`,[req.auth.sub]);
-      if(Number(restoreState.rows[0]?.restoration_attempts||0)>=2 && thirdBreakCycle.rowCount && !activeBatchIntent.rowCount){
-        const broken=thirdBreakCycle.rows[0];
-        await pool.query(`UPDATE ph_streak_commitment_groups SET status='ARCHIVED' WHERE member_id=$1 AND status='ACTIVE'`,[req.auth.sub]);
-        await pool.query(`UPDATE gh_requests SET status='CANCELLED',unmatched_balance=0,metadata=metadata || jsonb_build_object('lapsedByStreakReset',true,'lapsedAt',NOW())
-          WHERE member_id=$1 AND gh_type='PH_USER' AND metadata->>'source'='PH_STREAK' AND status NOT IN ('COMPLETED','CANCELLED')`,[req.auth.sub]);
-        await pool.query(`UPDATE pin_purchases pp SET status='AVAILABLE' FROM ph_requests p
-          WHERE p.member_id=$1 AND p.payment_sent_at IS NULL AND p.payment_tx_hash IS NULL AND p.payment_batch_intent_id IS NULL AND p.status NOT IN ('Completed','COMPLETED','EXPIRED')
-            AND p.metadata->>'streakCycleId' IS NOT NULL AND p.metadata->>'pinId'=pp.id AND pp.member_id=$1 AND pp.status='REQUESTED'`,[req.auth.sub]);
-        await pool.query(`UPDATE ph_requests SET status='EXPIRED',expired_at=COALESCE(expired_at,NOW()),unmatched_balance=0,
-          metadata=metadata || jsonb_build_object('lapsedByStreakReset',true,'lapsedAt',NOW())
-          WHERE member_id=$1 AND payment_sent_at IS NULL AND payment_tx_hash IS NULL AND payment_batch_intent_id IS NULL AND status NOT IN ('Completed','COMPLETED','EXPIRED') AND metadata->>'streakCycleId' IS NOT NULL`,[req.auth.sub]);
-        await pool.query(`UPDATE ph_streak_member_state SET overall_successful_streak_count=0,last_successful_cycle_date=NULL,streak_active=FALSE,
-          last_break_stage=$2,updated_at=NOW() WHERE member_id=$1::uuid`,[req.auth.sub,broken.break_stage]);
-        await pool.query(`UPDATE ph_streak_daily_cycles SET status='MISSED',post_completion_upgrade_pending=FALSE WHERE id=$1::uuid`,[broken.id]);
-        await pool.query(`INSERT INTO ph_streak_event_history(member_id,cycle_id,event_key,event_type,streak_number,ph_quantity,ph_value,status,details)
-          VALUES($1::uuid,$2::uuid,$3,'STREAK_RESET',$4,$5,$6,'RESET',$7::jsonb) ON CONFLICT(event_key) DO NOTHING`,
-          [req.auth.sub,broken.id,`streak-reset:${broken.id}`,broken.break_stage,broken.break_total_ph,broken.break_total_ph_value,
-            JSON.stringify({reason:'THIRD_BREAK_NO_RESTORATION',historyPreserved:true,unreceivedGhLapsed:true})]);
+      if (await resetThirdBreakIfExhausted(pool, req.auth.sub)) {
         groups.rows=[]; groups.rowCount=0;
       }
       // Once the extra 24-hour restoration window expires, the streak is reset.
@@ -661,6 +690,7 @@ router.post('/ph-streak/commit', async (req,res,next) => {
     await client.query('BEGIN');
     const member=await client.query("SELECT id,status FROM members WHERE id=$1::uuid FOR UPDATE",[req.auth.sub]);
     if(!member.rowCount||member.rows[0].status!=='active') throw fail('Active member account required.',403);
+    await resetThirdBreakIfExhausted(client, req.auth.sub);
     const pendingRestore=await client.query(`SELECT id FROM ph_streak_daily_cycles
       WHERE member_id=$1::uuid AND status='RESTORATION' AND restored_at IS NULL
         AND NOT EXISTS(
@@ -2195,6 +2225,7 @@ router.post('/ph-requests/request-batch', async (req,res,next)=>{
     const platformSettings=await getPlatformSettings(client);
     const member=await client.query("SELECT id,status FROM members WHERE id=$1::uuid FOR UPDATE",[req.auth.sub]);
     if(!member.rowCount||member.rows[0].status!=='active') throw fail('Active member account required.',403);
+    await resetThirdBreakIfExhausted(client, req.auth.sub);
     const streakState=await client.query(`SELECT streak_active,overall_successful_streak_count,last_successful_cycle_date FROM ph_streak_member_state WHERE member_id=$1::uuid FOR UPDATE`,[req.auth.sub]);
     if(streakState.rowCount && streakState.rows[0].streak_active===false) throw fail('Your previous streak has ended. Start a new streak before requesting PH again.',409);
     const completedPhRow = await client.query(
