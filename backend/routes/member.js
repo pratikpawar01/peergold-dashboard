@@ -455,10 +455,10 @@ router.get('/ph-streak', async (req,res,next) => {
         streak_generation::int AS streak_generation,
         amount::numeric AS amount,
         transaction_hash,
-        created_at
+        verified_at AS created_at
       FROM ph_streak_restoration_payments
       WHERE member_id=$1::uuid
-      ORDER BY created_at DESC, id DESC
+      ORDER BY verified_at DESC, id DESC
       LIMIT 100`,[req.auth.sub]),
       pool.query(`SELECT NOW() AS server_now,
       ((date_trunc('day', NOW() AT TIME ZONE 'Asia/Kolkata') + INTERVAL '1 day') AT TIME ZONE 'Asia/Kolkata') AS regular_deadline_at,
