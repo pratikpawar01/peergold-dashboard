@@ -524,6 +524,7 @@ export default function App() {
     });
     setMessage("");
     switchMode("signin");
+    setShowAuthScreen(true);
   }
 
   // Admin route
