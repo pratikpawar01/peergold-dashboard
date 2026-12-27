@@ -46,7 +46,7 @@ function createRateLimiter(limit, message) {
 }
 
 const registrationOtpLimiter = createRateLimiter(
-  5,
+  10,
   "Too many registration attempts. Please try again later."
 );
 const verifyOtpLimiter = createRateLimiter(
@@ -54,7 +54,7 @@ const verifyOtpLimiter = createRateLimiter(
   "Too many verification attempts. Please try again later."
 );
 const passwordResetRequestLimiter = createRateLimiter(
-  5,
+  10,
   "Too many password reset requests. Please try again later."
 );
 const passwordResetVerifyLimiter = createRateLimiter(
@@ -397,6 +397,9 @@ async function sendOtpEmail(to, code, purpose, testAlias = false) {
               </tr>
             </table>
             <div style="height:1px;margin:22px 0 18px;background:rgba(148,163,184,0.18);"></div>
+            <p style="margin:0 0 8px;color:#b8c1e6;font-size:12px;line-height:1.6;">
+              Need help? Contact us at <a href="mailto:support@peerorbit.org" style="color:#ffba2b;text-decoration:none;font-weight:700;">support@peerorbit.org</a>
+            </p>
             <p style="margin:0;color:#7e88b2;font-size:11px;line-height:1.6;">
               If you did not request this verification, you can safely ignore this email.<br>
               © ${new Date().getFullYear()} PEERORBIT. All rights reserved.

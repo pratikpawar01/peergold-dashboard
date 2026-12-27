@@ -83,14 +83,32 @@ export default function App() {
   const [captcha, setCaptcha] = useState({ challengeId:"", image:"", answer:"", proof:"", status:"loading", message:"" });
   const captchaInputRef = useRef(null);
   const captchaLoadSeqRef = useRef(0);
-  const [otpChallenge, setOtpChallenge] = useState(null);
+  const [otpChallenge, setOtpChallenge] = useState(() => {
+    try {
+      const raw = sessionStorage.getItem("pg-pending-otp-challenge");
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (parsed?.id && parsed?.email && Number(parsed?.expiresAt) > Date.now()) return parsed;
+      sessionStorage.removeItem("pg-pending-otp-challenge");
+    } catch { /* ignore */ }
+    return null;
+  });
   const [otpCode, setOtpCode] = useState("");
   const [otpSecondsLeft, setOtpSecondsLeft] = useState(600);
   const [referralStatus, setReferralStatus] = useState({ state: "", name: "", message: "" });
   const referralLookupRef = useRef(0);
   const [forgotOpen, setForgotOpen] = useState(false);
   const [legalDocType, setLegalDocType] = useState(null);
-  const [showAuthScreen, setShowAuthScreen] = useState(false);
+  const [showAuthScreen, setShowAuthScreen] = useState(() => {
+    try {
+      const raw = sessionStorage.getItem("pg-pending-otp-challenge");
+      if (!raw) return false;
+      const parsed = JSON.parse(raw);
+      return Boolean(parsed?.id && Number(parsed?.expiresAt) > Date.now());
+    } catch {
+      return false;
+    }
+  });
   const [forgotStep, setForgotStep] = useState("email");
   const [forgotEmail, setForgotEmail] = useState("");
   const [forgotChallengeId, setForgotChallengeId] = useState("");
@@ -335,7 +353,15 @@ export default function App() {
       const data = await readAuthResponse(response);
       await loadCaptcha();
       if (isSignup && response.ok && data.success && data.pendingVerification && data.challengeId) {
-        setOtpChallenge({ id: data.challengeId, email, message: data.message });
+        const nextChallenge = {
+          id: data.challengeId,
+          email,
+          message: data.message,
+          expiresAt: Date.now() + Number(data.expiresIn || 600) * 1000
+        };
+        try { sessionStorage.setItem("pg-pending-otp-challenge", JSON.stringify(nextChallenge)); } catch { /* ignore */ }
+        setOtpChallenge(nextChallenge);
+        setShowAuthScreen(true);
         setOtpSecondsLeft(600);
         setOtpCode("");
         showFeedback(data.message || "Verification code sent. Check your email.", "success");
@@ -388,6 +414,7 @@ export default function App() {
   function completeRegistrationVerification(nextSession) {
     saveMemberSession(nextSession);
     setSession(nextSession);
+    try { sessionStorage.removeItem("pg-pending-otp-challenge"); } catch { /* ignore */ }
     setOtpChallenge(null);
     setOtpCode("");
     showFeedback("Email verified. Your account is active.", "success");
@@ -642,7 +669,12 @@ export default function App() {
                 challengeId={otpChallenge.id}
                 onVerify={handleVerifyRegistration}
                 onVerified={completeRegistrationVerification}
-                onBack={() => { setOtpChallenge(null); setOtpCode(""); setMessage(""); }}
+                onBack={() => {
+                  try { sessionStorage.removeItem("pg-pending-otp-challenge"); } catch { /* ignore */ }
+                  setOtpChallenge(null);
+                  setOtpCode("");
+                  setMessage("");
+                }}
               />
             ) : (
               <form onSubmit={handleSubmit} noValidate>
