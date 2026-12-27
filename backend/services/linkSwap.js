@@ -192,6 +192,7 @@ async function interceptLink({ phId, ghId, amount, adminEmail, reason = '', exte
     await assertPhBatchNotReserved(client,ph);
     assertStreakMaintenanceOpen(ph);
     if (!gh) throw Object.assign(new Error('GH request not found.'), { status: 404 });
+    if (!['10.000000', '20.000000'].includes(Number(matchAmount).toFixed(6))) throw Object.assign(new Error('Manual link amount must be 10 or 20 USDT so the PH remains payable on-chain.'), { status: 400 });
     if (!['Approved','Confirmed','PARTIALLY_MATCHED'].includes(ph.status) || !(await hasEnough(client, ph.unmatched_balance, matchAmount))) throw Object.assign(new Error('PH request is not eligible or has insufficient unmatched balance.'), { status: 409 });
     if (gh.status !== 'OPEN' || new Date(gh.eligible_at || 0).getTime() > Date.now() || !(await hasEnough(client, gh.unmatched_balance, matchAmount))) throw Object.assign(new Error('GH request is not open or has insufficient unmatched balance.'), { status: 409 });
     if (!ph.member_id) throw Object.assign(new Error('PH sender must be a valid member.'), { status: 409 });
@@ -286,8 +287,9 @@ async function swapReceiver({ linkId, newGhId, adminEmail, reason = '', extendHo
     if (!newGh.member_id) {
       const sw=await client.query('SELECT id,LOWER(wallet_address) AS wallet_address FROM system_wallet_profiles WHERE id=$1 AND active=TRUE FOR UPDATE',[newGh.system_wallet_profile_id]);
       if(!sw.rowCount) throw Object.assign(new Error('Replacement System ID wallet is inactive.'),{status:409});
-      const sender=await client.query("SELECT LOWER(COALESCE(NULLIF(verified_wallet_address,''),NULLIF(wallet_address,''),'')) AS wallet FROM members WHERE id=$1",[link.sender_id]);
-      if(sender.rows[0]?.wallet && sender.rows[0].wallet===sw.rows[0].wallet_address) throw Object.assign(new Error('A member cannot be matched to their own verified wallet.'),{status:409});
+      const sender=await client.query("SELECT status,LOWER(COALESCE(NULLIF(verified_wallet_address,''),NULLIF(wallet_address,''),'')) AS wallet FROM members WHERE id=$1 FOR UPDATE",[link.sender_id]);
+      if(!sender.rowCount || sender.rows[0].status!=='active' || !sender.rows[0].wallet) throw Object.assign(new Error('PH sender must be active with a registered verified wallet.'),{status:409});
+      if(sender.rows[0].wallet===sw.rows[0].wallet_address) throw Object.assign(new Error('A member cannot be matched to their own verified wallet.'),{status:409});
     }
     await client.query(`UPDATE gh_requests SET unmatched_balance=unmatched_balance+$1::numeric,status='OPEN' WHERE id=$2`, [link.amount, oldGh.id]);
     await client.query(`UPDATE gh_requests SET unmatched_balance=unmatched_balance-$1::numeric,priority=0,metadata=metadata || jsonb_build_object('requeuedAfter24h',false) WHERE id=$2`, [link.amount, newGh.id]);
@@ -332,8 +334,12 @@ async function swapSender({ linkId, newPhId, adminEmail, blockOldSender = false,
       throw Object.assign(new Error('Replacement PH sender must be active and have a registered verified wallet.'), { status: 409 });
     }
     if (old.receiver_id) {
-      const pair = await client.query(`SELECT id,LOWER(COALESCE(NULLIF(verified_wallet_address,''),NULLIF(wallet_address,''),'')) AS wallet
+      const pair = await client.query(`SELECT id,status,LOWER(COALESCE(NULLIF(verified_wallet_address,''),NULLIF(wallet_address,''),'')) AS wallet
         FROM members WHERE id=ANY($1::uuid[]) FOR UPDATE`, [[newPh.member_id, old.receiver_id]]);
+      const receiverRow = pair.rows.find(r => String(r.id) === String(old.receiver_id));
+      if (!receiverRow || receiverRow.status !== 'active' || !receiverRow.wallet) {
+        throw Object.assign(new Error('Original GH receiver must be active and have a registered verified wallet.'), { status: 409 });
+      }
       if (pair.rowCount === 2 && pair.rows[0].wallet && pair.rows[0].wallet === pair.rows[1].wallet) {
         throw Object.assign(new Error('A member cannot be matched to the same verified wallet, even through another PEERORBIT ID.'), { status: 409 });
       }
@@ -789,8 +795,9 @@ async function assignBatch({ phIds, ghIds, pairs: explicitPairs, adminEmail, rea
         if(!gh.system_wallet_profile_id) throw Object.assign(new Error('System GH wallet is missing.'),{status:409});
         const sw=await client.query('SELECT id,LOWER(wallet_address) AS wallet_address FROM system_wallet_profiles WHERE id=$1 AND active=TRUE FOR UPDATE',[gh.system_wallet_profile_id]);
         if(!sw.rowCount) throw Object.assign(new Error('System ID wallet is no longer active.'),{status:409});
-        const sender=await client.query("SELECT LOWER(COALESCE(NULLIF(verified_wallet_address,''),NULLIF(wallet_address,''),'')) AS wallet FROM members WHERE id=$1",[ph.member_id]);
-        if(sender.rows[0]?.wallet && sender.rows[0].wallet===sw.rows[0].wallet_address) throw Object.assign(new Error('A member cannot be matched to their own verified wallet.'),{status:409});
+        const sender=await client.query("SELECT status,LOWER(COALESCE(NULLIF(verified_wallet_address,''),NULLIF(wallet_address,''),'')) AS wallet FROM members WHERE id=$1 FOR UPDATE",[ph.member_id]);
+        if(!sender.rowCount || sender.rows[0].status!=='active' || !sender.rows[0].wallet) throw Object.assign(new Error('PH sender must be active with a registered verified wallet.'),{status:409});
+        if(sender.rows[0].wallet===sw.rows[0].wallet_address) throw Object.assign(new Error('A member cannot be matched to their own verified wallet.'),{status:409});
       }
       const cycleKey=String(ph.metadata?.streakCycleStart||ph.created_at||ph.id);
       const anyExcluded=await client.query("SELECT 1 FROM gh_assignment_exclusions WHERE gh_id=$1 AND ph_member_id=$2 AND ph_cycle_key=$3 LIMIT 1",[gh.id,ph.member_id,cycleKey]);
