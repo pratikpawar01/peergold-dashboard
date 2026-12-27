@@ -482,6 +482,14 @@ router.get('/ph-streak', async (req,res,next) => {
              WHERE c2.member_id=$1::uuid AND c2.status='COMPLETED' AND c2.completed_at IS NOT NULL
                AND (c2.completed_at AT TIME ZONE 'Asia/Kolkata')::date=c.cycle_date
            )
+           AND NOT EXISTS(
+             SELECT 1 FROM ph_streak_daily_cycles c3
+             WHERE c3.member_id=$1::uuid AND c3.status='COMPLETED' AND c3.cycle_date > c.cycle_date
+           )
+           AND NOT EXISTS(
+             SELECT 1 FROM ph_requests p0
+             WHERE p0.metadata->>'streakCycleId'=c.id::text AND p0.metadata->>'zeroStreakNoGrace'='true'
+           )
            AND (
              COALESCE((SELECT overall_successful_streak_count FROM ph_streak_member_state WHERE member_id=$1::uuid), 0) > 0
              OR EXISTS(SELECT 1 FROM ph_requests p2 WHERE p2.member_id=$1::uuid AND p2.payment_sent_at IS NOT NULL)
@@ -506,6 +514,14 @@ router.get('/ph-streak', async (req,res,next) => {
              SELECT 1 FROM ph_streak_daily_cycles c2
              WHERE c2.member_id=$1::uuid AND c2.status='COMPLETED' AND c2.completed_at IS NOT NULL
                AND (c2.completed_at AT TIME ZONE 'Asia/Kolkata')::date=c.cycle_date
+           )
+           AND NOT EXISTS(
+             SELECT 1 FROM ph_streak_daily_cycles c3
+             WHERE c3.member_id=$1::uuid AND c3.status='COMPLETED' AND c3.cycle_date > c.cycle_date
+           )
+           AND NOT EXISTS(
+             SELECT 1 FROM ph_requests p0
+             WHERE p0.metadata->>'streakCycleId'=c.id::text AND p0.metadata->>'zeroStreakNoGrace'='true'
            )
            AND (
              COALESCE((SELECT overall_successful_streak_count FROM ph_streak_member_state WHERE member_id=$1::uuid), 0) > 0
@@ -559,6 +575,14 @@ router.get('/ph-streak', async (req,res,next) => {
             SELECT 1 FROM ph_streak_daily_cycles c2
             WHERE c2.member_id=$1::uuid AND c2.status='COMPLETED' AND c2.completed_at IS NOT NULL
               AND (c2.completed_at AT TIME ZONE 'Asia/Kolkata')::date=c.cycle_date
+          )
+          AND NOT EXISTS(
+            SELECT 1 FROM ph_streak_daily_cycles c3
+            WHERE c3.member_id=$1::uuid AND c3.status='COMPLETED' AND c3.cycle_date > c.cycle_date
+          )
+          AND NOT EXISTS(
+            SELECT 1 FROM ph_requests p0
+            WHERE p0.metadata->>'streakCycleId'=c.id::text AND p0.metadata->>'zeroStreakNoGrace'='true'
           )
         ORDER BY c.cycle_date ASC
         LIMIT 1`, [req.auth.sub])
