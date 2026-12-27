@@ -4853,15 +4853,6 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
                   <p className="pg-subheading">Track GH entitlements released after successful PH streak completion.</p>
                 </div>
               </div>
-              <span className="pg-gh-cycle-tag">PH STREAK · 12–24 HOUR WINDOW</span>
-            </div>
-
-            <div className="inset-panel between">
-              <div>
-                <strong>GH receiving window</strong>
-                <p className="pg-subheading">Starts after all committed PHs are successfully completed.</p>
-              </div>
-              <span className="badge b-warn mono" style={{ fontSize: "0.85rem", padding: "6px 14px" }}>12–24 HRS</span>
             </div>
 
             <div className="pg-rn-grid-3">
