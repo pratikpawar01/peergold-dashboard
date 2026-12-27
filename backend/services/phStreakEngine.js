@@ -227,7 +227,8 @@ async function recordVerifiedPH(client, { ph, memberId, transactionHash, verifie
     : NaN;
   const consecutive = cycleDayDiffMs === 86400000 || effectiveDayDiffMs === 86400000;
   const overallCurrent=Number(memberState.rows[0].overall_successful_streak_count||0);
-  const overallNext=sameCycleDate?overallCurrent:(consecutive?overallCurrent+1:1);
+  const olderThanLast = Boolean(lastDateKey && lastDateKey > effectiveCycleDate);
+  const overallNext=olderThanLast ? Math.max(overallCurrent, 1) : (sameCycleDate?overallCurrent:(consecutive?overallCurrent+1:1));
   await client.query(`UPDATE ph_streak_member_state SET overall_successful_streak_count=$2,last_successful_cycle_date=$3::date,updated_at=NOW() WHERE member_id=$1::uuid`,[memberId,overallNext,targetLastDate]);
   await client.query(`UPDATE ph_streak_daily_cycles SET successful_cycle_number=$2 WHERE id=$1::uuid`,[cycleId,overallNext]);
   await client.query(`UPDATE ph_streak_event_history SET streak_number=$2

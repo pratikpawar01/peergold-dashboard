@@ -2079,7 +2079,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
       if (["Completed", "COMPLETED", "Payment Sent", "EXPIRED", "Rejected By Admin", "Pending Approval", "Not Requested"].includes(request.status)) return false;
       if (request.sentAt || request.txHash) return false;
       const deadline = request.paymentDeadline ? new Date(request.paymentDeadline).getTime() : 0;
-      if (!Number.isFinite(deadline) || deadline <= Date.now()) return false;
+      if (!Number.isFinite(deadline) || deadline <= istNow.getTime()) return false;
       const links = phLinks.filter((link) => link.ph_id === request.id && ["PENDING", "SLIP_UPLOADED", "CONFIRMED"].includes(String(link.status || "").toUpperCase()) && Number(link.amount) > 0);
       const total = links.reduce((sum, link) => sum + Number(link.amount || 0), 0);
       const validSplit = (links.length === 1 && Math.abs(Number(links[0].amount) - 20) < 0.000001) ||

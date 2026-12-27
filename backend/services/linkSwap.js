@@ -511,6 +511,14 @@ async function sweepExpiredLinks({ limit = 100, adminEmail = 'system' } = {}) {
             [pinId, ph.member_id, ph.id]
           );
         }
+        if (zeroStreakExpiry && ph.metadata?.streakCycleId) {
+          await client.query(
+            `UPDATE ph_streak_daily_cycles
+             SET status='MISSED'
+             WHERE id=$1::uuid AND member_id=$2::uuid AND status='PENDING' AND completed_quantity=0`,
+            [ph.metadata.streakCycleId, ph.member_id]
+          );
+        }
       }
 
       const zeroStreakExpiry = Boolean(link.is_zero_streak_no_grace || isZeroStreakPh(ph));

@@ -173,7 +173,8 @@ async function processAutomaticAssignments({ limit = 40, actor = "automation" } 
       const cycleKey = String(ph.metadata?.streakCycleStart || ph.created_at);
       const selectedIds = chosen.map(row => row.id).sort();
       const lockedGh = await client.query(
-        `SELECT g.*,COALESCE(NULLIF(m.verified_wallet_address,''),sw.wallet_address,'') AS receiver_wallet
+        `SELECT g.*,m.status AS member_status,sw.active AS system_active,
+                COALESCE(NULLIF(m.verified_wallet_address,''),sw.wallet_address,'') AS receiver_wallet
          FROM gh_requests g
          LEFT JOIN members m ON m.id=g.member_id
          LEFT JOIN system_wallet_profiles sw ON sw.id=g.system_wallet_profile_id
@@ -186,6 +187,8 @@ async function processAutomaticAssignments({ limit = 40, actor = "automation" } 
       for (const gh of lockedGh.rows) {
         if (gh.status !== "OPEN" || new Date(gh.eligible_at).getTime() > Date.now() ||
             Number(gh.unmatched_balance) < GH_SLICE ||
+            (gh.member_id && gh.member_status !== "active") ||
+            (!gh.member_id && gh.system_wallet_profile_id && gh.system_active !== true) ||
             (gh.member_id && String(gh.member_id) === String(ph.member_id)) ||
             !/^0x[a-fA-F0-9]{40}$/.test(String(gh.receiver_wallet || "")) ||
             String(gh.receiver_wallet).toLowerCase() === phWallet) {

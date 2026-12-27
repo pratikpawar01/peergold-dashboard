@@ -290,7 +290,12 @@ router.get('/ph-streak', async (req,res,next) => {
       const activeBatchIntent=await pool.query(`SELECT id FROM ph_payment_batch_intents WHERE member_id=$1::uuid
         AND (status='SUBMITTED' OR (status='PREPARED' AND expires_at>NOW())) LIMIT 1`,[req.auth.sub]);
       const thirdBreakCycle=await pool.query(`SELECT id,break_stage,break_total_ph,break_total_ph_value FROM ph_streak_daily_cycles
-        WHERE member_id=$1::uuid AND status='RESTORATION' AND restored_at IS NULL ORDER BY cycle_date DESC LIMIT 1`,[req.auth.sub]);
+        WHERE member_id=$1::uuid AND status='RESTORATION' AND restored_at IS NULL
+          AND NOT EXISTS(
+            SELECT 1 FROM ph_streak_daily_cycles c2
+            WHERE c2.member_id=$1::uuid AND c2.status='COMPLETED' AND c2.cycle_date > ph_streak_daily_cycles.cycle_date
+          )
+        ORDER BY cycle_date DESC LIMIT 1`,[req.auth.sub]);
       if(Number(restoreState.rows[0]?.restoration_attempts||0)>=2 && thirdBreakCycle.rowCount && !activeBatchIntent.rowCount){
         const broken=thirdBreakCycle.rows[0];
         await pool.query(`UPDATE ph_streak_commitment_groups SET status='ARCHIVED' WHERE member_id=$1 AND status='ACTIVE'`,[req.auth.sub]);
