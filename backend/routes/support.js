@@ -186,7 +186,7 @@ member.post('/tickets/:id/wallet-verify', walletProofLimiter, async(req,res,next
     await client.query(`INSERT INTO wallet_migration_audit(ticket_id,member_id,old_wallet_address,new_wallet_address,previous_peergold_account_address,approved_by,details)
       VALUES($1::uuid,$2::uuid,$3,$4,$5,$6,$7::jsonb)`,
       [req.params.id,req.auth.sub,c.old_wallet_address,c.wallet_address,member.rows[0].peergold_account_address||null,c.approved_by||'admin-approved',JSON.stringify({verifiedByMember:true,challengeId,mappingAlreadyMatchedProposed:!!currentMapping})]);
-    await client.query(`UPDATE members SET verified_wallet_address=$1,peergold_account_address=NULL,updated_at=NOW() WHERE id=$2::uuid`,[c.wallet_address,req.auth.sub]);
+    await client.query(`UPDATE members SET verified_wallet_address=$1,wallet_address=$1,peergold_account_address=NULL,updated_at=NOW() WHERE id=$2::uuid`,[c.wallet_address,req.auth.sub]);
     await client.query(`UPDATE support_tickets SET status='CLOSED',workflow_state='COMPLETED',new_wallet_verified_at=NOW(),wallet_verified_at=NOW(),closed_at=NOW(),closed_by='SYSTEM',updated_at=NOW() WHERE id=$1::uuid`,[req.params.id]);
     await client.query(`INSERT INTO wallet_change_events(ticket_id,actor_type,actor_id,event_key,event_note,metadata)
       VALUES($1::uuid,'MEMBER',$2::uuid,'NEW_WALLET_VERIFIED','Replacement wallet ownership signature verified and migration completed',$3::jsonb)`,
@@ -373,7 +373,7 @@ admin.post('/wallet-change/:id/decision',async(req,res,next)=>{
       if(!t.security_hold_at && String(t.verified_wallet_address||'').toLowerCase()!==String(t.old_wallet_address||'').toLowerCase())throw fail('The registered wallet changed since request submission. Investigate before approval.',409);
       const duplicate=await client.query('SELECT id FROM members WHERE LOWER(verified_wallet_address)=LOWER($1) AND id<>$2::uuid LIMIT 1',[t.proposed_wallet_address,t.member_id]);
       if(duplicate.rowCount)throw fail('The proposed wallet is already assigned to another member.',409);
-      await client.query(`UPDATE members SET verified_wallet_address=NULL,peergold_account_address=NULL,updated_at=NOW() WHERE id=$1::uuid`,[t.member_id]);
+      await client.query(`UPDATE members SET verified_wallet_address=NULL,wallet_address=NULL,peergold_account_address=NULL,updated_at=NOW() WHERE id=$1::uuid`,[t.member_id]);
       await client.query(`UPDATE support_tickets SET status='AWAITING_NEW_WALLET_VERIFICATION',workflow_state='AWAITING_NEW_WALLET_VERIFICATION',approved_by=$1,approved_at=NOW(),decision='APPROVED',decision_reason=$2,updated_at=NOW() WHERE id=$3::uuid`,[req.auth.email,reason,req.params.id]);
       await client.query(`INSERT INTO support_messages(ticket_id,sender_type,sender_id,message) VALUES($1::uuid,'SYSTEM',NULL,$2)`,[req.params.id,'Admin approved the wallet replacement. The old wallet authorization has been restricted. Connect and verify only the exact approved replacement wallet.']);
       await client.query(`INSERT INTO wallet_change_events(ticket_id,actor_type,actor_label,event_key,event_note) VALUES
@@ -406,7 +406,7 @@ admin.post('/wallet-change/:id/security-hold',async(req,res,next)=>{
     const t=q.rows[0];if(!t)throw fail('Wallet-change request not found.',404);
     if(t.wallet_change_type!=='COMPROMISED')throw fail('Security hold is only available for compromised-wallet requests.',409);
     if(!t.security_hold_at){
-      await client.query(`UPDATE members SET verified_wallet_address=NULL,peergold_account_address=NULL,updated_at=NOW() WHERE id=$1::uuid`,[t.member_id]);
+      await client.query(`UPDATE members SET verified_wallet_address=NULL,wallet_address=NULL,peergold_account_address=NULL,updated_at=NOW() WHERE id=$1::uuid`,[t.member_id]);
       await client.query(`UPDATE support_tickets SET security_hold_at=NOW(),workflow_state='IDENTITY_REVIEW',status='IN_PROGRESS',updated_at=NOW() WHERE id=$1::uuid`,[req.params.id]);
       await client.query(`INSERT INTO wallet_change_events(ticket_id,actor_type,actor_id,actor_label,event_key,event_note) VALUES($1::uuid,'ADMIN',$2::uuid,$3,'SECURITY_HOLD_APPLIED',$4)`,
         [req.params.id,UUID_RE.test(String(req.auth.sub||''))?req.auth.sub:null,req.auth.email,reason]);
