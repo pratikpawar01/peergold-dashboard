@@ -313,32 +313,96 @@ async function sendOtpEmail(to, code, purpose, testAlias = false) {
   const html = `
   <!doctype html>
   <html lang="en">
-    <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
-    <body style="margin:0;padding:28px 12px;background:#08090c;font-family:Arial,Helvetica,sans-serif;color:#f4f0e4;">
-      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:600px;margin:0 auto;background:#101115;border:1px solid #3b321b;border-radius:20px;overflow:hidden;">
-        <tr><td style="padding:30px 28px 24px;text-align:center;background:linear-gradient(135deg,#1c1a13,#0d0e12);border-bottom:1px solid #3b321b;">
-          <div style="display:inline-block;padding:10px 15px;border:1px solid #8d7128;border-radius:14px;color:#f4d36a;font-size:13px;font-weight:bold;letter-spacing:3px;">PO</div>
-          <h1 style="margin:15px 0 5px;color:#f4d36a;font-size:23px;letter-spacing:2px;">PEERORBIT</h1>
-          <p style="margin:0;color:#a9a18c;font-size:10px;letter-spacing:2px;">SECURE MEMBER ACCESS</p>
-        </td></tr>
-        <tr><td style="padding:32px 28px 14px;text-align:center;">
-          <div style="font-size:30px;line-height:1;">&#128274;</div>
-          <h2 style="margin:15px 0 10px;color:#fff2c7;font-size:22px;">${emailHeading}</h2>
-          <p style="margin:0 auto;max-width:420px;color:#c4c0b5;font-size:14px;line-height:1.7;">${label}. ${emailInstruction}</p>
-          ${testAlias ? `<p style="margin:14px 0 0;color:#d7bd72;font-size:12px;">Test account: <b>${escapeHtml(to)}</b></p>` : ""}
-        </td></tr>
-        <tr><td style="padding:22px 28px 8px;">
-          <div style="padding:25px 12px;text-align:center;background:#090a0d;border:1px solid #806625;border-radius:15px;">
-            <p style="margin:0 0 12px;color:#b7a46b;font-size:10px;font-weight:bold;letter-spacing:2px;">YOUR ONE-TIME PASSWORD</p>
-            <div style="color:#f5d56e;font-size:36px;font-weight:bold;letter-spacing:10px;">${code}</div>
-          </div>
-        </td></tr>
-        <tr><td style="padding:20px 28px 30px;text-align:center;">
-          <p style="margin:0 0 8px;color:#f0d47b;font-size:13px;font-weight:bold;">&#9201; This code expires in ${OTP_TTL_MINUTES} minutes.</p>
-          <p style="margin:0 auto;max-width:420px;color:#a9a69d;font-size:12px;line-height:1.7;">For your protection, never share this code with anyone. PEERORBIT support will never ask you to disclose your OTP.</p>
-          <div style="height:1px;margin:24px 0;background:#302b20;"></div>
-          <p style="margin:0;color:#817d72;font-size:11px;line-height:1.6;">If you did not request this verification, you can safely ignore this email.<br>© 2026 PEERORBIT. All rights reserved.</p>
-        </td></tr>
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      <meta name="color-scheme" content="dark">
+      <title>${subject}</title>
+    </head>
+    <body style="margin:0;padding:28px 12px;background-color:#060414;font-family:'Plus Jakarta Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;color:#f3f5ff;">
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:580px;margin:0 auto;background-color:#0b0920;border:1px solid #3c2f7a;border-radius:22px;overflow:hidden;box-shadow:0 20px 50px rgba(0,0,0,0.65);">
+        <!-- Top accent bar -->
+        <tr>
+          <td style="height:4px;background:linear-gradient(90deg,#725bff 0%,#ffba2b 50%,#d95c00 100%);font-size:0;line-height:0;">&nbsp;</td>
+        </tr>
+
+        <!-- Header with PEERORBIT Logo -->
+        <tr>
+          <td style="padding:30px 28px 24px;text-align:center;background:radial-gradient(circle at 50% 0%,rgba(114,91,255,0.28),transparent 70%),linear-gradient(180deg,#141036 0%,#0b0920 100%);border-bottom:1px solid rgba(114,91,255,0.25);">
+            <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:0 auto;">
+              <tr>
+                <td style="width:46px;height:46px;border-radius:14px;background:linear-gradient(135deg,#725bff 0%,#3b1554 55%,#d95c00 100%);border:1.5px solid #ffba2b;text-align:center;vertical-align:middle;font-family:Georgia,serif;font-size:22px;font-weight:800;color:#ffffff;box-shadow:0 0 18px rgba(255,186,43,0.35);">
+                  P
+                </td>
+                <td style="padding-left:12px;text-align:left;vertical-align:middle;">
+                  <div style="font-size:21px;font-weight:800;letter-spacing:2px;line-height:1.1;color:#ffffff;">
+                    PEER<span style="color:#ffba2b;">ORBIT</span>
+                  </div>
+                  <div style="margin-top:3px;font-size:10px;font-weight:700;letter-spacing:2.4px;color:#9ea8d6;">
+                    ROYAL NEON · WEB3 ACCESS
+                  </div>
+                </td>
+              </tr>
+            </table>
+          </td>
+        </tr>
+
+        <!-- Title & Message -->
+        <tr>
+          <td style="padding:30px 28px 12px;text-align:center;">
+            <div style="display:inline-block;padding:5px 14px;border-radius:999px;background:rgba(114,91,255,0.16);border:1px solid rgba(114,91,255,0.45);color:#c7ceff;font-size:11px;font-weight:700;letter-spacing:1.4px;text-transform:uppercase;">
+              ${isPasswordReset ? "Password Recovery" : "Email Verification"}
+            </div>
+            <h2 style="margin:16px 0 10px;color:#ffffff;font-size:23px;font-weight:800;letter-spacing:-0.01em;">
+              ${emailHeading}
+            </h2>
+            <p style="margin:0 auto;max-width:430px;color:#c9d0ec;font-size:14px;line-height:1.65;">
+              ${label}. ${emailInstruction}
+            </p>
+            ${testAlias ? `<p style="margin:12px 0 0;color:#ffba2b;font-size:12px;font-weight:600;">Test account: <b>${escapeHtml(to)}</b></p>` : ""}
+          </td>
+        </tr>
+
+        <!-- OTP Code Box -->
+        <tr>
+          <td style="padding:18px 28px 12px;">
+            <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:linear-gradient(145deg,#120e2e 0%,#08061a 100%);border:1.5px solid #ffba2b;border-radius:18px;box-shadow:0 0 26px rgba(255,186,43,0.16);">
+              <tr>
+                <td style="padding:24px 16px;text-align:center;">
+                  <p style="margin:0 0 10px;color:#ffba2b;font-size:10px;font-weight:800;letter-spacing:2.4px;text-transform:uppercase;">
+                    YOUR ONE-TIME PASSCODE
+                  </p>
+                  <div style="font-family:'JetBrains Mono','Courier New',monospace;color:#ffffff;font-size:38px;font-weight:800;letter-spacing:11px;padding-left:11px;line-height:1.2;">
+                    ${code}
+                  </div>
+                  <div style="margin-top:14px;">
+                    <span style="display:inline-block;padding:5px 12px;border-radius:999px;background:rgba(255,186,43,0.12);border:1px solid rgba(255,186,43,0.35);color:#ffe08a;font-size:12px;font-weight:700;">
+                      Expires in ${OTP_TTL_MINUTES} minutes
+                    </span>
+                  </div>
+                </td>
+              </tr>
+            </table>
+          </td>
+        </tr>
+
+        <!-- Security Notice & Footer -->
+        <tr>
+          <td style="padding:18px 28px 30px;text-align:center;">
+            <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:rgba(114,91,255,0.08);border:1px solid rgba(114,91,255,0.22);border-radius:12px;">
+              <tr>
+                <td style="padding:12px 16px;color:#b8c1e6;font-size:12px;line-height:1.6;">
+                  <strong style="color:#ffba2b;">Security reminder:</strong> Never share this code with anyone. PEERORBIT support will never ask for your OTP or wallet recovery phrase.
+                </td>
+              </tr>
+            </table>
+            <div style="height:1px;margin:22px 0 18px;background:rgba(148,163,184,0.18);"></div>
+            <p style="margin:0;color:#7e88b2;font-size:11px;line-height:1.6;">
+              If you did not request this verification, you can safely ignore this email.<br>
+              © ${new Date().getFullYear()} PEERORBIT. All rights reserved.
+            </p>
+          </td>
+        </tr>
       </table>
     </body>
   </html>
@@ -348,6 +412,7 @@ async function sendOtpEmail(to, code, purpose, testAlias = false) {
     from,
     to: recipient,
     subject,
+    text: `${subject}\n\n${label}: ${code}\nThis code expires in ${OTP_TTL_MINUTES} minutes.\nNever share this code with anyone.`,
     html
   });
 }
