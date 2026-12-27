@@ -3640,7 +3640,6 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
                       ) : (
                         <div className="pg-empty-state">
                           <b>No counted streaks yet</b>
-                          <p>Your completed streak squares will appear here with the counted date after your first PH cycle completes.</p>
                         </div>
                       )}
                     </div>
@@ -4457,7 +4456,6 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
                       <div className="pg-empty-state">
                         <span><Icon name="shield" size={25} /></span>
                         <b>{phRequests.length ? "No requests in this category" : "No PH requests yet"}</b>
-                        {!phRequests.length && <p>Purchase PINs in the PIN Shop, then choose how many to submit together (up to your remaining daily PH quota).</p>}
                       </div>
                     )}
                   </div>
@@ -4538,7 +4536,6 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
                   ) : (
                     <div className="pg-empty-state">
                       <b>No successful PH records yet</b>
-                      <p>Completed PH transactions will appear here after payment is recorded.</p>
                     </div>
                   )}
                   <Pagination page={phHistoryPage} total={phHistoryRows.length} onChange={setPhHistoryPage} />
