@@ -2069,10 +2069,10 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
   const phCounts = {
     all: phRequests.length,
     pending: phRequests.filter((item) => !["Completed", "COMPLETED", "Payment Sent"].includes(item.status) && item.status !== "EXPIRED" && item.status !== "Rejected By Admin").length,
-    completed: phRequests.filter((item) => ["Completed", "COMPLETED", "Payment Sent"].includes(item.status)).length
+    completed: phRequests.filter((item) => ["Completed", "COMPLETED", "Payment Sent", "EXPIRED", "Rejected By Admin"].includes(item.status)).length
   };
   const visiblePHRequests = phRequests.filter((request) => phFilter === "Completed"
-    ? ["Completed", "COMPLETED", "Payment Sent"].includes(request.status)
+    ? ["Completed", "COMPLETED", "Payment Sent", "EXPIRED", "Rejected By Admin"].includes(request.status)
     : !["Completed", "COMPLETED", "Payment Sent"].includes(request.status) && request.status !== "Rejected By Admin" && request.status !== "EXPIRED");
   const sendAllReadyPHRequests = phRequests
     .filter((request) => {
@@ -4323,10 +4323,12 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
                           : isComplete
                             ? "Completed"
                             : request.status === "EXPIRED"
-                              ? "Expired · PIN burned"
-                              : (isActiveAssigned && hasAssignedLink)
-                                ? "Awaiting PH Payment"
-                                : request.status;
+                              ? "Cancelled · PIN burned"
+                              : request.status === "Rejected By Admin"
+                                ? "Cancelled"
+                                : (isActiveAssigned && hasAssignedLink)
+                                  ? "Awaiting PH Payment"
+                                  : request.status;
                       return (
                         <article className={`inset-panel pg-ph-request-card-rn pg-ph-card-tight status-${statusKey}`} key={request.id}>
                           <div className="between pg-ph-card-head">
@@ -4347,6 +4349,9 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
                             <span><b>Requested</b>{formatPHDate(request.requestedAt)}</span>
                             {isComplete && (
                               <span><b>Completed</b>{formatPHDate(request.sentAt)}</span>
+                            )}
+                            {!isComplete && (request.status === "EXPIRED" || request.status === "Rejected By Admin") && request.expiredAt && (
+                              <span><b>Cancelled</b>{formatPHDate(request.expiredAt)}</span>
                             )}
                           </div>
 
