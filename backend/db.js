@@ -464,9 +464,11 @@ ADD COLUMN IF NOT EXISTS payment_sent_at TIMESTAMPTZ;
       ALTER TABLE ph_requests ADD COLUMN IF NOT EXISTS recipient_details_visible_at TIMESTAMPTZ;
       ALTER TABLE ph_requests ADD COLUMN IF NOT EXISTS ph_payment_deadline_at TIMESTAMPTZ;
       -- Existing PH payment deadlines were sometimes started at GH assignment.
-      -- Normalize tracked streak PH rows to the fixed IST cutoff + 24h grace.
+      -- Normalize active tracked streak PH rows (excluding 0-streak no-grace rows) to the fixed IST cutoff + 24h grace.
       UPDATE ph_requests SET ph_payment_deadline_at=(metadata->>'streakCycleStart')::timestamptz + INTERVAL '48 hours'
         WHERE metadata->>'streakCycleStart' IS NOT NULL AND payment_sent_at IS NULL
+          AND COALESCE(metadata->>'zeroStreakNoGrace', 'false') <> 'true'
+          AND status NOT IN ('Completed', 'Expired', 'Cancelled')
           AND ph_payment_deadline_at IS DISTINCT FROM (metadata->>'streakCycleStart')::timestamptz + INTERVAL '48 hours';
       ALTER TABLE ph_requests ADD COLUMN IF NOT EXISTS expired_at TIMESTAMPTZ;
       ALTER TABLE ph_requests ADD COLUMN IF NOT EXISTS payment_tx_hash TEXT;
