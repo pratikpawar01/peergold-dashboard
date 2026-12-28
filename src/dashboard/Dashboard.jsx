@@ -3442,6 +3442,27 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
                       </button>
                     </div>
                   </div>
+                ) : Number(phStreakData.streak?.daily_ph_commitment || 0) >= 10 ? (
+                  <div className="inset-panel pg-ph-streak-commit-rn pg-ph-streak-upgrade pg-ph-streak-compact-commit pg-ph-streak-action-card pg-ph-streak-upgrade-card pg-ph-streak-max-card">
+                    <div className="pg-ph-streak-upgrade-heading">
+                      <strong>Max PH Limit</strong>
+                      <button
+                        ref={streakInfoBtnRef}
+                        type="button"
+                        className={`pg-streak-info-btn ${streakInfoOpen ? "is-open" : ""}`}
+                        aria-label="PH streak commitment information"
+                        aria-expanded={streakInfoOpen}
+                        title="More information"
+                        onClick={() => setStreakInfoOpen((open) => !open)}
+                      >
+                        i
+                      </button>
+                    </div>
+                    <div className="pg-ph-streak-max-body">
+                      <span className="pg-ph-streak-max-pill">10 / 10 PH DAILY · MAX</span>
+                      <p className="pg-ph-streak-max-text">You have reached the maximum PH commitment limit.</p>
+                    </div>
+                  </div>
                 ) : (
                   <div className="inset-panel pg-ph-streak-commit-rn pg-ph-streak-upgrade pg-ph-streak-compact-commit pg-ph-streak-action-card pg-ph-streak-upgrade-card">
                     <div className="pg-ph-streak-upgrade-heading">

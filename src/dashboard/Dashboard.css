@@ -1766,6 +1766,39 @@ body {
   flex: 0 0 94px;
   animation: pg-orbit-float 3.4s ease-in-out infinite;
 }
+.pg-shell .pg-ph-streak-max-card {
+  border-color: rgba(255, 186, 43, 0.45) !important;
+  background:
+    radial-gradient(circle at 85% 20%, rgba(255, 186, 43, 0.14), transparent 55%),
+    var(--surface-inset) !important;
+}
+.pg-shell .pg-ph-streak-max-body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+.pg-shell .pg-ph-streak-max-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #ffe08a;
+  background: rgba(255, 186, 43, 0.14);
+  border: 1px solid rgba(255, 186, 43, 0.48);
+}
+.pg-shell .pg-ph-streak-max-text {
+  margin: 0;
+  font-size: 0.74rem;
+  line-height: 1.38;
+  color: var(--text-muted);
+}
+
 .pg-shell .pg-rn-comet-layer {
   position: absolute;
   inset: 0;
