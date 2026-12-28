@@ -737,6 +737,134 @@ function TelegramConnectCard({
   );
 }
 
+function TelegramFloatingBubble({ isConnected = false, onOpenTelegram, onDismiss }) {
+  const bubbleRef = useRef(null);
+  const dragRef = useRef({ active: false, pointerId: null, startX: 0, startY: 0, origX: 0, origY: 0, moved: false });
+  const [dragging, setDragging] = useState(false);
+  const [pos, setPos] = useState(() => {
+    if (typeof window === "undefined") return { x: 20, y: 500 };
+    const size = 56;
+    const margin = 16;
+    const bottomOffset = window.innerWidth <= 900 ? 92 : 28;
+    return {
+      x: Math.max(margin, window.innerWidth - size - margin),
+      y: Math.max(76, window.innerHeight - size - bottomOffset)
+    };
+  });
+
+  const clampPos = useCallback((x, y) => {
+    if (typeof window === "undefined") return { x, y };
+    const size = 56;
+    const pad = 10;
+    const maxX = Math.max(pad, window.innerWidth - size - pad);
+    const maxY = Math.max(pad, window.innerHeight - size - pad);
+    return {
+      x: Math.min(maxX, Math.max(pad, x)),
+      y: Math.min(maxY, Math.max(pad, y))
+    };
+  }, []);
+
+  useEffect(() => {
+    const onResize = () => setPos((prev) => clampPos(prev.x, prev.y));
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [clampPos]);
+
+  const onPointerDown = (event) => {
+    if (event.target?.closest?.(".pg-tg-bubble-close")) return;
+    if (event.button !== undefined && event.button !== 0) return;
+    dragRef.current = {
+      active: true,
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      origX: pos.x,
+      origY: pos.y,
+      moved: false
+    };
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch { /* ignore */ }
+  };
+
+  const onPointerMove = (event) => {
+    const d = dragRef.current;
+    if (!d.active || d.pointerId !== event.pointerId) return;
+    const dx = event.clientX - d.startX;
+    const dy = event.clientY - d.startY;
+    if (!d.moved && Math.hypot(dx, dy) >= 6) {
+      d.moved = true;
+      setDragging(true);
+    }
+    if (d.moved) {
+      setPos(clampPos(d.origX + dx, d.origY + dy));
+    }
+  };
+
+  const onPointerUp = (event) => {
+    const d = dragRef.current;
+    if (!d.active || d.pointerId !== event.pointerId) return;
+    const wasMoved = d.moved;
+    dragRef.current.active = false;
+    setDragging(false);
+    try {
+      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+        event.currentTarget.releasePointerCapture(event.pointerId);
+      }
+    } catch { /* ignore */ }
+    if (!wasMoved) {
+      onOpenTelegram?.();
+    }
+  };
+
+  const onPointerCancel = () => {
+    dragRef.current.active = false;
+    setDragging(false);
+  };
+
+  return (
+    <div
+      ref={bubbleRef}
+      className={`pg-tg-floating-bubble ${dragging ? "is-dragging" : ""} ${isConnected ? "is-connected" : "is-unlinked"}`}
+      style={{ left: `${pos.x}px`, top: `${pos.y}px` }}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={onPointerCancel}
+      role="button"
+      tabIndex={0}
+      aria-label={isConnected ? "Telegram Bot connected — open Telegram settings in Profile" : "Connect PeerOrbit Telegram Bot in Profile"}
+      title={isConnected ? "Telegram Bot Connected (Drag to move)" : "Connect Telegram Bot (Drag to move)"}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onOpenTelegram?.();
+        }
+      }}
+    >
+      <span className="pg-tg-bubble-icon" aria-hidden="true">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+          <path d="M21.4 4.6 18.2 19.6c-.24 1.07-.87 1.33-1.76.83l-4.86-3.58-2.34 2.26c-.26.26-.48.48-.98.48l.35-4.96 9.02-8.15c.39-.35-.08-.54-.6-.2L5.88 13.3 1.08 11.8c-1.04-.33-1.06-1.04.22-1.54L20.04 3.04c.87-.32 1.63.2 1.36 1.56Z" fill="currentColor" />
+        </svg>
+      </span>
+      <span className="pg-tg-bubble-dot" aria-hidden="true" />
+      <button
+        type="button"
+        className="pg-tg-bubble-close"
+        aria-label="Hide Telegram bubble"
+        title="Close"
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => {
+          e.stopPropagation();
+          onDismiss?.();
+        }}
+      >
+        ×
+      </button>
+    </div>
+  );
+}
+
 export default function Dashboard({ user, onLogout, isGuestPreview = false, onOpenAuth }) {
   const { open: openWalletModal } = useAppKit();
   const { address: connectedWalletAddress, isConnected: isWalletConnected } = useAccount();
@@ -775,9 +903,25 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
   const [telegramLinked, setTelegramLinked] = useState(null);
   const [telegramRequiredNotice, setTelegramRequiredNotice] = useState("");
   const [telegramAttention, setTelegramAttention] = useState(false);
+  const [telegramBubbleVisible, setTelegramBubbleVisible] = useState(true);
   const telegramSectionRef = useRef(null);
   const telegramConnectBtnRef = useRef(null);
   const telegramHighlightTimerRef = useRef(null);
+
+  useEffect(() => {
+    if (isGuestPreview) {
+      setTelegramLinked(false);
+      return undefined;
+    }
+    let active = true;
+    apiRequest("/telegram/me")
+      .then((data) => {
+        if (!active) return;
+        setTelegramLinked(Boolean(data?.linked || data?.account));
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [isGuestPreview]);
 
   const handleTelegramStatusChange = useCallback((linked) => {
     const isLinked = Boolean(linked);
@@ -788,9 +932,11 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
     }
   }, []);
 
-  const redirectToTelegramConnect = useCallback((noticeText) => {
-    const msg = noticeText || "Connect the PeerOrbit Telegram Bot first to receive instant PH, GH, and streak alerts before submitting your first PH request.";
-    setTelegramRequiredNotice(msg);
+  const redirectToTelegramConnect = useCallback((noticeText = "", { showAlert = true } = {}) => {
+    if (showAlert) {
+      const msg = noticeText || "Connect the PeerOrbit Telegram Bot first to receive instant PH, GH, and streak alerts before submitting your first PH request.";
+      setTelegramRequiredNotice(msg);
+    }
     setTelegramAttention(true);
     if (telegramHighlightTimerRef.current) {
       window.clearTimeout(telegramHighlightTimerRef.current);
@@ -798,8 +944,8 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
     telegramHighlightTimerRef.current = window.setTimeout(() => {
       setTelegramAttention(false);
     }, 5000);
-    if (page !== "Home") {
-      changePage("Home");
+    if (page !== "Profile") {
+      changePage("Profile");
     }
     window.setTimeout(() => {
       const target = telegramSectionRef.current || document.getElementById("pg-telegram-connect-section");
@@ -809,7 +955,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
       window.setTimeout(() => {
         telegramConnectBtnRef.current?.focus?.({ preventScroll: true });
       }, 320);
-    }, 120);
+    }, 140);
   }, [page]);
 
   useEffect(() => () => {
@@ -3917,16 +4063,6 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
                   </div>
                 );
               })()}
-
-              <TelegramConnectCard
-                isGuestPreview={isGuestPreview}
-                onOpenAuth={onOpenAuth}
-                onStatusChange={handleTelegramStatusChange}
-                sectionRef={telegramSectionRef}
-                connectBtnRef={telegramConnectBtnRef}
-                highlightNotice={telegramRequiredNotice}
-                isHighlighted={telegramAttention}
-              />
             </HaloShell>
 
             {showInitialCommitConfirm && (
@@ -6532,6 +6668,15 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
                 </div>
               ))}
             </div>
+            <TelegramConnectCard
+              isGuestPreview={isGuestPreview}
+              onOpenAuth={onOpenAuth}
+              onStatusChange={handleTelegramStatusChange}
+              sectionRef={telegramSectionRef}
+              connectBtnRef={telegramConnectBtnRef}
+              highlightNotice={telegramRequiredNotice}
+              isHighlighted={telegramAttention}
+            />
             <p className="pg-notice"><Icon name="shield" size={17} /> Account details and verified wallet are loaded from your PEERORBIT member profile.</p>
           </HaloShell>
         )}
@@ -7098,6 +7243,15 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
             ×
           </button>
         </div>
+      )}
+
+      {/* MOVABLE TELEGRAM FLOATING BUBBLE */}
+      {telegramBubbleVisible && (
+        <TelegramFloatingBubble
+          isConnected={Boolean(telegramLinked)}
+          onOpenTelegram={() => redirectToTelegramConnect("", { showAlert: false })}
+          onDismiss={() => setTelegramBubbleVisible(false)}
+        />
       )}
 
       {/* TOAST FEEDBACK */}

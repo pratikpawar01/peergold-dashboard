@@ -3414,6 +3414,14 @@ body {
 .pg-shell .pg-telegram-required-notice svg{flex:0 0 auto;margin-top:2px;color:#f5b942}
 @keyframes pgTelegramAttentionPulse{0%{box-shadow:0 0 0 0 rgba(42,171,238,.65),0 0 24px rgba(245,185,66,.35)}50%{box-shadow:0 0 0 8px rgba(42,171,238,0),0 0 32px rgba(245,185,66,.55)}100%{box-shadow:0 0 0 0 rgba(42,171,238,0),0 10px 26px rgba(5,4,20,.18)}}
 .pg-shell .pg-telegram-member-card.is-attention{border-color:rgba(245,185,66,.88) !important;border-top-color:#37aee2 !important;animation:pgTelegramAttentionPulse 1.3s ease-out 3}
+.pg-shell .pg-tg-floating-bubble{position:fixed;z-index:1100;width:56px;height:56px;border-radius:50%;display:grid;place-items:center;cursor:grab;user-select:none;-webkit-user-select:none;touch-action:none;background:linear-gradient(145deg,#38b6ec 0%,#1d8ec2 100%);border:2px solid rgba(255,255,255,.32);box-shadow:0 10px 26px rgba(10,16,38,.55),0 0 18px rgba(42,171,238,.52),inset 0 1px 0 rgba(255,255,255,.45);transition:transform .16s ease,box-shadow .16s ease}
+.pg-shell .pg-tg-floating-bubble:hover{transform:scale(1.06);box-shadow:0 12px 30px rgba(10,16,38,.62),0 0 24px rgba(56,182,236,.72),inset 0 1px 0 rgba(255,255,255,.55)}
+.pg-shell .pg-tg-floating-bubble.is-dragging{cursor:grabbing;transform:scale(1.08);transition:none;box-shadow:0 14px 34px rgba(6,10,28,.7),0 0 26px rgba(56,182,236,.78)}
+.pg-shell .pg-tg-bubble-icon{display:grid;place-items:center;color:#ffffff;transform:translateX(-1px)}
+.pg-shell .pg-tg-bubble-dot{position:absolute;left:3px;bottom:3px;width:12px;height:12px;border-radius:50%;border:2px solid #131129;background:#f5b942;box-shadow:0 0 8px rgba(245,185,66,.85)}
+.pg-shell .pg-tg-floating-bubble.is-connected .pg-tg-bubble-dot{background:#22c55e;box-shadow:0 0 8px rgba(34,197,94,.85)}
+.pg-shell .pg-tg-bubble-close{position:absolute;top:-6px;right:-6px;width:22px;height:22px;border-radius:50%;border:1px solid rgba(255,255,255,.28);background:rgba(16,14,34,.94);color:#e5e7f5;font-size:14px;font-weight:700;line-height:1;display:grid;place-items:center;padding:0;cursor:pointer;box-shadow:0 4px 10px rgba(0,0,0,.45);transition:background .15s ease,color .15s ease,transform .15s ease}
+.pg-shell .pg-tg-bubble-close:hover{background:#ef4444;color:#ffffff;border-color:#fca5a5;transform:scale(1.1)}
 @media(max-width:600px){.pg-shell .pg-telegram-member-card{padding:12px !important}.pg-shell .pg-telegram-actions>*{width:100%}.pg-shell .pg-telegram-member-head h3{font-size:.9rem}}
 
 /* ============================================================================
