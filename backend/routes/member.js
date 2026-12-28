@@ -2225,6 +2225,16 @@ router.post('/ph-requests/request-batch', async (req,res,next)=>{
     const platformSettings=await getPlatformSettings(client);
     const member=await client.query("SELECT id,status FROM members WHERE id=$1::uuid FOR UPDATE",[req.auth.sub]);
     if(!member.rowCount||member.rows[0].status!=='active') throw fail('Active member account required.',403);
+    const telegramLinkCheck = await client.query(
+      "SELECT 1 FROM telegram_account_links WHERE member_id=$1::uuid LIMIT 1",
+      [req.auth.sub]
+    );
+    if (!telegramLinkCheck.rowCount) {
+      throw Object.assign(
+        new Error('Please connect the PeerOrbit Telegram Bot first to receive instant PH, GH, and streak notifications before submitting your PH request.'),
+        { status: 403, code: 'TELEGRAM_REQUIRED' }
+      );
+    }
     await resetThirdBreakIfExhausted(client, req.auth.sub);
     const streakState=await client.query(`SELECT streak_active,overall_successful_streak_count,last_successful_cycle_date FROM ph_streak_member_state WHERE member_id=$1::uuid FOR UPDATE`,[req.auth.sub]);
     if(streakState.rowCount && streakState.rows[0].streak_active===false) throw fail('Your previous streak has ended. Start a new streak before requesting PH again.',409);

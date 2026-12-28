@@ -465,7 +465,15 @@ const getPhStatusKey = (status) => {
 };
 
 
-function TelegramConnectCard() {
+function TelegramConnectCard({
+  isGuestPreview = false,
+  onOpenAuth,
+  onStatusChange,
+  sectionRef,
+  connectBtnRef,
+  highlightNotice = "",
+  isHighlighted = false,
+}) {
   const [account, setAccount] = useState(null);
   const [pendingLink, setPendingLink] = useState("");
   const [copiedLink, setCopiedLink] = useState(false);
@@ -527,25 +535,35 @@ function TelegramConnectCard() {
   }, [infoOpen, updateInfoPosition]);
 
   const refresh = useCallback(async () => {
+    if (isGuestPreview) {
+      setAccount(null);
+      setError('');
+      onStatusChange?.(false);
+      return null;
+    }
     try {
       const data = await apiRequest('/telegram/me');
-      setAccount(data.account || null);
-      if (data.account) {
+      const linkedAccount = data.account || null;
+      setAccount(linkedAccount);
+      setError('');
+      onStatusChange?.(Boolean(linkedAccount));
+      if (linkedAccount) {
         setPendingLink('');
-        setMessage((prev) => prev.includes('Complete the connection') ? 'Telegram connected successfully!' : prev);
+        setMessage((prev) => (prev.includes('Complete the connection') || prev.includes('Tap Start')) ? 'Telegram connected successfully! You can now submit your PH request.' : prev);
       }
-      return data.account || null;
+      return linkedAccount;
     } catch (e) {
       setError(e?.message || 'Could not load Telegram connection status.');
       return null;
     }
-  }, []);
+  }, [isGuestPreview, onStatusChange]);
 
   useEffect(() => { refresh(); }, [refresh]);
 
   // Auto-refresh status when the user returns from Telegram (tab focus/visibility)
   // and gently poll ONLY while a linking link is actively pending (max 2 minutes).
   useEffect(() => {
+    if (isGuestPreview) return undefined;
     const onReturn = () => {
       if (document.visibilityState === 'visible') refresh();
     };
@@ -576,6 +594,10 @@ function TelegramConnectCard() {
   }, [pendingLink, refresh]);
 
   const connect = async () => {
+    if (isGuestPreview) {
+      onOpenAuth?.("login");
+      return;
+    }
     setBusy(true); setError(''); setMessage(''); setCopiedLink(false);
     try {
       const data = await apiRequest('/telegram/link-token', { method: 'POST', body: '{}' });
@@ -619,13 +641,19 @@ function TelegramConnectCard() {
     setBusy(true); setError(''); setMessage(''); setPendingLink('');
     try {
       await apiRequest('/telegram/link', { method: 'DELETE' });
-      setAccount(null); setMessage('Telegram has been disconnected from this PEERORBIT account.');
+      setAccount(null);
+      onStatusChange?.(false);
+      setMessage('Telegram has been disconnected from this PEERORBIT account.');
     } catch (e) { setError(e?.message || 'Could not disconnect Telegram.'); }
     finally { setBusy(false); }
   };
 
   return (
-    <section className="inset-panel pg-telegram-member-card">
+    <section
+      id="pg-telegram-connect-section"
+      ref={sectionRef}
+      className={`inset-panel pg-telegram-member-card ${isHighlighted ? "is-attention" : ""}`}
+    >
       <div className="pg-telegram-member-head">
         <div className="pg-telegram-identity">
           <span className="pg-telegram-logo-badge" aria-hidden="true">
@@ -673,6 +701,14 @@ function TelegramConnectCard() {
           <span>{account.first_name || 'Telegram user'}{account.username ? ` · @${account.username}` : ''}</span>
         </div>
       )}
+      {!account && highlightNotice && (
+        <div className="pg-telegram-required-notice" role="alert">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M12 9v4m0 4h.01M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+          <span>{highlightNotice}</span>
+        </div>
+      )}
       {message && <p className="pg-telegram-success" role="status">{message}</p>}
       {error && <p className="pg-telegram-error" role="alert">{error}</p>}
       {pendingLink && (
@@ -689,7 +725,7 @@ function TelegramConnectCard() {
         </div>
       )}
       <div className="pg-telegram-actions">
-        <button type="button" className="pg-ph-request-button pg-telegram-connect-btn" onClick={connect} disabled={busy}>
+        <button ref={connectBtnRef} type="button" className="pg-ph-request-button pg-telegram-connect-btn" onClick={connect} disabled={busy}>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
             <path d="M21.4 4.6 18.2 19.6c-.24 1.07-.87 1.33-1.76.83l-4.86-3.58-2.34 2.26c-.26.26-.48.48-.98.48l.35-4.96 9.02-8.15c.39-.35-.08-.54-.6-.2L5.88 13.3 1.08 11.8c-1.04-.33-1.06-1.04.22-1.54L20.04 3.04c.87-.32 1.63.2 1.36 1.56Z" fill="currentColor" />
           </svg>
@@ -736,6 +772,51 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
 
   /* Original Dashboard State (100% preserved) */
   const [walletGuardMessage, setWalletGuardMessage] = useState("");
+  const [telegramLinked, setTelegramLinked] = useState(null);
+  const [telegramRequiredNotice, setTelegramRequiredNotice] = useState("");
+  const [telegramAttention, setTelegramAttention] = useState(false);
+  const telegramSectionRef = useRef(null);
+  const telegramConnectBtnRef = useRef(null);
+  const telegramHighlightTimerRef = useRef(null);
+
+  const handleTelegramStatusChange = useCallback((linked) => {
+    const isLinked = Boolean(linked);
+    setTelegramLinked(isLinked);
+    if (isLinked) {
+      setTelegramRequiredNotice("");
+      setTelegramAttention(false);
+    }
+  }, []);
+
+  const redirectToTelegramConnect = useCallback((noticeText) => {
+    const msg = noticeText || "Connect the PeerOrbit Telegram Bot first to receive instant PH, GH, and streak alerts before submitting your first PH request.";
+    setTelegramRequiredNotice(msg);
+    setTelegramAttention(true);
+    if (telegramHighlightTimerRef.current) {
+      window.clearTimeout(telegramHighlightTimerRef.current);
+    }
+    telegramHighlightTimerRef.current = window.setTimeout(() => {
+      setTelegramAttention(false);
+    }, 5000);
+    if (page !== "Home") {
+      changePage("Home");
+    }
+    window.setTimeout(() => {
+      const target = telegramSectionRef.current || document.getElementById("pg-telegram-connect-section");
+      if (target) {
+        target.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+      window.setTimeout(() => {
+        telegramConnectBtnRef.current?.focus?.({ preventScroll: true });
+      }, 320);
+    }, 120);
+  }, [page]);
+
+  useEffect(() => () => {
+    if (telegramHighlightTimerRef.current) {
+      window.clearTimeout(telegramHighlightTimerRef.current);
+    }
+  }, []);
   useEffect(() => {
     if (!walletGuardMessage) return undefined;
     const autoHide = window.setTimeout(() => setWalletGuardMessage(""), 10000);
@@ -1919,6 +2000,29 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
 
   const requestPHBatch = async () => {
     if (phBatchLock.current) return;
+    if (isGuestPreview) {
+      onOpenAuth?.("login");
+      return;
+    }
+
+    // Mandatory Telegram Bot connection before requesting PH (ensures users never miss PH/GH/streak alerts).
+    let isTelegramConnected = telegramLinked;
+    if (isTelegramConnected === null) {
+      try {
+        const tgData = await apiRequest("/telegram/me");
+        isTelegramConnected = Boolean(tgData?.linked || tgData?.account);
+        setTelegramLinked(isTelegramConnected);
+      } catch {
+        isTelegramConnected = false;
+      }
+    }
+    if (!isTelegramConnected) {
+      const tgMsg = "Connect the PeerOrbit Telegram Bot first to receive instant PH, GH, and streak notifications before submitting your PH request.";
+      setPhMessage(tgMsg);
+      showToast("Please connect Telegram Bot first before requesting PH.", "saffron");
+      redirectToTelegramConnect(tgMsg);
+      return;
+    }
 
     const isRestorationLocked = Boolean(
       (phStreakData.cycle?.status === "RESTORATION" || phStreakData.streak?.status === "RESTORATION") &&
@@ -2005,6 +2109,13 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
       await syncPhData();
     } catch (error) {
       const msg = error.message || "Unable to submit PH requests.";
+      if (error?.code === "TELEGRAM_REQUIRED" || /telegram/i.test(msg)) {
+        setTelegramLinked(false);
+        setPhMessage(msg);
+        showToast("Please connect Telegram Bot first before requesting PH.", "saffron");
+        redirectToTelegramConnect(msg);
+        return;
+      }
       if (/pin/i.test(msg) && /available|insufficient|only \d+/i.test(msg)) {
         setPhPinWarning(msg);
       } else {
@@ -3807,7 +3918,15 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
                 );
               })()}
 
-              <TelegramConnectCard />
+              <TelegramConnectCard
+                isGuestPreview={isGuestPreview}
+                onOpenAuth={onOpenAuth}
+                onStatusChange={handleTelegramStatusChange}
+                sectionRef={telegramSectionRef}
+                connectBtnRef={telegramConnectBtnRef}
+                highlightNotice={telegramRequiredNotice}
+                isHighlighted={telegramAttention}
+              />
             </HaloShell>
 
             {showInitialCommitConfirm && (
