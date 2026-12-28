@@ -951,6 +951,19 @@
   outline: none !important;
   box-shadow: none !important;
 }
+.pg-auth-shell.page-shell .input-wrap input:-webkit-autofill,
+.pg-auth-shell.page-shell .input-wrap input:-webkit-autofill:hover,
+.pg-auth-shell.page-shell .input-wrap input:-webkit-autofill:focus,
+.pg-auth-shell.page-shell .input-wrap input:-webkit-autofill:active,
+.pg-auth-shell.page-shell .input-wrap input:autofill {
+  -webkit-text-fill-color: var(--text-main, #ffffff) !important;
+  color: var(--text-main, #ffffff) !important;
+  caret-color: var(--text-main, #ffffff) !important;
+  -webkit-box-shadow: 0 0 0 1000px #070516 inset !important;
+  box-shadow: 0 0 0 1000px #070516 inset !important;
+  background-color: transparent !important;
+  transition: background-color 99999s ease-in-out 0s, color 99999s ease-in-out 0s !important;
+}
 .pg-auth-shell.page-shell .terms input[type="checkbox"] {
   position: absolute !important;
   width: 0 !important;
