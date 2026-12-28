@@ -3431,6 +3431,22 @@ body {
 .pg-shell .pg-tg-floating-bubble.is-dragging .pg-tg-bubble-callout{opacity:0;pointer-events:none;transition:opacity .1s ease}
 .pg-shell .pg-tg-callout-close{flex:0 0 auto;width:16px;height:16px;border-radius:50%;border:none;background:rgba(255,255,255,.12);color:#ffe7ad;font-size:12px;line-height:1;display:grid;place-items:center;padding:0;cursor:pointer}
 .pg-shell .pg-tg-callout-close:hover{background:rgba(239,68,68,.85);color:#fff}
+.pg-shell .pg-ph-picker-trigger{width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 12px;border-radius:11px;border:1px solid rgba(154,128,255,.35);background:linear-gradient(135deg,rgba(24,18,54,.92),rgba(13,11,34,.96));color:#f7f4ff;font-size:.86rem;font-weight:700;cursor:pointer;transition:border-color .16s ease,box-shadow .16s ease}
+.pg-shell .pg-ph-picker-trigger:hover:not(:disabled),.pg-shell .pg-ph-picker-trigger.is-open{border-color:rgba(255,186,43,.72);box-shadow:0 0 0 2px rgba(255,186,43,.16)}
+.pg-shell .pg-ph-picker-trigger:disabled{opacity:.55;cursor:not-allowed}
+.pg-shell .pg-ph-picker-chevron{color:#f5c55a;transition:transform .18s ease}
+.pg-shell .pg-ph-picker-trigger.is-open .pg-ph-picker-chevron{transform:rotate(180deg)}
+.pg-ph-picker-popover{position:fixed;z-index:1600;padding:10px;border-radius:14px;background:linear-gradient(160deg,rgba(22,16,52,.98),rgba(10,11,29,.99));border:1px solid rgba(255,186,43,.45);box-shadow:0 16px 38px rgba(4,4,20,.78),0 0 22px rgba(122,82,255,.26);backdrop-filter:blur(12px)}
+.pg-ph-picker-header{display:flex;align-items:center;justify-content:space-between;padding:0 2px 8px;margin-bottom:8px;border-bottom:1px solid rgba(255,255,255,.1);font-size:.72rem;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:#f6c864}
+.pg-ph-picker-close{width:20px;height:20px;border-radius:50%;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.06);color:#d7d3f5;font-size:13px;line-height:1;display:grid;place-items:center;cursor:pointer;padding:0}
+.pg-ph-picker-close:hover{background:rgba(239,68,68,.85);color:#fff}
+.pg-ph-picker-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.pg-ph-picker-option{display:flex;align-items:baseline;justify-content:center;gap:4px;padding:7px 8px;border-radius:9px;border:1px solid rgba(148,125,255,.22);background:rgba(255,255,255,.04);color:#e9e6ff;font-size:.8rem;font-weight:700;cursor:pointer;transition:all .14s ease}
+.pg-ph-picker-option strong{font-size:.9rem;font-weight:800;color:#ffffff}
+.pg-ph-picker-option span{font-size:.72rem;color:rgba(220,214,255,.76)}
+.pg-ph-picker-option:hover{border-color:rgba(255,186,43,.58);background:rgba(255,186,43,.1)}
+.pg-ph-picker-option.is-selected{border-color:#ffba2b;background:linear-gradient(135deg,rgba(255,186,43,.26),rgba(128,82,255,.26));box-shadow:0 0 12px rgba(255,186,43,.28)}
+.pg-ph-picker-option.is-selected strong,.pg-ph-picker-option.is-selected span{color:#ffe49e}
 @media(max-width:600px){.pg-shell .pg-telegram-member-card{padding:12px !important}.pg-shell .pg-telegram-actions>*{width:100%}.pg-shell .pg-telegram-member-head h3{font-size:.9rem}}
 
 /* ============================================================================

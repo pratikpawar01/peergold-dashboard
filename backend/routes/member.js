@@ -711,11 +711,40 @@ router.post('/ph-streak/commit', async (req,res,next) => {
     const existing=await client.query(`SELECT COALESCE(SUM(ph_quantity),0)::int AS total,COUNT(*)::int AS groups
       FROM ph_streak_commitment_groups WHERE member_id=$1 AND status='ACTIVE'`,[req.auth.sub]);
     const total=Number(existing.rows[0].total||0);
-    if(requested<total) throw fail(`Your current commitment is ${total} PH. Downgrades are not allowed.`,409);
+    const streakState=await client.query(
+      `SELECT COALESCE(overall_successful_streak_count,0)::int AS streak_count, streak_active
+       FROM ph_streak_member_state WHERE member_id=$1::uuid FOR UPDATE`,
+      [req.auth.sub]
+    );
+    const hasSubmittedFirstPhRow=await client.query(
+      `SELECT EXISTS(
+         SELECT 1
+         FROM ph_streak_cycle_group_requests cgr
+         JOIN ph_streak_commitment_groups g ON g.id=cgr.group_id
+         JOIN ph_requests p ON p.id=cgr.ph_id
+         WHERE g.member_id=$1::uuid
+           AND g.status='ACTIVE'
+           AND p.member_id=$1::uuid
+           AND p.metadata->>'memberSubmitted'='true'
+       ) AS has_submitted_first_ph`,
+      [req.auth.sub]
+    );
+    const hasAnyCompletedPhRow=await client.query(
+      `SELECT EXISTS(SELECT 1 FROM ph_requests WHERE member_id=$1::uuid AND payment_sent_at IS NOT NULL) AS has_completed_ph`,
+      [req.auth.sub]
+    );
+    const canAdjustFreelyBeforeFirstPh =
+      Number(streakState.rows[0]?.streak_count || 0) === 0 &&
+      !Boolean(hasSubmittedFirstPhRow.rows[0]?.has_submitted_first_ph) &&
+      !Boolean(hasAnyCompletedPhRow.rows[0]?.has_completed_ph);
+
+    if(requested<total && !canAdjustFreelyBeforeFirstPh) {
+      throw fail(`Your current commitment is ${total} PH. Downgrades are not allowed.`,409);
+    }
     if(requested===total && total>0){await client.query('COMMIT');return res.json({success:true,dailyPhCommitment:total,alreadyCommitted:true,message:'Your current PH commitment is already active.'});}
 
     // Single universal rule for both zero-streak and regular users:
-    // PH commitment can ONLY be upgraded BEFORE requesting today's PH,
+    // PH commitment can ONLY be changed BEFORE requesting today's PH,
     // and never after completing a streak (regular or Grace Period) today.
     const todayCycle=await client.query(`SELECT c.id,c.status,COUNT(DISTINCT cr.ph_id)::int AS requested_count
       FROM ph_streak_daily_cycles c
@@ -733,6 +762,51 @@ router.post('/ph-streak/commit', async (req,res,next) => {
       LIMIT 1`,[req.auth.sub]);
     if(completedToday.rowCount){
       throw fail("Today's streak is already completed. PH commitment can be upgraded again at 12:00 AM IST.",409);
+    }
+
+    // Before the user's very first PH is requested (0 streak & 0 PH requested),
+    // allow adjusting the active Group 1 commitment up or down cleanly in place.
+    if (canAdjustFreelyBeforeFirstPh && total > 0) {
+      const activeGroups = await client.query(
+        `SELECT id, group_number FROM ph_streak_commitment_groups
+         WHERE member_id=$1::uuid AND status='ACTIVE'
+         ORDER BY group_number ASC, created_at ASC FOR UPDATE`,
+        [req.auth.sub]
+      );
+      const primaryGroup = activeGroups.rows[0];
+      if (primaryGroup) {
+        await client.query(
+          `UPDATE ph_streak_commitment_groups SET ph_quantity=$2 WHERE id=$1::uuid`,
+          [primaryGroup.id, requested]
+        );
+        if (activeGroups.rows.length > 1) {
+          const extraIds = activeGroups.rows.slice(1).map((g) => g.id);
+          await client.query(
+            `UPDATE ph_streak_commitment_groups SET status='ARCHIVED' WHERE id = ANY($1::uuid[])`,
+            [extraIds]
+          );
+        }
+        await client.query(
+          `INSERT INTO ph_streak_event_history(member_id,group_id,event_key,event_type,ph_quantity,status,details)
+           VALUES($1::uuid,$2::uuid,$3,'COMMITMENT_ADJUSTED',$4,'ACTIVE',$5::jsonb) ON CONFLICT(event_key) DO NOTHING`,
+          [
+            req.auth.sub,
+            primaryGroup.id,
+            `streak-group-adjusted:${primaryGroup.id}:${Date.now()}`,
+            requested,
+            JSON.stringify({ previousCommitment: total, dailyCommitment: requested, direction: requested < total ? 'DOWNGRADE' : 'UPGRADE' })
+          ]
+        );
+        await client.query('COMMIT');
+        return res.status(200).json({
+          success: true,
+          groupId: primaryGroup.id,
+          dailyPhCommitment: requested,
+          addedPH: requested - total,
+          temporaryPostCompletionUpgrade: false,
+          message: `Daily PH commitment updated to ${requested} PH${requested === 1 ? '' : 's'} daily.`
+        });
+      }
     }
 
     const increase=requested-total;

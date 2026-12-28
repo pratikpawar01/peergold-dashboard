@@ -775,6 +775,114 @@ function TelegramConnectCard({
   );
 }
 
+function PhCommitmentPicker({ id, ariaLabel, value, min = 1, max = 10, disabled = false, onChange }) {
+  const [open, setOpen] = useState(false);
+  const [menuPos, setMenuPos] = useState({ top: 0, left: 0, width: 224 });
+  const triggerRef = useRef(null);
+  const menuRef = useRef(null);
+  const selected = Number(value || min);
+  const options = Array.from({ length: Math.max(0, max - min + 1) }, (_, i) => min + i);
+
+  const updatePos = useCallback(() => {
+    const btn = triggerRef.current;
+    if (!btn || typeof window === "undefined") return;
+    const rect = btn.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const pad = 10;
+    const width = Math.min(248, Math.max(204, Math.min(rect.width + 24, vw - pad * 2)));
+    const left = Math.max(pad, Math.min(vw - width - pad, rect.left + (rect.width - width) / 2));
+    const estHeight = Math.ceil(options.length / 2) * 38 + 44;
+    let top = rect.bottom + 6;
+    if (top + estHeight > vh - pad && rect.top - estHeight - 6 >= pad) {
+      top = rect.top - estHeight - 6;
+    } else {
+      top = Math.max(pad, Math.min(vh - estHeight - pad, top));
+    }
+    setMenuPos({ top, left, width });
+  }, [options.length]);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    updatePos();
+    const raf = window.requestAnimationFrame(updatePos);
+    const onOutside = (e) => {
+      if (triggerRef.current?.contains(e.target)) return;
+      if (menuRef.current?.contains(e.target)) return;
+      setOpen(false);
+    };
+    const onKey = (e) => { if (e.key === "Escape") setOpen(false); };
+    window.addEventListener("resize", updatePos);
+    window.addEventListener("scroll", updatePos, true);
+    document.addEventListener("pointerdown", onOutside, true);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.removeEventListener("resize", updatePos);
+      window.removeEventListener("scroll", updatePos, true);
+      document.removeEventListener("pointerdown", onOutside, true);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open, updatePos]);
+
+  return (
+    <>
+      <button
+        id={id}
+        ref={triggerRef}
+        type="button"
+        className={`pg-ph-picker-trigger ${open ? "is-open" : ""}`}
+        aria-label={ariaLabel}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        disabled={disabled}
+        onClick={() => { if (!disabled) setOpen((v) => !v); }}
+      >
+        <span>{selected} PH{selected > 1 ? "s" : ""} daily</span>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true" className="pg-ph-picker-chevron">
+          <path d="M6 9l6 6 6-6" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      </button>
+      {open && typeof document !== "undefined" && createPortal(
+        <div
+          ref={menuRef}
+          className="pg-ph-picker-popover"
+          role="listbox"
+          aria-label={ariaLabel}
+          style={{ top: `${menuPos.top}px`, left: `${menuPos.left}px`, width: `${menuPos.width}px` }}
+        >
+          <div className="pg-ph-picker-header">
+            <span>Select Daily PH</span>
+            <button type="button" className="pg-ph-picker-close" aria-label="Close" onClick={() => setOpen(false)}>×</button>
+          </div>
+          <div className="pg-ph-picker-grid">
+            {options.map((opt) => {
+              const isSelected = opt === selected;
+              return (
+                <button
+                  key={opt}
+                  type="button"
+                  role="option"
+                  aria-selected={isSelected}
+                  className={`pg-ph-picker-option ${isSelected ? "is-selected" : ""}`}
+                  onClick={() => {
+                    onChange?.(String(opt));
+                    setOpen(false);
+                  }}
+                >
+                  <strong>{opt}</strong>
+                  <span>PH{opt > 1 ? "s" : ""}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>,
+        document.body
+      )}
+    </>
+  );
+}
+
 function TelegramFloatingBubble({ isConnected = false, notificationsEnabled = false, statusReady = false, onOpenTelegram, onDismiss }) {
   const SIZE = 42;
   const EDGE_PAD = 10;
@@ -3832,17 +3940,21 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
                       </button>
                     </div>
                     <div className="pg-ph-streak-commit-controls">
-                      <select id="pg-ph-streak-count" aria-label="PH per day" value={phStreakCommitment} onChange={(e) => setPhStreakCommitment(e.target.value)}>
-                        {Array.from({ length: 10 }, (_, i) => i + 1).filter((value) => value >= Number(phStreakData.streak?.daily_ph_commitment || 1)).map((value) => (
-                          <option key={value} value={value}>{value} PH{value > 1 ? "s" : ""} daily</option>
-                        ))}
-                      </select>
+                      <PhCommitmentPicker
+                        id="pg-ph-streak-count"
+                        ariaLabel="PH per day"
+                        value={phStreakCommitment}
+                        min={1}
+                        max={10}
+                        disabled={phStreakBusy}
+                        onChange={(val) => setPhStreakCommitment(val)}
+                      />
                       <button type="button" className="pg-gold-button" onClick={() => setShowInitialCommitConfirm(true)} disabled={phStreakBusy || !Number.isInteger(Number(phStreakCommitment)) || Number(phStreakCommitment) < 1 || Number(phStreakCommitment) > 10}>
                         Commit PH Streak
                       </button>
                     </div>
                   </div>
-                ) : Number(phStreakData.streak?.daily_ph_commitment || 0) >= 10 ? (
+                ) : Number(phStreakData.streak?.daily_ph_commitment || 0) >= 10 && !(Boolean(phStreakData.zeroStreakNoGrace) && !Boolean(phStreakData.hasSubmittedFirstPh) && !todayPhAlreadyRequested) ? (
                   <div className="inset-panel pg-ph-streak-commit-rn pg-ph-streak-upgrade pg-ph-streak-compact-commit pg-ph-streak-action-card pg-ph-streak-upgrade-card pg-ph-streak-max-card">
                     <div className="pg-ph-streak-upgrade-heading">
                       <strong>Max PH Limit</strong>
@@ -3863,10 +3975,16 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
                       <p className="pg-ph-streak-max-text">You have reached the maximum PH commitment limit.</p>
                     </div>
                   </div>
-                ) : (
+                ) : (() => {
+                  const canAdjustFreely = Boolean(phStreakData.zeroStreakNoGrace) && !Boolean(phStreakData.hasSubmittedFirstPh) && !todayPhAlreadyRequested;
+                  const currentCommit = Number(phStreakData.streak.daily_ph_commitment || 1);
+                  const chosenCommit = Number(phStreakCommitment || currentCommit);
+                  const isDowngrade = canAdjustFreely && chosenCommit < currentCommit;
+                  const canSubmitChange = !todayPhAlreadyRequested && (canAdjustFreely ? chosenCommit !== currentCommit : chosenCommit > currentCommit);
+                  return (
                   <div className="inset-panel pg-ph-streak-commit-rn pg-ph-streak-upgrade pg-ph-streak-compact-commit pg-ph-streak-action-card pg-ph-streak-upgrade-card">
                     <div className="pg-ph-streak-upgrade-heading">
-                      <strong>Upgrade Your PH Streak</strong>
+                      <strong>{canAdjustFreely ? "Adjust Your PH Streak" : "Upgrade Your PH Streak"}</strong>
                       <button
                         ref={streakInfoBtnRef}
                         type="button"
@@ -3880,17 +3998,15 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
                       </button>
                     </div>
                     <div className="pg-ph-streak-commit-controls">
-                      <select
+                      <PhCommitmentPicker
                         id="pg-ph-streak-count"
-                        aria-label="New daily total"
+                        ariaLabel="New daily total"
                         value={phStreakCommitment}
-                        onChange={(e) => setPhStreakCommitment(e.target.value)}
+                        min={canAdjustFreely ? 1 : currentCommit}
+                        max={10}
                         disabled={todayPhAlreadyRequested}
-                      >
-                        {Array.from({ length: 10 }, (_, i) => i + 1).filter((value) => value >= Number(phStreakData.streak.daily_ph_commitment)).map((value) => (
-                          <option key={value} value={value}>{value} PH{value > 1 ? "s" : ""} daily</option>
-                        ))}
-                      </select>
+                        onChange={(val) => setPhStreakCommitment(val)}
+                      />
                       <button
                         type="button"
                         className={`pg-gold-button${todayPhAlreadyRequested ? " pg-upgrade-locked-btn" : ""}`}
@@ -3905,13 +4021,14 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
                           }
                           setShowUpgradeCommitConfirm(true);
                         }}
-                        disabled={phStreakBusy || (!todayPhAlreadyRequested && Number(phStreakCommitment) <= Number(phStreakData.streak.daily_ph_commitment))}
+                        disabled={phStreakBusy || (!todayPhAlreadyRequested && !canSubmitChange)}
                       >
-                        {todayPhAlreadyRequested ? "Locked Until 12 AM" : "Upgrade Streak"}
+                        {todayPhAlreadyRequested ? "Locked Until 12 AM" : isDowngrade ? "Update Commitment" : "Upgrade Streak"}
                       </button>
                     </div>
                   </div>
-                )}
+                  );
+                })()}
               </div>
               )}
 
@@ -4241,16 +4358,42 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
                       </div>
                       <button type="button" className="btn-outline btn-sm" onClick={() => setShowUpgradeCommitConfirm(false)} disabled={phStreakBusy}>Cancel</button>
                     </div>
-                    <div className="pg-modal-line"><span>Current daily commitment</span><strong>{Number(phStreakData.streak?.daily_ph_commitment || 0)} PH</strong></div>
-                    <div className="pg-modal-line"><span>New daily commitment</span><strong>{Number(phStreakCommitment)} PH</strong></div>
-                    <div className="pg-modal-line"><span>Additional PH commitment</span><strong>{Math.max(0, Number(phStreakCommitment) - Number(phStreakData.streak?.daily_ph_commitment || 0))} PH</strong></div>
-                    <p className="pg-subheading">Do you want to increase your daily PH streak commitment?</p>
-                    <div className="pg-rn-stack" style={{ gap: 8, alignItems: "center" }}>
-                      <button type="button" className="pg-gold-button" style={{ width: "100%", maxWidth: 320 }} disabled={phStreakBusy || Number(phStreakCommitment) <= Number(phStreakData.streak?.daily_ph_commitment || 0)} onClick={async () => { setShowUpgradeCommitConfirm(false); await commitPHStreak(Number(phStreakCommitment)); }}>
-                        {phStreakBusy ? "Upgrading…" : "Confirm Upgrade"}
-                      </button>
-                      <small style={{ color: "var(--text-muted)", textAlign: "center", maxWidth: 340 }}>Once upgraded, your commitment cannot be reduced or changed back.</small>
-                    </div>
+                    {(() => {
+                      const currentCommit = Number(phStreakData.streak?.daily_ph_commitment || 0);
+                      const chosenCommit = Number(phStreakCommitment || 0);
+                      const canAdjustFreely = Boolean(phStreakData.zeroStreakNoGrace) && !Boolean(phStreakData.hasSubmittedFirstPh);
+                      const isDowngrade = canAdjustFreely && chosenCommit < currentCommit;
+                      return (
+                        <>
+                          <div className="pg-modal-line"><span>Current daily commitment</span><strong>{currentCommit} PH</strong></div>
+                          <div className="pg-modal-line"><span>New daily commitment</span><strong>{chosenCommit} PH</strong></div>
+                          {!isDowngrade && (
+                            <div className="pg-modal-line"><span>Additional PH commitment</span><strong>{Math.max(0, chosenCommit - currentCommit)} PH</strong></div>
+                          )}
+                          <p className="pg-subheading">
+                            {isDowngrade
+                              ? "You haven't requested your first PH yet, so you can adjust your daily PH commitment."
+                              : "Do you want to increase your daily PH streak commitment?"}
+                          </p>
+                          <div className="pg-rn-stack" style={{ gap: 8, alignItems: "center" }}>
+                            <button
+                              type="button"
+                              className="pg-gold-button"
+                              style={{ width: "100%", maxWidth: 320 }}
+                              disabled={phStreakBusy || (canAdjustFreely ? chosenCommit === currentCommit : chosenCommit <= currentCommit)}
+                              onClick={async () => { setShowUpgradeCommitConfirm(false); await commitPHStreak(chosenCommit); }}
+                            >
+                              {phStreakBusy ? "Updating…" : isDowngrade ? "Confirm Update" : "Confirm Upgrade"}
+                            </button>
+                            <small style={{ color: "var(--text-muted)", textAlign: "center", maxWidth: 340 }}>
+                              {canAdjustFreely
+                                ? "Once your first PH is requested, commitment can only be upgraded and cannot be reduced."
+                                : "Once upgraded, your commitment cannot be reduced or changed back."}
+                            </small>
+                          </div>
+                        </>
+                      );
+                    })()}
                   </div>
                 </div>
               </div>
