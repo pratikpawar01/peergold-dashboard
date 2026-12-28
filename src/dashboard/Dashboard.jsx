@@ -3349,36 +3349,36 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
                     <div className="pg-rn-done-badge pg-rn-orbit-badge" aria-label="Today's streak completed">
                       <svg className="pg-rn-orbit-svg" viewBox="0 0 100 84" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
                         <defs>
-                          <radialGradient id="pg-orbit-planet-amber" cx="34%" cy="28%" r="72%">
-                            <stop offset="0%" stopColor="#fff7ed" stopOpacity="0.92" />
-                            <stop offset="22%" stopColor="#fb923c" stopOpacity="0.72" />
-                            <stop offset="56%" stopColor="#361e12" />
-                            <stop offset="100%" stopColor="#0c070a" />
+                          <radialGradient id="pg-orbit-planet-violet" cx="34%" cy="28%" r="72%">
+                            <stop offset="0%" stopColor="#fff1f2" stopOpacity="0.92" />
+                            <stop offset="22%" stopColor="#c084fc" stopOpacity="0.72" />
+                            <stop offset="56%" stopColor="#33144f" />
+                            <stop offset="100%" stopColor="#12061e" />
                           </radialGradient>
                           <linearGradient id="pg-orbit-ring-a" x1="10" y1="62" x2="90" y2="22" gradientUnits="userSpaceOnUse">
-                            <stop offset="0%" stopColor="#f97316" />
-                            <stop offset="50%" stopColor="#fff7ed" />
-                            <stop offset="100%" stopColor="#ffba2b" />
+                            <stop offset="0%" stopColor="#c084fc" />
+                            <stop offset="50%" stopColor="#fff1f2" />
+                            <stop offset="100%" stopColor="#fda4af" />
                           </linearGradient>
                           <linearGradient id="pg-orbit-ring-b" x1="12" y1="58" x2="88" y2="26" gradientUnits="userSpaceOnUse">
-                            <stop offset="0%" stopColor="#ffba2b" stopOpacity="0.95" />
-                            <stop offset="55%" stopColor="#fff7ed" stopOpacity="1" />
-                            <stop offset="100%" stopColor="#f97316" stopOpacity="0.9" />
+                            <stop offset="0%" stopColor="#fda4af" stopOpacity="0.95" />
+                            <stop offset="55%" stopColor="#fff1f2" stopOpacity="1" />
+                            <stop offset="100%" stopColor="#c084fc" stopOpacity="0.9" />
                           </linearGradient>
                           <clipPath id="pg-orbit-front-clip">
                             <rect x="0" y="38" width="100" height="46" />
                           </clipPath>
                         </defs>
-                        <circle className="pg-rn-orbit-star" cx="16" cy="20" r="1.2" fill="#fff7ed" />
-                        <circle className="pg-rn-orbit-star" cx="85" cy="18" r="1.4" fill="#ffba2b" style={{ animationDelay: "0.8s" }} />
-                        <circle className="pg-rn-orbit-star" cx="88" cy="64" r="1.1" fill="#f97316" style={{ animationDelay: "1.4s" }} />
-                        <circle className="pg-rn-orbit-star" cx="20" cy="68" r="1" fill="#fff7ed" style={{ animationDelay: "0.4s" }} />
+                        <circle className="pg-rn-orbit-star" cx="16" cy="20" r="1.2" fill="#fff1f2" />
+                        <circle className="pg-rn-orbit-star" cx="85" cy="18" r="1.4" fill="#fda4af" style={{ animationDelay: "0.8s" }} />
+                        <circle className="pg-rn-orbit-star" cx="88" cy="64" r="1.1" fill="#c084fc" style={{ animationDelay: "1.4s" }} />
+                        <circle className="pg-rn-orbit-star" cx="20" cy="68" r="1" fill="#fff1f2" style={{ animationDelay: "0.4s" }} />
                         <g transform="rotate(-24 50 42)" className="pg-rn-orbit-ring-glow">
                           <ellipse cx="50" cy="42" rx="41" ry="13.5" stroke="url(#pg-orbit-ring-a)" strokeWidth="1.6" opacity="0.65" />
                           <ellipse cx="50" cy="42" rx="34.5" ry="10.5" stroke="url(#pg-orbit-ring-b)" strokeWidth="2.6" opacity="0.88" />
                         </g>
-                        <circle cx="50" cy="42" r="20.5" fill="url(#pg-orbit-planet-amber)" stroke="#ffba2b" strokeOpacity="0.45" strokeWidth="1" />
-                        <path d="M34 32 A19 19 0 0 1 62 27" stroke="#fff7ed" strokeWidth="1.4" strokeLinecap="round" opacity="0.7" />
+                        <circle cx="50" cy="42" r="20.5" fill="url(#pg-orbit-planet-violet)" stroke="#fda4af" strokeOpacity="0.48" strokeWidth="1" />
+                        <path d="M34 32 A19 19 0 0 1 62 27" stroke="#fff1f2" strokeWidth="1.4" strokeLinecap="round" opacity="0.72" />
                         <g transform="rotate(-24 50 42)" clipPath="url(#pg-orbit-front-clip)" className="pg-rn-orbit-ring-glow">
                           <ellipse cx="50" cy="42" rx="41" ry="13.5" stroke="url(#pg-orbit-ring-a)" strokeWidth="1.8" opacity="0.9" />
                           <ellipse cx="50" cy="42" rx="34.5" ry="10.5" stroke="url(#pg-orbit-ring-b)" strokeWidth="3.1" />
