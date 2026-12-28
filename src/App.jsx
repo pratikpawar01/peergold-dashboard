@@ -4,6 +4,7 @@ const AdminPanel = React.lazy(() => import("./admin/AdminPanel"));
 import EmailOtpVerification from "./auth/EmailOtpVerification";
 import { LegalDocumentModal } from "./legal/LegalDocument";
 import PeerOrbitIcon from "./components/PeerOrbitIcon";
+import PeerOrbitWordmark from "./components/PeerOrbitWordmark";
 import { API, readMemberSession, saveMemberSession, clearMemberSession } from "./lib/api";
 import "./App.royal-neon.css";
 import {
@@ -627,8 +628,7 @@ export default function App() {
                     <PeerOrbitIcon size={44} />
                   </div>
                   <div className="brand-text-wrap">
-                    <span className="brand-name">PEER<em>ORBIT</em></span>
-                    <span className="brand-sub">HELPING NETWORK</span>
+                    <PeerOrbitWordmark height={30} />
                   </div>
                 </div>
 
