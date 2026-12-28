@@ -3320,6 +3320,16 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
               {!isRestoreWindowOpen && (
               <div className="pg-ph-timer-commit-grid">
                 <div className={`inset-panel pg-rn-timer-card ${isGraceActive ? "pg-rn-timer-card-grace is-grace-active" : isTodayStreakDone ? "pg-rn-timer-card-done is-streak-done" : "pg-rn-timer-card-daily"}`}>
+                  {isTodayStreakDone && (
+                    <div className="pg-rn-comet-layer" aria-hidden="true">
+                      <span className="pg-rn-comet-star" style={{ top: "20%", left: "16%", width: "2.5px", height: "2.5px", background: "#fcd34d" }} />
+                      <span className="pg-rn-comet-star" style={{ top: "28%", right: "16%", width: "2px", height: "2px", background: "#fff1f2", animationDelay: "0.7s" }} />
+                      <span className="pg-rn-comet-star" style={{ bottom: "18%", left: "14%", width: "2px", height: "2px", background: "#fda4af", animationDelay: "1.3s" }} />
+                      <span className="pg-rn-comet-star" style={{ bottom: "22%", right: "14%", width: "2.5px", height: "2.5px", background: "#c084fc", animationDelay: "1.9s" }} />
+                      <span className="pg-rn-comet-a" />
+                      <span className="pg-rn-comet-b" />
+                    </div>
+                  )}
                   <div className="pg-rn-timer-copy">
                     {!isTodayStreakDone && (
                       <p className="pg-eyebrow">

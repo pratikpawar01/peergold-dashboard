@@ -1680,7 +1680,9 @@ body {
   gap: 10px !important;
 }
 .pg-shell .pg-rn-timer-card > .pg-rn-timer-copy,
-.pg-shell .pg-rn-timer-card > div:not(.pg-rn-done-badge) {
+.pg-shell .pg-rn-timer-card > div:not(.pg-rn-done-badge):not(.pg-rn-comet-layer) {
+  position: relative;
+  z-index: 2;
   min-width: 0;
   flex: 1;
   display: grid;
@@ -1757,10 +1759,60 @@ body {
   place-items: center;
 }
 .pg-shell .pg-rn-orbit-badge {
-  width: 78px;
-  height: 66px;
-  flex: 0 0 78px;
-  animation: pg-orbit-float 3.6s ease-in-out infinite;
+  position: relative;
+  z-index: 2;
+  width: 94px;
+  height: 78px;
+  flex: 0 0 94px;
+  animation: pg-orbit-float 3.4s ease-in-out infinite;
+}
+.pg-shell .pg-rn-comet-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 1;
+}
+.pg-shell .pg-rn-comet-star {
+  position: absolute;
+  border-radius: 999px;
+  animation: pg-orbit-star-twinkle 2.4s ease-in-out infinite;
+}
+.pg-shell .pg-rn-comet-a {
+  position: absolute;
+  top: 44px;
+  left: 0;
+  height: 2px;
+  width: 66px;
+  border-radius: 999px;
+  background: linear-gradient(270deg, #ffffff 0%, #fcd34d 28%, rgba(244, 114, 182, 0) 100%);
+  box-shadow: 0 0 10px rgba(252, 211, 77, 0.8);
+  opacity: 0;
+  animation: pg-comet-ltr 3.8s ease-in-out 0.2s infinite;
+}
+.pg-shell .pg-rn-comet-b {
+  position: absolute;
+  top: 38px;
+  right: 0;
+  height: 1.8px;
+  width: 56px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #fff1f2 0%, #c084fc 35%, rgba(192, 132, 252, 0) 100%);
+  box-shadow: 0 0 9px rgba(192, 132, 252, 0.85);
+  opacity: 0;
+  animation: pg-comet-rtl 4.4s ease-in-out 2.1s infinite;
+}
+@keyframes pg-comet-ltr {
+  0% { transform: translate3d(-120px, -25px, 0) rotate(18deg); opacity: 0; }
+  15% { opacity: 1; }
+  48% { transform: translate3d(260px, 95px, 0) rotate(18deg); opacity: 0; }
+  100% { transform: translate3d(260px, 95px, 0) rotate(18deg); opacity: 0; }
+}
+@keyframes pg-comet-rtl {
+  0% { transform: translate3d(130px, -15px, 0) rotate(-20deg); opacity: 0; }
+  15% { opacity: 1; }
+  50% { transform: translate3d(-260px, 110px, 0) rotate(-20deg); opacity: 0; }
+  100% { transform: translate3d(-260px, 110px, 0) rotate(-20deg); opacity: 0; }
 }
 .pg-shell .pg-rn-orbit-svg {
   width: 100%;
