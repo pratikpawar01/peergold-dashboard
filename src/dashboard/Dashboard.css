@@ -1934,11 +1934,12 @@ body {
 .pg-shell .pg-ph-streak-lock-note {
   display: flex;
   align-items: flex-start;
-  gap: 6px;
-  font-size: 0.72rem;
+  gap: 5px;
+  font-size: 0.64rem;
   color: var(--text-muted);
+  opacity: 0.78;
   margin: 0;
-  line-height: 1.38;
+  line-height: 1.28;
 }
 
 /* ============================================================================

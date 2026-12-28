@@ -3586,7 +3586,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
                     </div>
                   )}
                   <p className="pg-ph-streak-lock-note">
-                    <Icon name="lock" size={14} /> Your commitment can only increase. Every increase adds an independent qualification group; already-qualified groups remain qualified.
+                    <Icon name="lock" size={11} /> Your commitment can only increase. Every increase adds an independent qualification group; already-qualified groups remain qualified.
                   </p>
                 </div>
               )}

@@ -371,8 +371,8 @@
 .pg-shell .pg-ph-streak-lock-note,
 .pg-shell .pg-ph-streak-message { min-width: 0; overflow-wrap: anywhere; }
 @media (max-width: 700px) {
-  .pg-shell .pg-ph-streak-lock-note,
-  .pg-shell .pg-ph-streak-message { font-size: 0.76rem; line-height: 1.45; }
+  .pg-shell .pg-ph-streak-lock-note { font-size: 0.62rem !important; line-height: 1.26 !important; }
+  .pg-shell .pg-ph-streak-message { font-size: 0.72rem; line-height: 1.38; }
 }
 
 /* ============================================================================
