@@ -3,6 +3,7 @@ import Dashboard from "./dashboard/Dashboard";
 const AdminPanel = React.lazy(() => import("./admin/AdminPanel"));
 import EmailOtpVerification from "./auth/EmailOtpVerification";
 import { LegalDocumentModal } from "./legal/LegalDocument";
+import PeerOrbitIcon from "./components/PeerOrbitIcon";
 import { API, readMemberSession, saveMemberSession, clearMemberSession } from "./lib/api";
 import "./App.royal-neon.css";
 import {
@@ -623,7 +624,7 @@ export default function App() {
                 <div className="auth-brand">
                   <div className="crown-wrap">
                     <div className="crown-aura" aria-hidden="true" />
-                    <div className="brand-mark"><Sparkles size={21} /></div>
+                    <PeerOrbitIcon size={44} />
                   </div>
                   <div className="brand-text-wrap">
                     <span className="brand-name">PEER<em>ORBIT</em></span>

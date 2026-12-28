@@ -10,6 +10,7 @@ import { apiRequest } from "../lib/api";
 import WalletConnectControl from "../auth/WalletConnectControl";
 import SupportCenter from "../support/SupportCenter";
 import { LegalDocumentPage } from "../legal/LegalDocument";
+import PeerOrbitIcon from "../components/PeerOrbitIcon";
 import { peergoldReadClient } from "../lib/walletKit";
 
 /* ============================================================================
@@ -2935,9 +2936,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
       {/* STICKY TOPBAR */}
       <header className="pg-topbar">
         <div className="pg-brand" onClick={() => changePage("Home")} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") changePage("Home"); }}>
-          <CrownBadge>
-            <span className="font-display" style={{ fontSize: "1.25rem", fontWeight: 800 }}>P</span>
-          </CrownBadge>
+          <PeerOrbitIcon size={40} />
           <span className="pg-brand-text">
             <b>PEER<span>ORBIT</span></b>
             <small>HELPING NETWORK</small>
