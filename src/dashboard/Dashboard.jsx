@@ -741,126 +741,162 @@ function TelegramFloatingBubble({ isConnected = false, onOpenTelegram, onDismiss
   const SIZE = 42;
   const EDGE_PAD = 10;
   const bubbleRef = useRef(null);
-  const posRef = useRef({ x: 20, y: 420 });
-  const dragRef = useRef({ active: false, pointerId: null, startX: 0, startY: 0, origX: 0, origY: 0, moved: false });
-  const [dragging, setDragging] = useState(false);
+  const posRef = useRef({ x: 0, y: 0 });
+  const openRef = useRef(onOpenTelegram);
+  openRef.current = onOpenTelegram;
 
-  const clampY = useCallback((y) => {
-    if (typeof window === "undefined") return y;
-    const minY = 72;
-    const maxY = Math.max(minY, window.innerHeight - SIZE - (window.innerWidth <= 900 ? 84 : 18));
-    return Math.min(maxY, Math.max(minY, y));
-  }, []);
+  useEffect(() => {
+    const el = bubbleRef.current;
+    if (!el || typeof window === "undefined") return undefined;
 
-  const snapToEdge = useCallback((x, y) => {
-    if (typeof window === "undefined") return { x, y };
-    const snapRight = (x + SIZE / 2) >= (window.innerWidth / 2);
-    const snappedX = snapRight ? Math.max(EDGE_PAD, window.innerWidth - SIZE - EDGE_PAD) : EDGE_PAD;
-    return { x: snappedX, y: clampY(y) };
-  }, [clampY]);
-
-  const applyTransform = useCallback((x, y) => {
-    posRef.current = { x, y };
-    if (bubbleRef.current) {
-      bubbleRef.current.style.transform = `translate3d(${Math.round(x)}px, ${Math.round(y)}px, 0)`;
-    }
-  }, []);
-
-  const [pos, setPos] = useState(() => {
-    if (typeof window === "undefined") return { x: 20, y: 420 };
-    const initial = {
-      x: Math.max(EDGE_PAD, window.innerWidth - SIZE - EDGE_PAD),
-      y: Math.max(72, window.innerHeight - SIZE - (window.innerWidth <= 900 ? 90 : 28))
+    const clampY = (y) => {
+      const minY = 64;
+      const bottomGap = window.innerWidth <= 900 ? 84 : 18;
+      const maxY = Math.max(minY, window.innerHeight - SIZE - bottomGap);
+      return Math.min(maxY, Math.max(minY, y));
     };
-    posRef.current = initial;
-    return initial;
-  });
 
-  useEffect(() => {
-    applyTransform(pos.x, pos.y);
-  }, [pos, applyTransform]);
+    const clampX = (x) => {
+      const maxX = Math.max(EDGE_PAD, window.innerWidth - SIZE - EDGE_PAD);
+      return Math.min(maxX, Math.max(EDGE_PAD, x));
+    };
 
-  useEffect(() => {
+    const snapToEdge = (x, y) => {
+      const snapRight = (x + SIZE / 2) >= (window.innerWidth / 2);
+      const snappedX = snapRight ? Math.max(EDGE_PAD, window.innerWidth - SIZE - EDGE_PAD) : EDGE_PAD;
+      return { x: snappedX, y: clampY(y) };
+    };
+
+    const renderPos = (x, y) => {
+      posRef.current = { x, y };
+      el.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+    };
+
+    // Place initially at bottom-right edge without animation
+    el.classList.add("is-dragging");
+    renderPos(
+      Math.max(EDGE_PAD, window.innerWidth - SIZE - EDGE_PAD),
+      clampY(window.innerHeight - SIZE - (window.innerWidth <= 900 ? 90 : 28))
+    );
+    window.requestAnimationFrame(() => el.classList.remove("is-dragging"));
+
+    const drag = { active: false, startX: 0, startY: 0, origX: 0, origY: 0, moved: false, raf: 0, nextX: 0, nextY: 0 };
+
+    const startDrag = (clientX, clientY, target) => {
+      if (target?.closest?.(".pg-tg-bubble-close")) return false;
+      drag.active = true;
+      drag.startX = clientX;
+      drag.startY = clientY;
+      drag.origX = posRef.current.x;
+      drag.origY = posRef.current.y;
+      drag.nextX = drag.origX;
+      drag.nextY = drag.origY;
+      drag.moved = false;
+      el.classList.add("is-dragging");
+      return true;
+    };
+
+    const moveDrag = (clientX, clientY) => {
+      if (!drag.active) return;
+      const dx = clientX - drag.startX;
+      const dy = clientY - drag.startY;
+      if (!drag.moved && Math.hypot(dx, dy) >= 4) {
+        drag.moved = true;
+      }
+      if (!drag.moved) return;
+      drag.nextX = clampX(drag.origX + dx);
+      drag.nextY = clampY(drag.origY + dy);
+      if (!drag.raf) {
+        drag.raf = window.requestAnimationFrame(() => {
+          drag.raf = 0;
+          renderPos(drag.nextX, drag.nextY);
+        });
+      }
+    };
+
+    const endDrag = () => {
+      if (!drag.active) return;
+      drag.active = false;
+      if (drag.raf) {
+        window.cancelAnimationFrame(drag.raf);
+        drag.raf = 0;
+        renderPos(drag.nextX, drag.nextY);
+      }
+      el.classList.remove("is-dragging");
+      if (drag.moved) {
+        const snapped = snapToEdge(posRef.current.x, posRef.current.y);
+        renderPos(snapped.x, snapped.y);
+      } else {
+        openRef.current?.();
+      }
+    };
+
+    const onTouchStart = (e) => {
+      if (e.touches.length !== 1) return;
+      const t = e.touches[0];
+      if (!startDrag(t.clientX, t.clientY, e.target)) return;
+    };
+    const onTouchMove = (e) => {
+      if (!drag.active || e.touches.length !== 1) return;
+      e.preventDefault();
+      const t = e.touches[0];
+      moveDrag(t.clientX, t.clientY);
+    };
+    const onTouchEnd = (e) => {
+      if (!drag.active) return;
+      e.preventDefault();
+      endDrag();
+    };
+
+    const onMouseDown = (e) => {
+      if (e.button !== 0) return;
+      if (!startDrag(e.clientX, e.clientY, e.target)) return;
+      e.preventDefault();
+      window.addEventListener("mousemove", onMouseMove);
+      window.addEventListener("mouseup", onMouseUp);
+    };
+    const onMouseMove = (e) => {
+      moveDrag(e.clientX, e.clientY);
+    };
+    const onMouseUp = () => {
+      window.removeEventListener("mousemove", onMouseMove);
+      window.removeEventListener("mouseup", onMouseUp);
+      endDrag();
+    };
+
     const onResize = () => {
       const snapped = snapToEdge(posRef.current.x, posRef.current.y);
-      setPos(snapped);
+      renderPos(snapped.x, snapped.y);
     };
+
+    el.addEventListener("touchstart", onTouchStart, { passive: true });
+    el.addEventListener("touchmove", onTouchMove, { passive: false });
+    el.addEventListener("touchend", onTouchEnd, { passive: false });
+    el.addEventListener("touchcancel", endDrag, { passive: true });
+    el.addEventListener("mousedown", onMouseDown);
     window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, [snapToEdge]);
 
-  const onPointerDown = (event) => {
-    if (event.target?.closest?.(".pg-tg-bubble-close")) return;
-    if (event.button !== undefined && event.button !== 0) return;
-    dragRef.current = {
-      active: true,
-      pointerId: event.pointerId,
-      startX: event.clientX,
-      startY: event.clientY,
-      origX: posRef.current.x,
-      origY: posRef.current.y,
-      moved: false
+    return () => {
+      if (drag.raf) window.cancelAnimationFrame(drag.raf);
+      el.removeEventListener("touchstart", onTouchStart);
+      el.removeEventListener("touchmove", onTouchMove);
+      el.removeEventListener("touchend", onTouchEnd);
+      el.removeEventListener("touchcancel", endDrag);
+      el.removeEventListener("mousedown", onMouseDown);
+      window.removeEventListener("mousemove", onMouseMove);
+      window.removeEventListener("mouseup", onMouseUp);
+      window.removeEventListener("resize", onResize);
     };
-    try {
-      event.currentTarget.setPointerCapture(event.pointerId);
-    } catch { /* ignore */ }
-  };
-
-  const onPointerMove = (event) => {
-    const d = dragRef.current;
-    if (!d.active || d.pointerId !== event.pointerId) return;
-    const dx = event.clientX - d.startX;
-    const dy = event.clientY - d.startY;
-    if (!d.moved && Math.hypot(dx, dy) >= 5) {
-      d.moved = true;
-      setDragging(true);
-    }
-    if (d.moved) {
-      const maxX = Math.max(EDGE_PAD, window.innerWidth - SIZE - EDGE_PAD);
-      const nextX = Math.min(maxX, Math.max(EDGE_PAD, d.origX + dx));
-      const nextY = clampY(d.origY + dy);
-      applyTransform(nextX, nextY);
-    }
-  };
-
-  const onPointerUp = (event) => {
-    const d = dragRef.current;
-    if (!d.active || d.pointerId !== event.pointerId) return;
-    const wasMoved = d.moved;
-    dragRef.current.active = false;
-    setDragging(false);
-    try {
-      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-        event.currentTarget.releasePointerCapture(event.pointerId);
-      }
-    } catch { /* ignore */ }
-    if (wasMoved) {
-      const snapped = snapToEdge(posRef.current.x, posRef.current.y);
-      setPos(snapped);
-    } else {
-      onOpenTelegram?.();
-    }
-  };
-
-  const onPointerCancel = () => {
-    dragRef.current.active = false;
-    setDragging(false);
-    setPos(snapToEdge(posRef.current.x, posRef.current.y));
-  };
+  }, []);
 
   return (
     <div
       ref={bubbleRef}
-      className={`pg-tg-floating-bubble ${dragging ? "is-dragging" : ""} ${isConnected ? "is-connected" : "is-unlinked"}`}
-      style={{ transform: `translate3d(${Math.round(pos.x)}px, ${Math.round(pos.y)}px, 0)` }}
-      onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={onPointerUp}
-      onPointerCancel={onPointerCancel}
+      className={`pg-tg-floating-bubble ${isConnected ? "is-connected" : "is-unlinked"}`}
       role="button"
       tabIndex={0}
       aria-label={isConnected ? "Telegram Bot connected — open Telegram settings in Profile" : "Connect PeerOrbit Telegram Bot in Profile"}
-      title={isConnected ? "Telegram Bot Connected (Drag to left or right edge)" : "Connect Telegram Bot (Drag to left or right edge)"}
+      title={isConnected ? "Telegram Bot Connected (Drag anywhere; snaps to left or right edge)" : "Connect Telegram Bot (Drag anywhere; snaps to left or right edge)"}
       onKeyDown={(e) => {
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
@@ -879,7 +915,8 @@ function TelegramFloatingBubble({ isConnected = false, onOpenTelegram, onDismiss
         className="pg-tg-bubble-close"
         aria-label="Hide Telegram bubble"
         title="Close"
-        onPointerDown={(e) => e.stopPropagation()}
+        onTouchStart={(e) => e.stopPropagation()}
+        onMouseDown={(e) => e.stopPropagation()}
         onClick={(e) => {
           e.stopPropagation();
           onDismiss?.();
