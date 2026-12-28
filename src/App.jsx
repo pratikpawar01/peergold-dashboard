@@ -593,28 +593,6 @@ export default function App() {
       data-bevel="on"
     >
       <section className="form-panel">
-        <div style={{ display: "flex", justifyContent: "flex-start", marginBottom: 10 }}>
-          <button
-            type="button"
-            className="pg-guest-back-btn"
-            onClick={() => setShowAuthScreen(false)}
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 6,
-              padding: "7px 14px",
-              borderRadius: 999,
-              border: "1px solid rgba(114, 91, 255, 0.4)",
-              background: "rgba(16, 13, 42, 0.85)",
-              color: "#e2e8f0",
-              fontSize: "0.78rem",
-              fontWeight: 700,
-              cursor: "pointer"
-            }}
-          >
-            ← Back to App Preview
-          </button>
-        </div>
         <div className="form-card bl-section" data-halo="imperial-dual">
           <div className="bl-inner form-inner">
             <div className="bevel-line" aria-hidden="true" />
@@ -623,10 +601,7 @@ export default function App() {
             {!otpChallenge && (
               <>
                 <div className="auth-brand">
-                  <div className="crown-wrap">
-                    <div className="crown-aura" aria-hidden="true" />
-                    <PeerOrbitIcon size={44} />
-                  </div>
+                  <PeerOrbitIcon size={44} />
                   <div className="brand-text-wrap">
                     <PeerOrbitWordmark height={30} />
                   </div>

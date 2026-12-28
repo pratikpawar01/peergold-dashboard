@@ -328,19 +328,14 @@ async function sendOtpEmail(to, code, purpose, testAlias = false) {
 
         <!-- Header with PEERORBIT Logo -->
         <tr>
-          <td style="padding:30px 28px 24px;text-align:center;background:radial-gradient(circle at 50% 0%,rgba(114,91,255,0.28),transparent 70%),linear-gradient(180deg,#141036 0%,#0b0920 100%);border-bottom:1px solid rgba(114,91,255,0.25);">
+          <td style="padding:28px 28px 22px;text-align:center;background:radial-gradient(circle at 50% 0%,rgba(114,91,255,0.28),transparent 70%),linear-gradient(180deg,#141036 0%,#0b0920 100%);border-bottom:1px solid rgba(114,91,255,0.25);">
             <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:0 auto;">
               <tr>
-                <td style="width:46px;height:46px;border-radius:14px;background:linear-gradient(135deg,#725bff 0%,#3b1554 55%,#d95c00 100%);border:1.5px solid #ffba2b;text-align:center;vertical-align:middle;font-family:Georgia,serif;font-size:22px;font-weight:800;color:#ffffff;box-shadow:0 0 18px rgba(255,186,43,0.35);">
-                  P
+                <td style="vertical-align:middle;">
+                  <img src="cid:peerorbit-icon@peerorbit.org" width="44" height="44" alt="PeerOrbit" style="display:block;width:44px;height:44px;border:0;border-radius:11px;" />
                 </td>
-                <td style="padding-left:12px;text-align:left;vertical-align:middle;">
-                  <div style="font-size:21px;font-weight:800;letter-spacing:2px;line-height:1.1;color:#ffffff;">
-                    PEER<span style="color:#ffba2b;">ORBIT</span>
-                  </div>
-                  <div style="margin-top:3px;font-size:10px;font-weight:700;letter-spacing:2.4px;color:#9ea8d6;">
-                    ROYAL NEON · WEB3 ACCESS
-                  </div>
+                <td style="padding-left:12px;vertical-align:middle;">
+                  <img src="cid:peerorbit-wordmark@peerorbit.org" width="120" height="34" alt="PeerOrbit" style="display:block;width:120px;height:34px;border:0;" />
                 </td>
               </tr>
             </table>
@@ -411,12 +406,14 @@ async function sendOtpEmail(to, code, purpose, testAlias = false) {
   </html>
   `;
 
+  const { getEmailBrandAttachments } = require("../services/emailBrandAssets");
   await transporter.sendMail({
     from,
     to: recipient,
     subject,
-    text: `${subject}\n\n${label}: ${code}\nThis code expires in ${OTP_TTL_MINUTES} minutes.\nNever share this code with anyone.`,
-    html
+    text: `${subject}\n\n${label}: ${code}\nThis code expires in ${OTP_TTL_MINUTES} minutes.\nNever share this code with anyone.\nNeed help? support@peerorbit.org`,
+    html,
+    attachments: getEmailBrandAttachments()
   });
 }
 
