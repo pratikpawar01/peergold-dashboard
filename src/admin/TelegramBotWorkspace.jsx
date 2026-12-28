@@ -129,7 +129,7 @@ export default function TelegramBotWorkspace() {
   };
 
   const bcPreviewImg=bcImageData||(/^https:\/\/\S+/i.test(bcImageUrl.trim())?bcImageUrl.trim():'');
-  const bcKindLabel=bcKind==='BANNER'?'🎉 PEERORBIT BANNER':bcKind==='OFFER'?'🔥 PEERORBIT SPECIAL OFFER':'📢 PEERORBIT OFFICIAL NOTICE';
+  const bcKindLabel=bcKind==='BANNER'?'🎉 PEERORBIT DAILY':bcKind==='OFFER'?'🔥 PEERORBIT SPECIAL OFFER':'📢 PEERORBIT OFFICIAL NOTICE';
   const pagedAccounts=usePagination(accounts,ADMIN_PAGE_SIZE,search);
   const pagedBroadcasts=usePagination(broadcasts,ADMIN_PAGE_SIZE,broadcasts.length);
   const pagedLogs=usePagination(logs,ADMIN_PAGE_SIZE,logs.length);
@@ -169,13 +169,13 @@ export default function TelegramBotWorkspace() {
     <div className="pg-tg-panel pg-tg-broadcast-panel">
       <div className="pg-tg-panel-head">
         <div>
-          <h3>Broadcast Banners, Offers &amp; Notices</h3>
+          <h3>Broadcast PeerOrbit Daily, Offers &amp; Notices</h3>
           <p>Send official company images, offers, and system notices directly to users inside Telegram (auto-deduplicated per chat).</p>
         </div>
         <div className="pg-tg-kind-tabs" role="tablist" aria-label="Broadcast type">
           {['BANNER','OFFER','NOTICE'].map(k=>(
             <button key={k} type="button" className={bcKind===k?'is-active':'secondary'} onClick={()=>setBcKind(k)} disabled={bcSending}>
-              {k==='BANNER'?'Banner':k==='OFFER'?'Offer':'Notice'}
+              {k==='BANNER'?'PeerOrbit Daily':k==='OFFER'?'Offer':'Notice'}
             </button>
           ))}
         </div>
@@ -237,7 +237,7 @@ export default function TelegramBotWorkspace() {
 
           <div className="pg-tg-controls">
             <button type="button" onClick={sendBroadcast} disabled={bcSending||busy||!status?.configured}>
-              {bcSending?'Sending broadcast…':`Send ${bcKind==='BANNER'?'Banner':bcKind==='OFFER'?'Offer':'Notice'} Now`}
+              {bcSending?'Sending broadcast…':`Send ${bcKind==='BANNER'?'PeerOrbit Daily':bcKind==='OFFER'?'Offer':'Notice'} Now`}
             </button>
           </div>
         </div>

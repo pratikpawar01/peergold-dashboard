@@ -140,11 +140,29 @@ AFTER UPDATE OF payment_sent_at ON ph_requests
 FOR EACH ROW EXECUTE FUNCTION peergold_telegram_ph_completed();
 
 CREATE OR REPLACE FUNCTION peergold_telegram_gh_received() RETURNS trigger AS $$
+DECLARE
+  v_gh_type TEXT := COALESCE(NEW.gh_type, 'PH_USER');
+  v_total_parts INTEGER := CASE
+    WHEN COALESCE(NEW.gh_type, 'PH_USER') = 'WORKING_INCOME' THEN COALESCE(NULLIF((NEW.metadata->>'splitTotal')::int, 0), 2)
+    ELSE COALESCE(NULLIF((NEW.metadata->>'splitTotal')::int, 0), 3)
+  END;
+  v_part_number INTEGER := CASE
+    WHEN COALESCE(NEW.gh_type, 'PH_USER') = 'WORKING_INCOME' THEN COALESCE(NULLIF((NEW.metadata->>'splitPart')::int, 0), 1)
+    ELSE COALESCE(NULLIF(NEW.source_installment, 0), NULLIF((NEW.metadata->>'splitPart')::int, 0), 1)
+  END;
+  v_master_gh_id TEXT := COALESCE(NULLIF(NEW.metadata->>'masterGhId', ''), NULLIF(NEW.metadata->>'memberRequestId', ''), NEW.id);
 BEGIN
   IF OLD.status <> 'COMPLETED' AND NEW.status = 'COMPLETED' THEN
     PERFORM peergold_enqueue_telegram_notification(
       NEW.member_id, 'gh-received:'||NEW.id, 'GH_RECEIVED',
-      jsonb_build_object('ghId',NEW.id,'amount',NEW.requested_amount)
+      jsonb_build_object(
+        'ghId', NEW.id,
+        'masterGhId', v_master_gh_id,
+        'amount', NEW.requested_amount,
+        'ghType', v_gh_type,
+        'partNumber', v_part_number,
+        'totalParts', v_total_parts
+      )
     );
   END IF;
   RETURN NEW;

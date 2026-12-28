@@ -1457,6 +1457,7 @@ router.get('/activity', async (req, res, next) => {
       pinWalletSummary = await db.query(`SELECT
         (SELECT COALESCE(SUM(quantity),0)::int FROM pin_purchase_orders WHERE member_id=$1::uuid AND status IN ('COMPLETED','SUCCESS','PRACTICE_CREATED')) AS purchased,
         (SELECT COALESCE(SUM(quantity),0)::int FROM pin_transfer_batches WHERE sender_member_id=$1::uuid AND status='SUCCESS' AND COALESCE(metadata->>'source','')<>'ADMIN_SYSTEM_PIN') AS transferred,
+        (SELECT COALESCE(SUM(quantity),0)::int FROM pin_transfer_batches WHERE receiver_member_id=$1::uuid AND status='SUCCESS') AS received,
         (SELECT COUNT(*)::int FROM pin_purchases WHERE member_id=$1::uuid AND status='AVAILABLE') AS available,
         (SELECT COUNT(*)::int FROM pin_purchases WHERE member_id=$1::uuid AND status IN ('CONSUMED','BURNED')) AS used_burned`,[memberId]);
     } finally {
@@ -1731,7 +1732,7 @@ router.get('/activity', async (req, res, next) => {
       purchaseHistory:purchaseHistory.rows,
       pinUseHistory:pinUseHistory.rows,
       phHistory:phHistory.rows,
-      pinWalletSummary:pinWalletSummary.rows[0]||{available:0,purchased:0,transferred:0,used_burned:0},
+      pinWalletSummary:pinWalletSummary.rows[0]||{available:0,purchased:0,transferred:0,received:0,used_burned:0},
       historyPagination:{page:historyPage,pageSize:historyPageSize,sort:historySort.toLowerCase(),purchaseHasMore:purchaseHistory.rows.length===historyPageSize,transferHasMore:pinTransfers.rows.length===historyPageSize,pinUseHasMore:pinUseHistory.rows.length===historyPageSize,phHasMore:phHistory.rows.length===historyPageSize},
       phRequestsToday:counts.rows[0].today,
       pinPrice:platformSettings.pinPrice,

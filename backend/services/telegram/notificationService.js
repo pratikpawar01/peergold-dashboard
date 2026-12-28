@@ -86,7 +86,7 @@ async function sendPhoto(chatId, photo, caption = '', options = {}) {
 function buildBroadcastText({ kind = 'NOTICE', title = '', message = '' } = {}) {
   const normalizedKind = String(kind || 'NOTICE').toUpperCase();
   const badges = {
-    BANNER: '🎉 <b>PEERORBIT BANNER</b>',
+    BANNER: '🎉 <b>PEERORBIT DAILY</b>',
     OFFER: '🔥 <b>PEERORBIT SPECIAL OFFER</b>',
     NOTICE: '📢 <b>PEERORBIT OFFICIAL NOTICE</b>'
   };
@@ -102,6 +102,13 @@ function buildNotificationText(eventType, member, payload = {}) {
   const amount = Number(payload.amount || 0);
   const amountText = amount ? `${amount.toFixed(2)} USDT` : '';
   const hourNumber = Math.max(1, Number(payload.hourNumber || 1));
+  const ghType = String(payload.ghType || '').toUpperCase();
+  const totalParts = Number(payload.totalParts || (ghType === 'WORKING_INCOME' ? 2 : 3));
+  const partNumber = Number(payload.partNumber || 0);
+  const isWorkingGh = ghType === 'WORKING_INCOME';
+  const ghReceivedText = partNumber > 0 && totalParts > 1
+    ? `💰 <b>${isWorkingGh ? 'Working GH' : 'GH'} payment ${partNumber}/${totalParts} received${partNumber >= totalParts ? ' (Completed)' : ''}</b>\nYou have received <b>${amountText || '10.00 USDT'}</b> (Part <b>${partNumber}/${totalParts}</b> of your ${isWorkingGh ? 'Working Income GH' : 'GH payout'}).\nGH reference: <code>${escapeHtml(payload.masterGhId || payload.ghId || '')}</code>`
+    : `💰 <b>GH successfully received</b>\nYour GH${amountText ? ` of <b>${amountText}</b>` : ''} receipt has been confirmed.\nGH reference: <code>${escapeHtml(payload.ghId || '')}</code>`;
   const messages = {
     STREAK_CYCLE_STARTED: `🌅 <b>New PH streak cycle started</b>\nYour current streak: <b>${streak} day${streak === 1 ? '' : 's'}</b>.\nPlease complete your PH commitment within today's cycle.`,
     STREAK_UPDATED: `🔥 <b>Streak successfully updated!</b>\nYour current streak is now <b>${streak} day${streak === 1 ? '' : 's'}</b>.`,
@@ -110,7 +117,7 @@ function buildNotificationText(eventType, member, payload = {}) {
     PH_LINKS_ASSIGNED: `🔗 <b>PH links assigned</b>\nYour PH payment links have been fully assigned${amountText ? ` for <b>${amountText}</b>` : ''}.\nPH reference: <code>${escapeHtml(payload.phId || '')}</code>`,
     PH_COMPLETED: `✅ <b>PH payment completed</b>\nYour PH payment${amountText ? ` of <b>${amountText}</b>` : ''} has been verified.\nPH reference: <code>${escapeHtml(payload.phId || '')}</code>`,
     GH_ASSIGNED: `🎯 <b>GH assigned</b>\nYour GH${amountText ? ` of <b>${amountText}</b>` : ''} has been fully assigned.\nGH reference: <code>${escapeHtml(payload.ghId || '')}</code>`,
-    GH_RECEIVED: `💰 <b>GH successfully received</b>\nYour GH${amountText ? ` of <b>${amountText}</b>` : ''} receipt has been confirmed.\nGH reference: <code>${escapeHtml(payload.ghId || '')}</code>`,
+    GH_RECEIVED: ghReceivedText,
     STREAK_GRACE_STARTED: `🟠 <b>PH grace period started</b>\nYour additional 24-hour PH completion window has started.\nCurrent streak: <b>${streak} day${streak === 1 ? '' : 's'}</b>.`,
     PH_REMINDER: `⏰ <b>PH deadline approaching</b>\nYour PH is still pending. Complete it before today's cycle ends.\nCurrent streak: <b>${streak} day${streak === 1 ? '' : 's'}</b>.`,
     PH_GRACE_REMINDER: `🚨 <b>PH grace period reminder</b>\nYour PH is still pending. Complete it before the grace period expires.\nCurrent streak: <b>${streak} day${streak === 1 ? '' : 's'}</b>.`

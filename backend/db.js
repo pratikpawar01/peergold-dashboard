@@ -866,6 +866,43 @@ ADD COLUMN IF NOT EXISTS payment_sent_at TIMESTAMPTZ;
       CREATE INDEX IF NOT EXISTS help_links_gh_status_idx ON help_links(gh_id, status);
       CREATE INDEX IF NOT EXISTS pin_wallet_ledger_member_pin_latest_idx ON pin_wallet_ledger(member_id, pin_id, created_at DESC, id DESC);
       CREATE INDEX IF NOT EXISTS pin_wallet_ledger_pin_event_ref_idx ON pin_wallet_ledger(pin_id, event_type, reference_id);
+
+      -- Ensure GH_RECEIVED Telegram trigger includes split installment metadata (1/3..3/3 for normal GH, 1/2..2/2 for working GH).
+      DO $tg$
+      BEGIN
+        IF EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'peergold_enqueue_telegram_notification') THEN
+          CREATE OR REPLACE FUNCTION peergold_telegram_gh_received() RETURNS trigger AS $fn$
+          DECLARE
+            v_gh_type TEXT := COALESCE(NEW.gh_type, 'PH_USER');
+            v_total_parts INTEGER := CASE
+              WHEN COALESCE(NEW.gh_type, 'PH_USER') = 'WORKING_INCOME' THEN COALESCE(NULLIF((NEW.metadata->>'splitTotal')::int, 0), 2)
+              ELSE COALESCE(NULLIF((NEW.metadata->>'splitTotal')::int, 0), 3)
+            END;
+            v_part_number INTEGER := CASE
+              WHEN COALESCE(NEW.gh_type, 'PH_USER') = 'WORKING_INCOME' THEN COALESCE(NULLIF((NEW.metadata->>'splitPart')::int, 0), 1)
+              ELSE COALESCE(NULLIF(NEW.source_installment, 0), NULLIF((NEW.metadata->>'splitPart')::int, 0), 1)
+            END;
+            v_master_gh_id TEXT := COALESCE(NULLIF(NEW.metadata->>'masterGhId', ''), NULLIF(NEW.metadata->>'memberRequestId', ''), NEW.id);
+          BEGIN
+            IF OLD.status <> 'COMPLETED' AND NEW.status = 'COMPLETED' THEN
+              PERFORM peergold_enqueue_telegram_notification(
+                NEW.member_id, 'gh-received:'||NEW.id, 'GH_RECEIVED',
+                jsonb_build_object(
+                  'ghId', NEW.id,
+                  'masterGhId', v_master_gh_id,
+                  'amount', NEW.requested_amount,
+                  'ghType', v_gh_type,
+                  'partNumber', v_part_number,
+                  'totalParts', v_total_parts
+                )
+              );
+            END IF;
+            RETURN NEW;
+          END;
+          $fn$ LANGUAGE plpgsql;
+        END IF;
+      END
+      $tg$;
 `;
 
 // Schema changes are deployment operations, never part of an HTTP request.

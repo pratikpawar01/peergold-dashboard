@@ -738,37 +738,56 @@ function TelegramConnectCard({
 }
 
 function TelegramFloatingBubble({ isConnected = false, onOpenTelegram, onDismiss }) {
+  const SIZE = 42;
+  const EDGE_PAD = 10;
   const bubbleRef = useRef(null);
+  const posRef = useRef({ x: 20, y: 420 });
   const dragRef = useRef({ active: false, pointerId: null, startX: 0, startY: 0, origX: 0, origY: 0, moved: false });
   const [dragging, setDragging] = useState(false);
-  const [pos, setPos] = useState(() => {
-    if (typeof window === "undefined") return { x: 20, y: 500 };
-    const size = 56;
-    const margin = 16;
-    const bottomOffset = window.innerWidth <= 900 ? 92 : 28;
-    return {
-      x: Math.max(margin, window.innerWidth - size - margin),
-      y: Math.max(76, window.innerHeight - size - bottomOffset)
-    };
-  });
 
-  const clampPos = useCallback((x, y) => {
-    if (typeof window === "undefined") return { x, y };
-    const size = 56;
-    const pad = 10;
-    const maxX = Math.max(pad, window.innerWidth - size - pad);
-    const maxY = Math.max(pad, window.innerHeight - size - pad);
-    return {
-      x: Math.min(maxX, Math.max(pad, x)),
-      y: Math.min(maxY, Math.max(pad, y))
-    };
+  const clampY = useCallback((y) => {
+    if (typeof window === "undefined") return y;
+    const minY = 72;
+    const maxY = Math.max(minY, window.innerHeight - SIZE - (window.innerWidth <= 900 ? 84 : 18));
+    return Math.min(maxY, Math.max(minY, y));
   }, []);
 
+  const snapToEdge = useCallback((x, y) => {
+    if (typeof window === "undefined") return { x, y };
+    const snapRight = (x + SIZE / 2) >= (window.innerWidth / 2);
+    const snappedX = snapRight ? Math.max(EDGE_PAD, window.innerWidth - SIZE - EDGE_PAD) : EDGE_PAD;
+    return { x: snappedX, y: clampY(y) };
+  }, [clampY]);
+
+  const applyTransform = useCallback((x, y) => {
+    posRef.current = { x, y };
+    if (bubbleRef.current) {
+      bubbleRef.current.style.transform = `translate3d(${Math.round(x)}px, ${Math.round(y)}px, 0)`;
+    }
+  }, []);
+
+  const [pos, setPos] = useState(() => {
+    if (typeof window === "undefined") return { x: 20, y: 420 };
+    const initial = {
+      x: Math.max(EDGE_PAD, window.innerWidth - SIZE - EDGE_PAD),
+      y: Math.max(72, window.innerHeight - SIZE - (window.innerWidth <= 900 ? 90 : 28))
+    };
+    posRef.current = initial;
+    return initial;
+  });
+
   useEffect(() => {
-    const onResize = () => setPos((prev) => clampPos(prev.x, prev.y));
+    applyTransform(pos.x, pos.y);
+  }, [pos, applyTransform]);
+
+  useEffect(() => {
+    const onResize = () => {
+      const snapped = snapToEdge(posRef.current.x, posRef.current.y);
+      setPos(snapped);
+    };
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
-  }, [clampPos]);
+  }, [snapToEdge]);
 
   const onPointerDown = (event) => {
     if (event.target?.closest?.(".pg-tg-bubble-close")) return;
@@ -778,8 +797,8 @@ function TelegramFloatingBubble({ isConnected = false, onOpenTelegram, onDismiss
       pointerId: event.pointerId,
       startX: event.clientX,
       startY: event.clientY,
-      origX: pos.x,
-      origY: pos.y,
+      origX: posRef.current.x,
+      origY: posRef.current.y,
       moved: false
     };
     try {
@@ -792,12 +811,15 @@ function TelegramFloatingBubble({ isConnected = false, onOpenTelegram, onDismiss
     if (!d.active || d.pointerId !== event.pointerId) return;
     const dx = event.clientX - d.startX;
     const dy = event.clientY - d.startY;
-    if (!d.moved && Math.hypot(dx, dy) >= 6) {
+    if (!d.moved && Math.hypot(dx, dy) >= 5) {
       d.moved = true;
       setDragging(true);
     }
     if (d.moved) {
-      setPos(clampPos(d.origX + dx, d.origY + dy));
+      const maxX = Math.max(EDGE_PAD, window.innerWidth - SIZE - EDGE_PAD);
+      const nextX = Math.min(maxX, Math.max(EDGE_PAD, d.origX + dx));
+      const nextY = clampY(d.origY + dy);
+      applyTransform(nextX, nextY);
     }
   };
 
@@ -812,7 +834,10 @@ function TelegramFloatingBubble({ isConnected = false, onOpenTelegram, onDismiss
         event.currentTarget.releasePointerCapture(event.pointerId);
       }
     } catch { /* ignore */ }
-    if (!wasMoved) {
+    if (wasMoved) {
+      const snapped = snapToEdge(posRef.current.x, posRef.current.y);
+      setPos(snapped);
+    } else {
       onOpenTelegram?.();
     }
   };
@@ -820,13 +845,14 @@ function TelegramFloatingBubble({ isConnected = false, onOpenTelegram, onDismiss
   const onPointerCancel = () => {
     dragRef.current.active = false;
     setDragging(false);
+    setPos(snapToEdge(posRef.current.x, posRef.current.y));
   };
 
   return (
     <div
       ref={bubbleRef}
       className={`pg-tg-floating-bubble ${dragging ? "is-dragging" : ""} ${isConnected ? "is-connected" : "is-unlinked"}`}
-      style={{ left: `${pos.x}px`, top: `${pos.y}px` }}
+      style={{ transform: `translate3d(${Math.round(pos.x)}px, ${Math.round(pos.y)}px, 0)` }}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
@@ -834,7 +860,7 @@ function TelegramFloatingBubble({ isConnected = false, onOpenTelegram, onDismiss
       role="button"
       tabIndex={0}
       aria-label={isConnected ? "Telegram Bot connected — open Telegram settings in Profile" : "Connect PeerOrbit Telegram Bot in Profile"}
-      title={isConnected ? "Telegram Bot Connected (Drag to move)" : "Connect Telegram Bot (Drag to move)"}
+      title={isConnected ? "Telegram Bot Connected (Drag to left or right edge)" : "Connect Telegram Bot (Drag to left or right edge)"}
       onKeyDown={(e) => {
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
@@ -843,7 +869,7 @@ function TelegramFloatingBubble({ isConnected = false, onOpenTelegram, onDismiss
       }}
     >
       <span className="pg-tg-bubble-icon" aria-hidden="true">
-        <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
           <path d="M21.4 4.6 18.2 19.6c-.24 1.07-.87 1.33-1.76.83l-4.86-3.58-2.34 2.26c-.26.26-.48.48-.98.48l.35-4.96 9.02-8.15c.39-.35-.08-.54-.6-.2L5.88 13.3 1.08 11.8c-1.04-.33-1.06-1.04.22-1.54L20.04 3.04c.87-.32 1.63.2 1.36 1.56Z" fill="currentColor" />
         </svg>
       </span>
@@ -1074,7 +1100,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
   const [purchaseHistory, setPurchaseHistory] = useState([]);
   const [pinUseHistory, setPinUseHistory] = useState([]);
   const [phHistoryRows, setPhHistoryRows] = useState([]);
-  const [pinWalletSummary, setPinWalletSummary] = useState({ available: 0, purchased: 0, transferred: 0, used_burned: 0 });
+  const [pinWalletSummary, setPinWalletSummary] = useState({ available: 0, purchased: 0, transferred: 0, received: 0, used_burned: 0 });
   const [copiedWalletAddress, setCopiedWalletAddress] = useState("");
   const [pinWalletHistoryPage, setPinWalletHistoryPage] = useState(1);
   const [pinWalletHistoryHasMore, setPinWalletHistoryHasMore] = useState(false);
@@ -1735,7 +1761,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
       setPinWalletHistoryPage(historyPage);
       const hp = data.historyPagination || {};
       setPinWalletHistoryHasMore(Boolean(hp.purchaseHasMore || hp.transferHasMore || hp.pinUseHasMore || hp.phHasMore));
-      setPinWalletSummary(data.pinWalletSummary || { available: Number(data.availablePinCount || 0), purchased: 0, transferred: 0, used_burned: 0 });
+      setPinWalletSummary(data.pinWalletSummary || { available: Number(data.availablePinCount || 0), purchased: 0, transferred: 0, received: 0, used_burned: 0 });
       setPhLinks(Array.isArray(data.matchedLinks) ? data.matchedLinks : []);
       setPhRequests((data.phRequests || []).filter((row) => row.status !== "Not Requested").map((row) => ({
         id: row.id,
@@ -3251,7 +3277,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
             <div>
               <p className="pg-eyebrow">MEMBER AREA</p>
               <h1>{page}</h1>
-              <p className="pg-subheading">Manage your PEERORBIT account.</p>
+              {page !== "Profile" && <p className="pg-subheading">Manage your PEERORBIT account.</p>}
             </div>
           </div>
         )}
@@ -5771,17 +5797,16 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
                       <p className="pg-eyebrow">LEVEL {teamReportLevel} REPORT</p>
                       <h3 id="pg-team-report-title" className="pg-rn-h2">Level {teamReportLevel} — Member Report</h3>
                       <p className="pg-subheading">
-                        {selectedTeamReportLevel.memberCount} members · {money(selectedTeamReportLevel.totalPH || 0)} total PH · {money(selectedTeamReportLevel.levelIncome || 0)} level income
+                        {selectedTeamReportLevel.memberCount} members · {selectedTeamReportLevel.totalPHQty || 0} PH qty · {money(selectedTeamReportLevel.levelIncome || 0)} level income
                       </p>
                     </div>
                     <button type="button" className="btn-outline btn-sm" onClick={() => setTeamReportLevel(null)} aria-label="Close member report">
                       <Icon name="close" size={16} /> Close
                     </button>
                   </header>
-                  <div className="pg-rn-grid-4">
+                  <div className="pg-rn-grid-3">
                     <div className="inset-panel"><p className="pg-eyebrow">Total Members</p><div className="mono" style={{ fontWeight: 800 }}>{selectedTeamReportLevel.memberCount}</div></div>
                     <div className="inset-panel"><p className="pg-eyebrow">PH Quantity</p><div className="mono" style={{ fontWeight: 800 }}>{selectedTeamReportLevel.totalPHQty || 0}</div></div>
-                    <div className="inset-panel"><p className="pg-eyebrow">Total PH (USDT)</p><div className="mono" style={{ fontWeight: 800, color: "#FFBA2B" }}>{money(selectedTeamReportLevel.totalPH || 0)}</div></div>
                     <div className="inset-panel"><p className="pg-eyebrow">Level Income</p><div className="mono" style={{ fontWeight: 800, color: "#34D399" }}>{money(selectedTeamReportLevel.levelIncome || 0)}</div></div>
                   </div>
                   <input
@@ -6656,15 +6681,17 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
                     <p className="pg-eyebrow">{k}</p>
                     <div className="mono" style={{ fontSize: "0.84rem", wordBreak: "break-all" }}>{v}</div>
                   </div>
-                  <button
-                    type="button"
-                    className="btn-outline btn-sm"
-                    aria-label={`Copy ${k}`}
-                    onClick={() => copyGeneric(v, `${k} copied!`)}
-                    disabled={!v || v === "—" || v === "Not verified"}
-                  >
-                    <Icon name="copy" size={13} />
-                  </button>
+                  {k !== "Joined since" && (
+                    <button
+                      type="button"
+                      className="btn-outline btn-sm"
+                      aria-label={`Copy ${k}`}
+                      onClick={() => copyGeneric(v, `${k} copied!`)}
+                      disabled={!v || v === "—" || v === "Not verified"}
+                    >
+                      <Icon name="copy" size={13} />
+                    </button>
+                  )}
                 </div>
               ))}
             </div>
@@ -6714,6 +6741,11 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
                 <p className="pg-eyebrow">Transferred PINs</p>
                 <div className="mono" style={{ fontSize: "1.35rem", fontWeight: 800 }}>{Number(pinWalletSummary.transferred || 0)}</div>
                 <small style={{ color: "var(--text-muted)" }}>Sent to other members</small>
+              </div>
+              <div className="inset-panel">
+                <p className="pg-eyebrow">Received PINs</p>
+                <div className="mono" style={{ fontSize: "1.35rem", fontWeight: 800, color: "#34D399" }}>{Number(pinWalletSummary.received || 0)}</div>
+                <small style={{ color: "var(--text-muted)" }}>Received from members &amp; admin</small>
               </div>
               <div className="inset-panel">
                 <p className="pg-eyebrow">Used / Burned</p>

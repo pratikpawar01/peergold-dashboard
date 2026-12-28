@@ -358,6 +358,12 @@ async function reconcilePendingPhTransactions({ limit = 20, memberId = null, act
     }
   }
 
+  if (summary.completed > 0) {
+    try {
+      await require("./telegram/notificationService").flushQueueSafely({ limit: Math.min(40, summary.completed * 4 + 10), timeoutMs: 3500 });
+    } catch (_) {}
+  }
+
   return summary;
 }
 
