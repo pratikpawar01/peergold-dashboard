@@ -57,12 +57,40 @@ router.post('/link-token', requireAuth, linkTokenLimiter, async (req, res, next)
 router.get('/me', requireAuth, async (req, res, next) => {
   try {
     const result = await pool.query(`
-      SELECT l.linked_at,c.first_name,c.username,c.chat_id
+      SELECT l.linked_at,c.first_name,c.username,c.chat_id,
+             COALESCE(p.enabled,TRUE) AS notifications_enabled
       FROM telegram_account_links l
       JOIN telegram_chats c ON c.chat_id=l.chat_id
+      LEFT JOIN telegram_notification_preferences p ON p.member_id=l.member_id
       WHERE l.member_id=$1::uuid
     `, [req.auth.sub]);
-    res.json({ success: true, linked: Boolean(result.rowCount), account: result.rows[0] || null });
+    const row = result.rows[0] || null;
+    res.json({
+      success: true,
+      linked: Boolean(row),
+      notificationsEnabled: row ? Boolean(row.notifications_enabled) : false,
+      account: row
+    });
+  } catch (error) { next(error); }
+});
+
+router.patch('/preferences', requireAuth, async (req, res, next) => {
+  try {
+    const enabled = Boolean(req.body?.enabled);
+    const linked = await pool.query('SELECT 1 FROM telegram_account_links WHERE member_id=$1::uuid LIMIT 1', [req.auth.sub]);
+    if (!linked.rowCount) {
+      return res.status(400).json({ success: false, message: 'Connect your Telegram account first.' });
+    }
+    await pool.query(`
+      INSERT INTO telegram_notification_preferences(member_id,enabled,updated_at)
+      VALUES($1::uuid,$2,NOW())
+      ON CONFLICT(member_id) DO UPDATE SET enabled=EXCLUDED.enabled,updated_at=NOW()
+    `, [req.auth.sub, enabled]);
+    res.json({
+      success: true,
+      notificationsEnabled: enabled,
+      message: enabled ? 'Telegram notifications turned on.' : 'Telegram notifications muted.'
+    });
   } catch (error) { next(error); }
 });
 

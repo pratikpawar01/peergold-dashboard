@@ -475,6 +475,7 @@ function TelegramConnectCard({
   isHighlighted = false,
 }) {
   const [account, setAccount] = useState(null);
+  const [notificationsEnabled, setNotificationsEnabled] = useState(true);
   const [pendingLink, setPendingLink] = useState("");
   const [copiedLink, setCopiedLink] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -537,16 +538,19 @@ function TelegramConnectCard({
   const refresh = useCallback(async () => {
     if (isGuestPreview) {
       setAccount(null);
+      setNotificationsEnabled(false);
       setError('');
-      onStatusChange?.(false);
+      onStatusChange?.({ linked: false, notificationsEnabled: false });
       return null;
     }
     try {
       const data = await apiRequest('/telegram/me');
       const linkedAccount = data.account || null;
+      const enabled = linkedAccount ? (data.notificationsEnabled !== false && linkedAccount.notifications_enabled !== false) : false;
       setAccount(linkedAccount);
+      setNotificationsEnabled(enabled);
       setError('');
-      onStatusChange?.(Boolean(linkedAccount));
+      onStatusChange?.({ linked: Boolean(linkedAccount), notificationsEnabled: enabled });
       if (linkedAccount) {
         setPendingLink('');
         setMessage((prev) => (prev.includes('Complete the connection') || prev.includes('Tap Start')) ? 'Telegram connected successfully! You can now submit your PH request.' : prev);
@@ -636,13 +640,32 @@ function TelegramConnectCard({
     }
   };
 
+  const toggleNotifications = async (nextEnabled) => {
+    setBusy(true); setError(''); setMessage('');
+    try {
+      const data = await apiRequest('/telegram/preferences', {
+        method: 'PATCH',
+        body: JSON.stringify({ enabled: Boolean(nextEnabled) })
+      });
+      const enabled = Boolean(data.notificationsEnabled);
+      setNotificationsEnabled(enabled);
+      onStatusChange?.({ linked: Boolean(account), notificationsEnabled: enabled });
+      setMessage(data.message || (enabled ? 'Telegram notifications turned on.' : 'Telegram notifications muted.'));
+    } catch (e) {
+      setError(e?.message || 'Could not update Telegram notification preference.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const disconnect = async () => {
     if (!window.confirm('Disconnect Telegram from this PEERORBIT UID? Other PEERORBIT accounts linked to the same Telegram chat will remain connected.')) return;
     setBusy(true); setError(''); setMessage(''); setPendingLink('');
     try {
       await apiRequest('/telegram/link', { method: 'DELETE' });
       setAccount(null);
-      onStatusChange?.(false);
+      setNotificationsEnabled(false);
+      onStatusChange?.({ linked: false, notificationsEnabled: false });
       setMessage('Telegram has been disconnected from this PEERORBIT account.');
     } catch (e) { setError(e?.message || 'Could not disconnect Telegram.'); }
     finally { setBusy(false); }
@@ -679,7 +702,9 @@ function TelegramConnectCard({
             </div>
           </div>
         </div>
-        <span className={`pg-telegram-state ${account ? 'is-connected' : ''}`}>{account ? 'CONNECTED' : 'NOT CONNECTED'}</span>
+        <span className={`pg-telegram-state ${account && notificationsEnabled ? 'is-connected' : ''}`}>
+          {!account ? 'NOT CONNECTED' : notificationsEnabled ? 'CONNECTED' : 'NOTIFICATIONS OFF'}
+        </span>
       </div>
       {infoOpen && typeof document !== "undefined" && createPortal(
         <div
@@ -699,6 +724,14 @@ function TelegramConnectCard({
         <div className="pg-telegram-linked">
           <b>Connected Telegram</b>
           <span>{account.first_name || 'Telegram user'}{account.username ? ` · @${account.username}` : ''}</span>
+        </div>
+      )}
+      {account && !notificationsEnabled && (
+        <div className="pg-telegram-required-notice" role="alert">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M12 9v4m0 4h.01M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+          <span>Your Telegram Bot notifications are currently turned off. Turn them on so you never miss PH, GH, or streak alerts.</span>
         </div>
       )}
       {!account && highlightNotice && (
@@ -731,19 +764,32 @@ function TelegramConnectCard({
           </svg>
           {busy ? 'Please wait…' : account ? 'Connect / Reconnect Telegram' : 'Connect Telegram'}
         </button>
+        {account && !notificationsEnabled && (
+          <button type="button" className="pg-gold-button" onClick={() => toggleNotifications(true)} disabled={busy}>
+            Turn On Notifications
+          </button>
+        )}
         {account && <button type="button" className="btn-outline" onClick={disconnect} disabled={busy}>Disconnect this UID</button>}
       </div>
     </section>
   );
 }
 
-function TelegramFloatingBubble({ isConnected = false, onOpenTelegram, onDismiss }) {
+function TelegramFloatingBubble({ isConnected = false, notificationsEnabled = false, statusReady = false, onOpenTelegram, onDismiss }) {
   const SIZE = 42;
   const EDGE_PAD = 10;
   const bubbleRef = useRef(null);
   const posRef = useRef({ x: 0, y: 0 });
   const openRef = useRef(onOpenTelegram);
   openRef.current = onOpenTelegram;
+  const [dockSide, setDockSide] = useState("right");
+  const [calloutHidden, setCalloutHidden] = useState(false);
+
+  const isBotOff = statusReady && (!isConnected || !notificationsEnabled);
+
+  useEffect(() => {
+    if (!isBotOff) setCalloutHidden(false);
+  }, [isBotOff]);
 
   useEffect(() => {
     const el = bubbleRef.current;
@@ -764,6 +810,7 @@ function TelegramFloatingBubble({ isConnected = false, onOpenTelegram, onDismiss
     const snapToEdge = (x, y) => {
       const snapRight = (x + SIZE / 2) >= (window.innerWidth / 2);
       const snappedX = snapRight ? Math.max(EDGE_PAD, window.innerWidth - SIZE - EDGE_PAD) : EDGE_PAD;
+      setDockSide(snapRight ? "right" : "left");
       return { x: snappedX, y: clampY(y) };
     };
 
@@ -783,7 +830,7 @@ function TelegramFloatingBubble({ isConnected = false, onOpenTelegram, onDismiss
     const drag = { active: false, startX: 0, startY: 0, origX: 0, origY: 0, moved: false, raf: 0, nextX: 0, nextY: 0 };
 
     const startDrag = (clientX, clientY, target) => {
-      if (target?.closest?.(".pg-tg-bubble-close")) return false;
+      if (target?.closest?.(".pg-tg-bubble-close") || target?.closest?.(".pg-tg-bubble-callout")) return false;
       drag.active = true;
       drag.startX = clientX;
       drag.startY = clientY;
@@ -892,11 +939,11 @@ function TelegramFloatingBubble({ isConnected = false, onOpenTelegram, onDismiss
   return (
     <div
       ref={bubbleRef}
-      className={`pg-tg-floating-bubble ${isConnected ? "is-connected" : "is-unlinked"}`}
+      className={`pg-tg-floating-bubble is-dock-${dockSide} ${isConnected && notificationsEnabled ? "is-connected" : "is-unlinked"}`}
       role="button"
       tabIndex={0}
-      aria-label={isConnected ? "Telegram Bot connected — open Telegram settings in Profile" : "Connect PeerOrbit Telegram Bot in Profile"}
-      title={isConnected ? "Telegram Bot Connected (Drag anywhere; snaps to left or right edge)" : "Connect Telegram Bot (Drag anywhere; snaps to left or right edge)"}
+      aria-label={isConnected && notificationsEnabled ? "Telegram Bot connected — open Telegram settings in Profile" : "Telegram notifications are off — turn them on in Profile"}
+      title={isConnected && notificationsEnabled ? "Telegram Bot Connected (Drag anywhere; snaps to left or right edge)" : "Telegram notifications are off — tap to turn on"}
       onKeyDown={(e) => {
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
@@ -904,6 +951,33 @@ function TelegramFloatingBubble({ isConnected = false, onOpenTelegram, onDismiss
         }
       }}
     >
+      {isBotOff && !calloutHidden && (
+        <div
+          className={`pg-tg-bubble-callout is-dock-${dockSide}`}
+          role="status"
+          onTouchStart={(e) => e.stopPropagation()}
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            onOpenTelegram?.();
+          }}
+        >
+          <span>Telegram notifications are off. Please turn them on.</span>
+          <button
+            type="button"
+            className="pg-tg-callout-close"
+            aria-label="Dismiss notification alert"
+            onTouchStart={(e) => e.stopPropagation()}
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              setCalloutHidden(true);
+            }}
+          >
+            ×
+          </button>
+        </div>
+      )}
       <span className="pg-tg-bubble-icon" aria-hidden="true">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
           <path d="M21.4 4.6 18.2 19.6c-.24 1.07-.87 1.33-1.76.83l-4.86-3.58-2.34 2.26c-.26.26-.48.48-.98.48l.35-4.96 9.02-8.15c.39-.35-.08-.54-.6-.2L5.88 13.3 1.08 11.8c-1.04-.33-1.06-1.04.22-1.54L20.04 3.04c.87-.32 1.63.2 1.36 1.56Z" fill="currentColor" />
@@ -964,6 +1038,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
   /* Original Dashboard State (100% preserved) */
   const [walletGuardMessage, setWalletGuardMessage] = useState("");
   const [telegramLinked, setTelegramLinked] = useState(null);
+  const [telegramNotificationsEnabled, setTelegramNotificationsEnabled] = useState(false);
   const [telegramRequiredNotice, setTelegramRequiredNotice] = useState("");
   const [telegramAttention, setTelegramAttention] = useState(false);
   const [telegramBubbleVisible, setTelegramBubbleVisible] = useState(true);
@@ -974,22 +1049,28 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
   useEffect(() => {
     if (isGuestPreview) {
       setTelegramLinked(false);
+      setTelegramNotificationsEnabled(false);
       return undefined;
     }
     let active = true;
     apiRequest("/telegram/me")
       .then((data) => {
         if (!active) return;
-        setTelegramLinked(Boolean(data?.linked || data?.account));
+        const linked = Boolean(data?.linked || data?.account);
+        const enabled = linked && data?.notificationsEnabled !== false && data?.account?.notifications_enabled !== false;
+        setTelegramLinked(linked);
+        setTelegramNotificationsEnabled(enabled);
       })
       .catch(() => {});
     return () => { active = false; };
   }, [isGuestPreview]);
 
-  const handleTelegramStatusChange = useCallback((linked) => {
-    const isLinked = Boolean(linked);
+  const handleTelegramStatusChange = useCallback((status) => {
+    const isLinked = typeof status === "object" && status !== null ? Boolean(status.linked) : Boolean(status);
+    const isEnabled = typeof status === "object" && status !== null ? Boolean(status.notificationsEnabled) : isLinked;
     setTelegramLinked(isLinked);
-    if (isLinked) {
+    setTelegramNotificationsEnabled(isLinked && isEnabled);
+    if (isLinked && isEnabled) {
       setTelegramRequiredNotice("");
       setTelegramAttention(false);
     }
@@ -7318,6 +7399,8 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
       {telegramBubbleVisible && (
         <TelegramFloatingBubble
           isConnected={Boolean(telegramLinked)}
+          notificationsEnabled={Boolean(telegramNotificationsEnabled)}
+          statusReady={!isGuestPreview && telegramLinked !== null}
           onOpenTelegram={() => redirectToTelegramConnect("", { showAlert: false })}
           onDismiss={() => setTelegramBubbleVisible(false)}
         />

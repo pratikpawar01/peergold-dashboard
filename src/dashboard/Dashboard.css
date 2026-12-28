@@ -3422,6 +3422,15 @@ body {
 .pg-shell .pg-tg-floating-bubble.is-connected .pg-tg-bubble-dot{background:#22c55e;box-shadow:0 0 6px rgba(34,197,94,.85)}
 .pg-shell .pg-tg-bubble-close{position:absolute;top:-5px;right:-5px;width:18px;height:18px;border-radius:50%;border:1px solid rgba(255,255,255,.3);background:rgba(16,14,34,.95);color:#e5e7f5;font-size:12px;font-weight:700;line-height:1;display:grid;place-items:center;padding:0;cursor:pointer;box-shadow:0 3px 8px rgba(0,0,0,.45);transition:background .15s ease,color .15s ease,transform .15s ease}
 .pg-shell .pg-tg-bubble-close:hover{background:#ef4444;color:#ffffff;border-color:#fca5a5;transform:scale(1.1)}
+@keyframes pgTgCalloutPop{from{opacity:0;transform:translateY(-50%) scale(.92)}to{opacity:1;transform:translateY(-50%) scale(1)}}
+.pg-shell .pg-tg-bubble-callout{position:absolute;top:50%;transform:translateY(-50%);display:flex;align-items:center;gap:7px;max-width:215px;width:max-content;padding:7px 10px;border-radius:11px;background:linear-gradient(135deg,rgba(25,20,56,.96),rgba(13,18,38,.96));border:1px solid rgba(245,185,66,.58);color:#ffe7ad;font-size:.73rem;font-weight:700;line-height:1.3;white-space:normal;cursor:pointer;box-shadow:0 8px 22px rgba(4,6,22,.65),0 0 14px rgba(245,185,66,.22);animation:pgTgCalloutPop .25s ease-out}
+.pg-shell .pg-tg-bubble-callout.is-dock-right{right:calc(100% + 10px)}
+.pg-shell .pg-tg-bubble-callout.is-dock-right::after{content:"";position:absolute;top:50%;right:-6px;transform:translateY(-50%) rotate(45deg);width:10px;height:10px;background:rgba(13,18,38,.96);border-top:1px solid rgba(245,185,66,.58);border-right:1px solid rgba(245,185,66,.58)}
+.pg-shell .pg-tg-bubble-callout.is-dock-left{left:calc(100% + 10px)}
+.pg-shell .pg-tg-bubble-callout.is-dock-left::after{content:"";position:absolute;top:50%;left:-6px;transform:translateY(-50%) rotate(45deg);width:10px;height:10px;background:rgba(25,20,56,.96);border-bottom:1px solid rgba(245,185,66,.58);border-left:1px solid rgba(245,185,66,.58)}
+.pg-shell .pg-tg-floating-bubble.is-dragging .pg-tg-bubble-callout{opacity:0;pointer-events:none;transition:opacity .1s ease}
+.pg-shell .pg-tg-callout-close{flex:0 0 auto;width:16px;height:16px;border-radius:50%;border:none;background:rgba(255,255,255,.12);color:#ffe7ad;font-size:12px;line-height:1;display:grid;place-items:center;padding:0;cursor:pointer}
+.pg-shell .pg-tg-callout-close:hover{background:rgba(239,68,68,.85);color:#fff}
 @media(max-width:600px){.pg-shell .pg-telegram-member-card{padding:12px !important}.pg-shell .pg-telegram-actions>*{width:100%}.pg-shell .pg-telegram-member-head h3{font-size:.9rem}}
 
 /* ============================================================================
