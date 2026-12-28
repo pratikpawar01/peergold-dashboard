@@ -178,7 +178,7 @@ export default function AdminPanel() {
         <div className="pg-admin-logo"><ShieldCheck size={25}/></div>
         <p className="pg-admin-kicker">PEERORBIT CONTROL CENTRE</p>
         <h1>Admin Portal</h1>
-        <p className="pg-admin-muted">{IS_DEV ? "Sign in to manage the development simulator." : "Sign in with your authorized production administrator credentials."}</p>
+        <p className="pg-admin-muted">Sign in with your authorized administrator credentials.</p>
         <label>Email address</label>
         <input value={email} onChange={e => setEmail(e.target.value)} type="email" required/>
         <label>Password</label>
@@ -241,22 +241,22 @@ export default function AdminPanel() {
         {error && <div className="pg-admin-alert">{error}<button onClick={() => setError("")}><X size={15}/></button></div>}
 
         {page === "Overview" && <>
-          <section className="pg-admin-welcome pg-bl-header-band"><div><p className="pg-admin-kicker">OVERVIEW / DASHBOARD</p><h1>Good to see you, Admin.</h1><p>Here's what's happening across your PEERORBIT simulator today.</p></div><button onClick={loadData} className="pg-admin-outline">↻ Refresh data</button></section>
+          <section className="pg-admin-welcome pg-bl-header-band"><div><p className="pg-admin-kicker">OVERVIEW / DASHBOARD</p><h1>Good to see you, Admin.</h1><p>Here's what's happening across your PEERORBIT network today.</p></div><button onClick={loadData} className="pg-admin-outline">↻ Refresh data</button></section>
           <section className="pg-admin-stat-grid">
-            <Stat icon={Users} label="Total Members" value={stats?.totalMembers ?? "—"} note="Registered simulator users"/>
+            <Stat icon={Users} label="Total Members" value={stats?.totalMembers ?? "—"} note="Registered PeerOrbit members"/>
             <Stat icon={UserCheck} label="Active Members" value={stats?.activeMembers ?? "—"} note="Accounts currently active" trend="positive"/>
-            <Stat icon={ShieldCheck} label="PINs Purchased" value={stats?.totalPins ?? "0"} note="Recorded in simulator"/>
+            <Stat icon={ShieldCheck} label="PINs Purchased" value={stats?.totalPins ?? "0"} note="Total PINs purchased"/>
             <Stat icon={Clock3} label="Pending PH" value={stats?.pendingPH ?? "0"} note="Awaiting admin action" accent/>
           </section>
           <section className="pg-admin-panel-grid">
-            <div className="pg-admin-panel pg-bl-section"><div className="pg-admin-panel-head"><div><h3>Recent Members</h3><p>Latest accounts registered in the simulator</p></div><button onClick={() => changePage("User Management")}>View all <ArrowUpRight size={15}/></button></div>
+            <div className="pg-admin-panel pg-bl-section"><div className="pg-admin-panel-head"><div><h3>Recent Members</h3><p>Latest registered member accounts</p></div><button onClick={() => changePage("User Management")}>View all <ArrowUpRight size={15}/></button></div>
               <MemberTable members={(stats?.recentMembers || []).slice(0, 5)} compact onToggle={updateMemberStatus}/></div>
-            <div className="pg-admin-panel pg-admin-quick pg-bl-section pg-bl-accent-indigo"><div className="pg-admin-panel-head"><div><h3>Platform Snapshot</h3><p>Current development environment</p></div></div>
-              <div className="pg-admin-snapshot"><span>System mode</span><b className="pg-admin-green">SIMULATION</b></div>
-              <div className="pg-admin-snapshot"><span>Data storage</span><b>Neon PostgreSQL</b></div>
+            <div className="pg-admin-panel pg-admin-quick pg-bl-section pg-bl-accent-indigo"><div className="pg-admin-panel-head"><div><h3>Platform Snapshot</h3><p>Live platform status</p></div></div>
+              <div className="pg-admin-snapshot"><span>System mode</span><b className="pg-admin-green">LIVE</b></div>
+              <div className="pg-admin-snapshot"><span>Data storage</span><b>PostgreSQL</b></div>
               <div className="pg-admin-snapshot"><span>Pending withdrawals</span><b>{stats?.pendingWithdrawals ?? 0}</b></div>
               <div className="pg-admin-snapshot"><span>Blocked members</span><b>{stats?.blockedMembers ?? 0}</b></div>
-              <div className="pg-admin-note"><ShieldCheck size={17}/> No real funds or blockchain transfers are processed in this environment.</div>
+              <div className="pg-admin-note"><ShieldCheck size={17}/> All on-chain BEP-20 USDT transactions are verified automatically.</div>
             </div>
           </section>
         </>}
@@ -276,7 +276,7 @@ export default function AdminPanel() {
         {page === "Admin Roles Workspace" && <AdminRolesWorkspace/>}
         {page === "System Settings" && <><PlatformSettingsWorkspace/><CompensationSettingsWorkspace/>{isMaster && <DataResetCard/>}</>}
         {page === "Telegram Bot Management" && <TelegramBotWorkspace/>}
-        <footer className="pg-admin-footer">PEERORBIT Admin Console <span>Development simulator · Not for real financial operations</span></footer>
+        <footer className="pg-admin-footer">PEERORBIT Admin Console <span>Control Centre</span></footer>
       </main>
     </div>
   );

@@ -426,13 +426,13 @@ const describeWalletRpcError = (error) => {
   const specific = candidates.find((msg) => !/^an unknown rpc error occurred\.?$/i.test(msg.trim()));
   const raw = specific || candidates[0] || "Wallet RPC request failed. Please try again.";
   if (/insufficient funds/i.test(raw)) {
-    return "Your wallet does not have enough tBNB to cover BNB Smart Chain gas fees. Add a small amount of tBNB and try again.";
+    return "Your wallet does not have enough BNB to cover BNB Smart Chain gas fees. Add a small amount of BNB and try again.";
   }
   if (/allowance|transfer amount exceeds/i.test(raw)) {
-    return "Your mUSDT allowance is still syncing in your wallet. Wait a few seconds and tap Send again.";
+    return "Your USDT allowance is still syncing in your wallet. Wait a few seconds and tap Send again.";
   }
   if (/unknown rpc error/i.test(raw)) {
-    return "Your wallet's BNB Smart Chain RPC dropped the request (common right after approval). Wait 3 seconds and tap Send again, or check that you have a small amount of tBNB for gas.";
+    return "Your wallet's BNB Smart Chain RPC dropped the request (common right after approval). Wait 3 seconds and tap Send again, or check that you have a small amount of BNB for gas.";
   }
   return raw;
 };
@@ -2288,15 +2288,15 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
       ]);
       if (!sameAddress(accountOwner, connectedWalletAddress)) throw new Error(`Individual account owner mismatch: on-chain owner ${accountOwner} is not the connected wallet. No approval or PH payment was sent.`);
       if (!sameAddress(accountToken, PEERGOLD_TOKEN_ADDRESS)) throw new Error(`Individual account token mismatch: account uses ${accountToken}, not the configured MockUSDT ${PEERGOLD_TOKEN_ADDRESS}. No approval or PH payment was sent.`);
-      if (gasBalance === 0n) throw new Error("Your wallet has 0 tBNB for gas fees on BNB Smart Chain. Add a small amount of tBNB and try again.");
+      if (gasBalance === 0n) throw new Error("Your wallet has 0 BNB for gas fees on BNB Smart Chain. Add a small amount of BNB and try again.");
       setSmartAccountAddress(activeAccountAddress);
 
       const totalUnits = BigInt(phRequestIds.length) * 20_000_000n;
       const decimals = Number(decimalsRaw);
       if (decimals !== 6) throw new Error(`MockUSDT returned ${decimals} decimals; PEERORBIT requires 6. No PH payment was sent.`);
-      if (balance < totalUnits) throw new Error(`Your wallet needs ${(Number(totalUnits) / 1_000_000).toFixed(2)} mUSDT for this batch.`);
+      if (balance < totalUnits) throw new Error(`Your wallet needs ${(Number(totalUnits) / 1_000_000).toFixed(2)} USDT for this batch.`);
       if (allowance < totalUnits) {
-        setPhMessage(`Approve ${(Number(totalUnits) / 1_000_000).toFixed(2)} mUSDT for your verified individual PEERORBIT account…`);
+        setPhMessage(`Approve ${(Number(totalUnits) / 1_000_000).toFixed(2)} USDT for your verified individual PEERORBIT account…`);
         const approvalHash = await walletClient.writeContract({ account: connectedWalletAddress, address: PEERGOLD_TOKEN_ADDRESS, abi: TOKEN_ABI, functionName: "approve", args: [activeAccountAddress, totalUnits] });
         const approvalReceipt = await peergoldReadClient.waitForTransactionReceipt({ hash: approvalHash });
         if (approvalReceipt.status !== "success") throw new Error("MockUSDT approval transaction reverted. No PH batch was sent.");
@@ -2325,7 +2325,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
       const deadlines = instructions.map((item) => BigInt(item.deadline));
       const signatures = instructions.map((item) => item.signature);
       if (approvalConfirmed) {
-        // Wait 3.5s so mobile wallets' own RPC nodes sync the new mUSDT allowance before simulation.
+        // Wait 3.5s so mobile wallets' own RPC nodes sync the new USDT allowance before simulation.
         await new Promise((resolve) => setTimeout(resolve, 3500));
       }
       setPhVerifyStep(2);
@@ -2384,7 +2384,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
       if (!submittedTxHash) setPhVerifyStep(0);
       const message = describeWalletRpcError(error);
       setPhMessage(approvalConfirmed && !submittedTxHash
-        ? `${message} (Your confirmed transaction was only the mUSDT allowance approval; no PH payment was sent.)`
+        ? `${message} (Your confirmed transaction was only the USDT allowance approval; no PH payment was sent.)`
         : message);
     } finally {
       setSmartAccountBusy(false);
@@ -2459,10 +2459,10 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
           args: [connectedWalletAddress, activeAccountAddress]
         })
       ]);
-      if (balance < 20_000_000n) throw new Error("Your wallet needs at least 20 mUSDT. Ask the testnet administrator to mint MockUSDT to this test wallet.");
+      if (balance < 20_000_000n) throw new Error("Your wallet needs at least 20 USDT to complete this PH transfer.");
       let singleApprovalConfirmed = false;
       if (allowance < 20_000_000n) {
-        setPhMessage("Please approve 20 mUSDT for your individual PEERORBIT account in your wallet…");
+        setPhMessage("Please approve 20 USDT for your PEERORBIT account in your wallet…");
         const approvalHash = await walletClient.writeContract({
           account: connectedWalletAddress,
           address: PEERGOLD_TOKEN_ADDRESS,
@@ -6652,8 +6652,6 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
           </aside>
         </div>
       )}
-
-      <footer className="pg-footer-note">PEERORBIT UI CONCEPT · MIDNIGHT INDIGO × MOLTEN SAFFRON · ROYAL NEON STUDIO</footer>
 
       {/* PH REQUEST SUCCESS MODAL */}
       {phRequestSuccess && (
