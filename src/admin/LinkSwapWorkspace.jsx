@@ -346,10 +346,30 @@ export default function LinkSwapWorkspace() {
         new Date(a.created_at || 0) - new Date(b.created_at || 0) || String(a.id).localeCompare(String(b.id))),
     [data.ghRequests, normalizedSearch]
   );
+  const isExpiredLink = useCallback(
+    x => !x.ph_completed_at && (String(x.status || "").toUpperCase() === "EXPIRED" || String(x.ph_status || "").toUpperCase() === "EXPIRED"),
+    []
+  );
+  const activeAssignmentCount = useMemo(
+    () => data.links.filter(x => !x.ph_completed_at && !isExpiredLink(x)).length,
+    [data.links, isExpiredLink]
+  );
+  const completedLinkCount = useMemo(
+    () => data.links.filter(x => Boolean(x.ph_completed_at)).length,
+    [data.links]
+  );
+  const expiredLinkCount = useMemo(
+    () => data.links.filter(x => isExpiredLink(x)).length,
+    [data.links, isExpiredLink]
+  );
   const filteredLinks = useMemo(
     () => data.links.filter(x => rowMatchesQuery(x, normalizedSearch))
-      .filter(x => linkHistoryTab === "history" ? Boolean(x.ph_completed_at) : !x.ph_completed_at),
-    [data.links, normalizedSearch, linkHistoryTab]
+      .filter(x => {
+        if (linkHistoryTab === "history") return Boolean(x.ph_completed_at);
+        if (linkHistoryTab === "expired") return isExpiredLink(x);
+        return !x.ph_completed_at && !isExpiredLink(x);
+      }),
+    [data.links, normalizedSearch, linkHistoryTab, isExpiredLink]
   );
   const filteredLogs = useMemo(
     () => logs.filter(x => rowMatchesQuery(x, normalizedSearch)),
@@ -1208,8 +1228,9 @@ export default function LinkSwapWorkspace() {
               <span>{filteredLinks.length} records</span>
             </div>
             <div className="pg-ls-history-tabs" role="tablist" aria-label="Assigned link records">
-              <button type="button" role="tab" aria-selected={linkHistoryTab === "active"} className={linkHistoryTab === "active" ? "active" : ""} onClick={() => setLinkHistoryTab("active")}>Active Assignments <b>{data.links.filter(x => !x.ph_completed_at).length}</b></button>
-              <button type="button" role="tab" aria-selected={linkHistoryTab === "history"} className={linkHistoryTab === "history" ? "active" : ""} onClick={() => setLinkHistoryTab("history")}>History <b>{data.links.filter(x => Boolean(x.ph_completed_at)).length}</b></button>
+              <button type="button" role="tab" aria-selected={linkHistoryTab === "active"} className={linkHistoryTab === "active" ? "active" : ""} onClick={() => setLinkHistoryTab("active")}>Active Assignments <b>{activeAssignmentCount}</b></button>
+              <button type="button" role="tab" aria-selected={linkHistoryTab === "history"} className={linkHistoryTab === "history" ? "active" : ""} onClick={() => setLinkHistoryTab("history")}>Completed History <b>{completedLinkCount}</b></button>
+              <button type="button" role="tab" aria-selected={linkHistoryTab === "expired"} className={linkHistoryTab === "expired" ? "active" : ""} onClick={() => setLinkHistoryTab("expired")}>Expired History <b>{expiredLinkCount}</b></button>
             </div>
             <div className="pg-ls-table-wrap pg-ls-history-scroll">
               <table className="pg-ls-history-table">
@@ -1220,13 +1241,13 @@ export default function LinkSwapWorkspace() {
                     <th>Receiver / GH</th>
                     <th>Amount</th>
                     <th>Status</th>
-                    <th>Expires</th>
+                    <th>{linkHistoryTab === "expired" ? "Expired At" : "Expires"}</th>
                     <th>Actions</th>
                   </tr>
                 </thead>
                 <tbody>
                   {pagedLinks.pageRows.map(l => {
-                    const upperStatus = l.ph_completed_at ? "COMPLETED" : String(l.status || "").toUpperCase();
+                    const upperStatus = l.ph_completed_at ? "COMPLETED" : isExpiredLink(l) ? "EXPIRED" : String(l.status || "").toUpperCase();
                     return (
                       <tr key={l.id}>
                         <td>
@@ -1235,7 +1256,7 @@ export default function LinkSwapWorkspace() {
                         </td>
                         <td>
                           {l.sender_name || "Sender"}
-                          <small>{short(l.ph_id)}</small>
+                          <small>{l.sender_uid ? `${l.sender_uid} · ` : ""}{short(l.ph_id)}</small>
                         </td>
                         <td>
                           <div className="pg-ls-gh-grid3x2">
@@ -1255,9 +1276,9 @@ export default function LinkSwapWorkspace() {
                         </td>
                         <td className="amount">{money(l.amount)}</td>
                         <td>
-                          <Status value={upperStatus === "COMPLETED" ? "Completed" : l.status} />
+                          <Status value={upperStatus === "COMPLETED" ? "Completed" : upperStatus === "EXPIRED" ? "Expired" : l.status} />
                         </td>
-                        <td>{date(l.expires_at)}</td>
+                        <td>{date(linkHistoryTab === "expired" ? (l.ph_expired_at || l.expires_at) : l.expires_at)}</td>
                         <td>
                           <div className="pg-ls-actions">
                             {upperStatus === "PENDING" && (

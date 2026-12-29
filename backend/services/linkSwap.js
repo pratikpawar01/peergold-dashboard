@@ -150,13 +150,15 @@ async function getQueues({ phLimit = 50, ghLimit = 50 } = {}) {
     ),
     pool.query(
       `SELECT l.id,l.ph_id,l.gh_id,l.sender_id,l.receiver_id,l.system_wallet_profile_id,l.amount,l.status,l.expires_at,l.created_at,
-              l.slip_url,p.payment_sent_at AS ph_completed_at,p.created_at AS ph_requested_at,p.status AS ph_status,
-              sp.member_name AS sender_name,COALESCE(NULLIF(sw.full_name,''),NULLIF(gm.full_name,''),NULLIF(gp.member_name,''), 'System ID: '||COALESCE(NULLIF(sw.public_uid,''),sw.system_id)) AS receiver_name,
+              l.slip_url,p.payment_sent_at AS ph_completed_at,p.expired_at AS ph_expired_at,p.created_at AS ph_requested_at,p.status AS ph_status,
+              sp.member_name AS sender_name,COALESCE(NULLIF(sm.user_code,''),NULLIF(sm.referral_code,'')) AS sender_uid,
+              COALESCE(NULLIF(sw.full_name,''),NULLIF(gm.full_name,''),NULLIF(gp.member_name,''), 'System ID: '||COALESCE(NULLIF(sw.public_uid,''),sw.system_id)) AS receiver_name,
               COALESCE(NULLIF(gp.metadata->>'masterGhId',''),NULLIF(gp.metadata->>'memberRequestId',''),gp.id) AS master_gh_id,
               gp.gh_type,COALESCE(NULLIF(gm.user_code,''),NULLIF(gm.referral_code,''),NULLIF(sw.public_uid,''),gp.system_id) AS system_id,COALESCE(NULLIF(gm.verified_wallet_address,''),NULLIF(gp.wallet_address,''),NULLIF(gm.wallet_address,''),sw.wallet_address,'') AS wallet_address
        FROM help_links l
        LEFT JOIN ph_requests p ON p.id=l.ph_id
        LEFT JOIN ph_requests sp ON sp.id=l.ph_id
+       LEFT JOIN members sm ON sm.id=l.sender_id
        LEFT JOIN gh_requests gp ON gp.id=l.gh_id
        LEFT JOIN members gm ON gm.id=l.receiver_id
        LEFT JOIN system_wallet_profiles sw ON sw.id=l.system_wallet_profile_id
