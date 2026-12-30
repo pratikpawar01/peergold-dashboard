@@ -4185,8 +4185,154 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
                   </svg>
                 );
 
+                const selectedGroupObj = streakGroupFilter === "ALL"
+                  ? null
+                  : allGroupRows.find((g) => String(g.id) === String(streakGroupFilter)) || null;
+
                 return (
                   <div className="pg-sh-history-tab pg-rn-stack" style={{ gap: 14 }}>
+                    <div className="inset-panel pg-sh-cal-panel">
+                      <div className="between" style={{ gap: 8, marginBottom: 10, flexWrap: "wrap" }}>
+                        <div>
+                          <strong className="pg-sh-subhead">Completed Streak</strong>
+                          <small className="pg-sh-subhint">
+                            {selectedGroupObj
+                              ? `Group #${selectedGroupObj.group_number} (${selectedGroupObj.ph_quantity} PH/day) · ${selectedGroupObj.successful_streak_count}/${selectedGroupObj.max_streak_days || 45} days`
+                              : "Tap any tile for details · Swipe sideways for more"}
+                          </small>
+                        </div>
+                        <span className="badge b-warn">{countedCycles.length} {countedCycles.length === 1 ? "STREAK" : "STREAKS"}</span>
+                      </div>
+
+                      {allGroupRows.length > 0 && (
+                        <div
+                          role="tablist"
+                          aria-label="Filter completed streaks by group"
+                          style={{
+                            display: "flex",
+                            gap: 6,
+                            overflowX: "auto",
+                            paddingBottom: 8,
+                            marginBottom: 8,
+                            WebkitOverflowScrolling: "touch",
+                            scrollbarWidth: "none"
+                          }}
+                        >
+                          <button
+                            type="button"
+                            role="tab"
+                            aria-selected={streakGroupFilter === "ALL"}
+                            onClick={() => setStreakGroupFilter("ALL")}
+                            style={{
+                              flex: "0 0 auto",
+                              padding: "5px 11px",
+                              borderRadius: 999,
+                              fontSize: "0.72rem",
+                              fontWeight: 700,
+                              cursor: "pointer",
+                              border: streakGroupFilter === "ALL" ? "1px solid #38BDF8" : "1px solid rgba(148,163,210,0.25)",
+                              background: streakGroupFilter === "ALL" ? "linear-gradient(135deg, rgba(56,189,248,0.25), rgba(99,102,241,0.32))" : "rgba(10,14,34,0.7)",
+                              color: streakGroupFilter === "ALL" ? "#ffffff" : "#9ba6c0",
+                              whiteSpace: "nowrap"
+                            }}
+                          >
+                            All ({rawCountedCycles.length})
+                          </button>
+                          {allGroupRows.map((g) => {
+                            const active = String(streakGroupFilter) === String(g.id);
+                            const isDone = String(g.status || "").toUpperCase() === "COMPLETED";
+                            return (
+                              <button
+                                key={g.id}
+                                type="button"
+                                role="tab"
+                                aria-selected={active}
+                                onClick={() => setStreakGroupFilter(g.id)}
+                                style={{
+                                  flex: "0 0 auto",
+                                  padding: "5px 11px",
+                                  borderRadius: 999,
+                                  fontSize: "0.72rem",
+                                  fontWeight: 700,
+                                  cursor: "pointer",
+                                  border: active ? "1px solid #38BDF8" : isDone ? "1px solid rgba(52,211,153,0.38)" : "1px solid rgba(148,163,210,0.25)",
+                                  background: active ? "linear-gradient(135deg, rgba(56,189,248,0.25), rgba(99,102,241,0.32))" : "rgba(10,14,34,0.7)",
+                                  color: active ? "#ffffff" : isDone ? "#6EE7B7" : "#9ba6c0",
+                                  whiteSpace: "nowrap"
+                                }}
+                              >
+                                Group {g.group_number} · {g.ph_quantity} PH{isDone ? " ✓" : ""}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {countedCycles.length > 0 ? (
+                        <>
+                          <div className="pg-sh-cal-slider-wrap">
+                            <div
+                              className={`pg-sh-cal-grid${countedCycles.length <= 4 ? " is-single-col" : ""}`}
+                              role="list"
+                              aria-label="Completed streak calendar"
+                              style={{
+                                gridTemplateRows: `repeat(${Math.min(4, countedCycles.length)}, minmax(60px, auto))`
+                              }}
+                            >
+                              {countedCycles.map((cycle) => {
+                                const meta = getTypeMeta(cycle.completion_type);
+                                const matchedGroup = selectedGroupObj && Array.isArray(cycle.cycle_groups)
+                                  ? cycle.cycle_groups.find((cg) => String(cg.groupId) === String(selectedGroupObj.id))
+                                  : null;
+                                const streakNum = matchedGroup && Number(matchedGroup.successNumber || 0) > 0
+                                  ? Number(matchedGroup.successNumber)
+                                  : Number(cycle.successful_cycle_number || 0);
+                                const tileQty = matchedGroup
+                                  ? Number(matchedGroup.phQuantity || selectedGroupObj.ph_quantity || 0)
+                                  : Number(cycle.completed_quantity || cycle.commitment_total || 0);
+                                const tileVal = matchedGroup
+                                  ? tileQty * 20
+                                  : Number(cycle.total_ph_value || (tileQty * 20));
+                                return (
+                                  <button
+                                    key={`${cycle.id}-${streakGroupFilter}`}
+                                    type="button"
+                                    role="listitem"
+                                    className={`pg-sh-cal-tile ${meta.cls}`}
+                                    onClick={() => setSelectedStreakTile({
+                                      streakNum,
+                                      countedDate: formatFullDate(cycle.completed_at),
+                                      completedAtText: formatCompletedDateTime(cycle.completed_at),
+                                      quantity: tileQty,
+                                      value: tileVal,
+                                      meta
+                                    })}
+                                    aria-label={`Streak ${streakNum}, ${formatCountedDate(cycle.completed_at)}, ${meta.label}`}
+                                  >
+                                    <span className="pg-sh-cal-flame">{renderFlame(meta.flame, meta.inner, 18)}</span>
+                                    <strong className="pg-sh-cal-num">#{streakNum}</strong>
+                                    <small className="pg-sh-cal-date">{formatCountedDate(cycle.completed_at)}</small>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+
+                          <div className="pg-sh-cal-footer">
+                            <div className="pg-sh-cal-legend">
+                              <span><i className="is-done" />Completed</span>
+                              <span><i className="is-grace" />Grace</span>
+                              <span><i className="is-restored" />Restored</span>
+                            </div>
+                          </div>
+                        </>
+                      ) : (
+                        <div className="pg-empty-state">
+                          <b>No counted streaks yet{selectedGroupObj ? ` for Group #${selectedGroupObj.group_number}` : ""}</b>
+                        </div>
+                      )}
+                    </div>
+
                     <div className="inset-panel pg-sh-commit-panel">
                       <div className="between" style={{ gap: 8, marginBottom: 10 }}>
                         <div>
@@ -4222,84 +4368,6 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
                         </div>
                       ) : (
                         <div className="pg-empty-state"><b>No commitment groups yet</b></div>
-                      )}
-                    </div>
-
-                    <div className="inset-panel pg-sh-cal-panel">
-                      <div className="between" style={{ gap: 8, marginBottom: 10, flexWrap: "wrap" }}>
-                        <div>
-                          <strong className="pg-sh-subhead">Completed Streak Squares</strong>
-                          <small className="pg-sh-subhint">Tap any square for details · Swipe sideways for more</small>
-                        </div>
-                        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                          {allGroupRows.length > 1 && (
-                            <select
-                              aria-label="Filter by group"
-                              value={streakGroupFilter}
-                              onChange={(e) => setStreakGroupFilter(e.target.value)}
-                              style={{ padding: "4px 8px", borderRadius: 8, background: "rgba(10,14,34,0.85)", color: "#eef2ff", border: "1px solid rgba(148,163,210,0.28)", fontSize: "0.72rem" }}
-                            >
-                              <option value="ALL">All Groups</option>
-                              {allGroupRows.map((g) => (
-                                <option key={g.id} value={g.id}>Group #{g.group_number} ({g.ph_quantity} PH)</option>
-                              ))}
-                            </select>
-                          )}
-                          <span className="badge b-warn">{countedCycles.length} {countedCycles.length === 1 ? "STREAK" : "STREAKS"}</span>
-                        </div>
-                      </div>
-
-                      {countedCycles.length > 0 ? (
-                        <>
-                          <div className="pg-sh-cal-slider-wrap">
-                            <div
-                              className={`pg-sh-cal-grid${countedCycles.length <= 4 ? " is-single-col" : ""}`}
-                              role="list"
-                              aria-label="Completed streak calendar"
-                              style={{
-                                gridTemplateRows: `repeat(${Math.min(4, countedCycles.length)}, minmax(60px, auto))`
-                              }}
-                            >
-                              {countedCycles.map((cycle) => {
-                                const meta = getTypeMeta(cycle.completion_type);
-                                const streakNum = Number(cycle.successful_cycle_number || 0);
-                                return (
-                                  <button
-                                    key={cycle.id}
-                                    type="button"
-                                    role="listitem"
-                                    className={`pg-sh-cal-tile ${meta.cls}`}
-                                    onClick={() => setSelectedStreakTile({
-                                      streakNum,
-                                      countedDate: formatFullDate(cycle.completed_at),
-                                      completedAtText: formatCompletedDateTime(cycle.completed_at),
-                                      quantity: Number(cycle.completed_quantity || cycle.commitment_total || 0),
-                                      value: Number(cycle.total_ph_value || (Number(cycle.completed_quantity || cycle.commitment_total || 0) * 20)),
-                                      meta
-                                    })}
-                                    aria-label={`Streak ${streakNum}, ${formatCountedDate(cycle.completed_at)}, ${meta.label}`}
-                                  >
-                                    <span className="pg-sh-cal-flame">{renderFlame(meta.flame, meta.inner, 18)}</span>
-                                    <strong className="pg-sh-cal-num">#{streakNum}</strong>
-                                    <small className="pg-sh-cal-date">{formatCountedDate(cycle.completed_at)}</small>
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          </div>
-
-                          <div className="pg-sh-cal-footer">
-                            <div className="pg-sh-cal-legend">
-                              <span><i className="is-done" />Completed</span>
-                              <span><i className="is-grace" />Grace</span>
-                              <span><i className="is-restored" />Restored</span>
-                            </div>
-                          </div>
-                        </>
-                      ) : (
-                        <div className="pg-empty-state">
-                          <b>No counted streaks yet</b>
-                        </div>
                       )}
                     </div>
 

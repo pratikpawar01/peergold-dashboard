@@ -479,7 +479,7 @@ router.get('/ph-streak', async (req,res,next) => {
         AND c.completed_at IS NOT NULL
         AND COALESCE(c.successful_cycle_number,0) > 0
       ORDER BY c.completed_at DESC, c.cycle_date DESC
-      LIMIT 180`,[req.auth.sub]),
+      LIMIT 2000`,[req.auth.sub]),
     ]);
     const [allGroupsResult, maxStreakSettingsResult] = await Promise.all([
       pool.query(`SELECT g.id,g.group_number,g.ph_quantity,g.successful_streak_count,
