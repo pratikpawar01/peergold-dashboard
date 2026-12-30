@@ -4531,7 +4531,7 @@ body {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  min-width: 700px;
+  min-width: 780px;
 }
 
 .pg-shell .pg-ghr-card {
@@ -4539,8 +4539,8 @@ body {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 9px;
-  padding: 8px 10px;
+  gap: 10px;
+  padding: 9px 11px;
   border-radius: 12px;
   background: var(--surface-inset);
   border: 1px solid var(--border-soft);
@@ -4581,22 +4581,23 @@ body {
   background: rgba(10, 6, 26, 0.42);
   border: 1px solid rgba(184, 167, 255, 0.14);
   overflow: hidden;
+  min-width: 0;
 }
 
 .pg-shell .pg-ghr-row-top {
   display: grid;
-  grid-template-columns: minmax(112px, 1.05fr) 1px minmax(116px, 1fr) 1px minmax(108px, 1fr) 1px minmax(94px, auto);
+  grid-template-columns: minmax(150px, 1.15fr) 1px minmax(170px, 1.25fr) 1px minmax(145px, 1.05fr) 1px minmax(98px, auto);
   align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
+  gap: 10px;
+  padding: 7px 12px;
 }
 
 .pg-shell .pg-ghr-row-bottom {
   display: grid;
-  grid-template-columns: minmax(110px, 1fr) 1px minmax(115px, 1fr) 1px minmax(145px, 1.15fr);
+  grid-template-columns: minmax(130px, 1fr) 1px minmax(130px, 1fr) 1px minmax(175px, 1.25fr);
   align-items: center;
-  gap: 9px;
-  padding: 6px 10px;
+  gap: 10px;
+  padding: 7px 12px;
 }
 
 .pg-shell .pg-ghr-hdiv {
@@ -4606,8 +4607,9 @@ body {
 
 .pg-shell .pg-ghr-vdiv {
   width: 1px;
-  height: 20px;
-  background: rgba(184, 167, 255, 0.16);
+  height: 22px;
+  background: rgba(184, 167, 255, 0.18);
+  flex-shrink: 0;
 }
 
 .pg-shell .pg-ghr-cell {
@@ -4615,13 +4617,16 @@ body {
   align-items: center;
   gap: 6px;
   min-width: 0;
+  overflow: hidden;
 }
 
 .pg-shell .pg-ghr-streak-cell strong {
-  font-size: 0.75rem;
+  font-size: 0.74rem;
   font-weight: 700;
   color: var(--text-main);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .pg-shell .pg-ghr-flame {
@@ -4640,28 +4645,35 @@ body {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  line-height: 1.15;
+  overflow: hidden;
+  line-height: 1.2;
 }
 
 .pg-shell .pg-ghr-ph-id {
-  font-size: 0.74rem;
+  font-size: 0.72rem;
   font-weight: 700;
   color: #FFBA2B;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .pg-shell .pg-ghr-ph-date {
   font-size: 0.6rem;
   color: var(--text-muted);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   margin-top: 1px;
 }
 
 .pg-shell .pg-ghr-gh-id {
-  font-size: 0.74rem;
+  font-size: 0.72rem;
   font-weight: 700;
   color: #FFFFFF !important;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .pg-shell .pg-ghr-status-cell {
