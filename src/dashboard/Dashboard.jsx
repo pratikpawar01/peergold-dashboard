@@ -1278,7 +1278,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
   const [phFilter, setPhFilter] = useState("Pending");
   const [phTab, setPhTab] = useState("Activity");
   const [phStreakData, setPhStreakData] = useState({ streak: null, streakStarted: false, lockedDailyPhCommitment: null, history: [], cycleHistory: [], commitmentHistory: [], groups: [], allGroups: [], recentlyCompletedGroups: [], maxGroupStreakDays: 45, cycle: null, todayCycle: null, todayRequestedCount: 0, remainingPhToRequest: 0, streakReinstatementPending: false, streakReinstatementDeadline: null });
-  const [streakGroupFilter, setStreakGroupFilter] = useState("ALL");
+  const [streakGroupFilter, setStreakGroupFilter] = useState("");
   const [phStreakTab, setPhStreakTab] = useState("Activity");
   const [phStreakCommitment, setPhStreakCommitment] = useState("1");
   const [phStreakBusy, setPhStreakBusy] = useState(false);
@@ -4138,12 +4138,15 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
 
               {phStreakTab === "History" && (() => {
                 const allGroupRows = Array.isArray(phStreakData.allGroups) ? phStreakData.allGroups : [];
+                const activeGroupId = (streakGroupFilter && allGroupRows.some((g) => String(g.id) === String(streakGroupFilter)))
+                  ? streakGroupFilter
+                  : (allGroupRows[0]?.id || "");
                 const rawCountedCycles = (phStreakData.cycleHistory || []).filter(
                   (c) => c && c.status === "COMPLETED" && c.completed_at && Number(c.successful_cycle_number || 0) > 0
                 );
-                const countedCycles = streakGroupFilter === "ALL"
-                  ? rawCountedCycles
-                  : rawCountedCycles.filter((c) => Array.isArray(c.cycle_groups) && c.cycle_groups.some((cg) => String(cg.groupId) === String(streakGroupFilter)));
+                const countedCycles = activeGroupId
+                  ? rawCountedCycles.filter((c) => Array.isArray(c.cycle_groups) && c.cycle_groups.some((cg) => String(cg.groupId) === String(activeGroupId)))
+                  : rawCountedCycles;
                 const commitRows = Array.isArray(phStreakData.commitmentHistory) ? phStreakData.commitmentHistory : [];
                 const restoreRows = Array.isArray(phStreakData.restorationHistory) ? phStreakData.restorationHistory : [];
                 const formatCountedDate = (iso) => {
@@ -4185,9 +4188,9 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
                   </svg>
                 );
 
-                const selectedGroupObj = streakGroupFilter === "ALL"
-                  ? null
-                  : allGroupRows.find((g) => String(g.id) === String(streakGroupFilter)) || null;
+                const selectedGroupObj = activeGroupId
+                  ? allGroupRows.find((g) => String(g.id) === String(activeGroupId)) || null
+                  : null;
 
                 return (
                   <div className="pg-sh-history-tab pg-rn-stack" style={{ gap: 14 }}>
@@ -4218,28 +4221,8 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
                             scrollbarWidth: "none"
                           }}
                         >
-                          <button
-                            type="button"
-                            role="tab"
-                            aria-selected={streakGroupFilter === "ALL"}
-                            onClick={() => setStreakGroupFilter("ALL")}
-                            style={{
-                              flex: "0 0 auto",
-                              padding: "5px 11px",
-                              borderRadius: 999,
-                              fontSize: "0.72rem",
-                              fontWeight: 700,
-                              cursor: "pointer",
-                              border: streakGroupFilter === "ALL" ? "1px solid #38BDF8" : "1px solid rgba(148,163,210,0.25)",
-                              background: streakGroupFilter === "ALL" ? "linear-gradient(135deg, rgba(56,189,248,0.25), rgba(99,102,241,0.32))" : "rgba(10,14,34,0.7)",
-                              color: streakGroupFilter === "ALL" ? "#ffffff" : "#9ba6c0",
-                              whiteSpace: "nowrap"
-                            }}
-                          >
-                            All ({rawCountedCycles.length})
-                          </button>
                           {allGroupRows.map((g) => {
-                            const active = String(streakGroupFilter) === String(g.id);
+                            const active = String(activeGroupId) === String(g.id);
                             const isDone = String(g.status || "").toUpperCase() === "COMPLETED";
                             return (
                               <button
