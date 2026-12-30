@@ -113,8 +113,8 @@ const StreakArcBadge = ({ count = 0, variant = "gold", onClick }) => {
       type="button"
       className={`pg-streak-arc-square is-${variant}`}
       onClick={onClick}
-      aria-label={`${displayCount} successful streak${displayCount === 1 ? "" : "s"}. View streak history`}
-      title="View streak history"
+      aria-label={`${displayCount} day platform streak. View streak history`}
+      title="Platform Streak — View streak history"
     >
       <svg className="pg-streak-arc-svg" viewBox="0 0 200 200" aria-hidden="true">
         <defs>
@@ -193,7 +193,7 @@ const StreakArcBadge = ({ count = 0, variant = "gold", onClick }) => {
 
         <text x="100" y="138" textAnchor="middle" fill="rgba(0,0,0,0.75)" fontSize={countFontSize} fontWeight="900">{displayCount}</text>
         <text x="100" y="135" textAnchor="middle" fill={`url(#pg-arc-num-${uid})`} fontSize={countFontSize} fontWeight="900">{displayCount}</text>
-        <text x="100" y="156" textAnchor="middle" fill={t.label} fontSize="12" fontWeight="800" letterSpacing="2.8">STREAK</text>
+        <text x="100" y="156" textAnchor="middle" fill={t.label} fontSize="9.5" fontWeight="800" letterSpacing="1.6">PLATFORM STREAK</text>
       </svg>
     </button>
   );
