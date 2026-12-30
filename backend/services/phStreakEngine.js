@@ -136,7 +136,7 @@ async function releaseQualifiedGroupGH(client, { memberId, group, cycleId, succe
              SELECT $1,p.member_id,p.member_name,10,10,'OPEN',$2::jsonb,'PH_USER',NOW(),p.id,$3
              FROM ph_requests p WHERE p.id=$4
              ON CONFLICT(source_ph_id,source_installment) WHERE source_ph_id IS NOT NULL DO NOTHING RETURNING id`,
-            [ghId, JSON.stringify({ source:'PH_STREAK',groupId:group.id,sourceCycleId,sourceSuccessNumber:successNumber-6,releasedAtSuccess:successNumber,installment,installments:3,receivingWindowHours:24,masterGhId }), installment, row.ph_id]
+            [ghId, JSON.stringify({ source:'PH_STREAK',groupId:group.id,groupNumber:Number(group.group_number||0),sourceCycleId,sourceSuccessNumber:successNumber-6,releasedAtSuccess:successNumber,installment,installments:3,receivingWindowHours:24,masterGhId }), installment, row.ph_id]
           );
           break;
         } catch (err) {
@@ -365,7 +365,7 @@ async function recordVerifiedPH(client, { ph, memberId, transactionHash, verifie
                    SELECT $1,p.member_id,p.member_name,10,10,'OPEN',$2::jsonb,'PH_USER',NOW(),p.id,$3
                    FROM ph_requests p WHERE p.id=$4
                    ON CONFLICT(source_ph_id,source_installment) WHERE source_ph_id IS NOT NULL DO NOTHING RETURNING id`,
-                  [ghId, JSON.stringify({source:'PH_STREAK',groupId:group.id,sourceCycleId,sourceSuccessNumber:next-6,releasedAtSuccess:next,installment,installments:3,receivingWindowHours:24,masterGhId}), installment, row.ph_id]
+                  [ghId, JSON.stringify({source:'PH_STREAK',groupId:group.id,groupNumber:Number(group.group_number||0),sourceCycleId,sourceSuccessNumber:next-6,releasedAtSuccess:next,installment,installments:3,receivingWindowHours:24,masterGhId}), installment, row.ph_id]
                 );
                 break;
               } catch (err) {

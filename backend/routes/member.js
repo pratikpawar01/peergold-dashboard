@@ -1474,6 +1474,7 @@ router.get('/activity', async (req, res, next) => {
         FROM ph_requests WHERE member_id=$1::uuid ORDER BY created_at DESC LIMIT 100`, [memberId]);
       gh = await db.query(`SELECT g.id,g.requested_amount,g.unmatched_balance,g.status,g.created_at,g.eligible_at,g.gh_type,g.source_ph_id,g.source_installment,g.metadata,
           sp.payment_sent_at AS source_ph_completed_at,
+          COALESCE(NULLIF(g.metadata->>'groupNumber','')::int, cg.group_number, 0) AS streak_group_number,
           COALESCE(linked.gh_user_id,'') AS gh_user_id, COALESCE(linked.gh_username,'') AS gh_username,
           COALESCE(linked.gh_wallet_address,'') AS gh_wallet_address,
           COALESCE(linked.payments,'[]'::jsonb) AS payments,
@@ -1488,6 +1489,7 @@ router.get('/activity', async (req, res, next) => {
           END AS activity_status
         FROM gh_requests g
         LEFT JOIN ph_requests sp ON sp.id=g.source_ph_id
+        LEFT JOIN ph_streak_commitment_groups cg ON cg.id::text=g.metadata->>'groupId'
         LEFT JOIN LATERAL (
           SELECT
             STRING_AGG(DISTINCT COALESCE(NULLIF(m.user_code,''),NULLIF(m.referral_code,''),l.sender_id::text), ', ' ORDER BY COALESCE(NULLIF(m.user_code,''),NULLIF(m.referral_code,''),l.sender_id::text)) AS gh_user_id,
@@ -1729,8 +1731,10 @@ router.get('/activity', async (req, res, next) => {
           phId: row.source_ph_id || '—',
           phCompletedAt: row.source_ph_completed_at || null,
           streakBased: row.metadata?.source === 'PH_STREAK',
-          sourceStreakNumber: Number(row.metadata?.sourceStreakNumber || 0),
-          releasedAtStreak: Number(row.metadata?.releasedAtStreak || 0),
+          groupNumber: Number(row.streak_group_number || row.metadata?.groupNumber || 0),
+          groupGhNumber: Number(row.metadata?.sourceSuccessNumber || row.metadata?.sourceStreakNumber || 0),
+          sourceStreakNumber: Number(row.metadata?.sourceSuccessNumber || row.metadata?.sourceStreakNumber || 0),
+          releasedAtStreak: Number(row.metadata?.releasedAtSuccess || row.metadata?.releasedAtStreak || 0),
           amount: 0,
           unmatchedAmount: 0,
           childCount: 0,
@@ -1748,8 +1752,13 @@ router.get('/activity', async (req, res, next) => {
       group.unmatchedAmount += Number(row.unmatched_balance || 0);
       group.childCount += 1;
       if (row.source_ph_completed_at && !group.phCompletedAt) group.phCompletedAt = row.source_ph_completed_at;
-      if (Number(row.metadata?.sourceStreakNumber || 0) && !group.sourceStreakNumber) {
-        group.sourceStreakNumber = Number(row.metadata.sourceStreakNumber);
+      if (Number(row.streak_group_number || row.metadata?.groupNumber || 0) && !group.groupNumber) {
+        group.groupNumber = Number(row.streak_group_number || row.metadata?.groupNumber);
+      }
+      const rowGhNum = Number(row.metadata?.sourceSuccessNumber || row.metadata?.sourceStreakNumber || 0);
+      if (rowGhNum && !group.groupGhNumber) {
+        group.groupGhNumber = rowGhNum;
+        group.sourceStreakNumber = rowGhNum;
       }
       const isRowCompleted = row.status === 'COMPLETED';
       const rowPayments = Array.isArray(row.payments) ? row.payments : [];
@@ -1814,6 +1823,8 @@ router.get('/activity', async (req, res, next) => {
         phId: group.phId,
         phCompletedAt: group.phCompletedAt,
         streakBased: group.streakBased,
+        groupNumber: group.groupNumber,
+        groupGhNumber: group.groupGhNumber,
         sourceStreakNumber: group.sourceStreakNumber,
         releasedAtStreak: group.releasedAtStreak,
         amount: Number(group.amount.toFixed(2)),
@@ -1842,7 +1853,15 @@ router.get('/activity', async (req, res, next) => {
       if (pDiff !== 0) return pDiff;
       return String(a.masterGhId || a.id || '').localeCompare(String(b.masterGhId || b.id || ''));
     });
-    groupedGhRecords.forEach((rec, idx) => { rec.recordNumber = idx + 1; });
+    const perGroupGhCounter = new Map();
+    groupedGhRecords.forEach((rec, idx) => {
+      rec.recordNumber = idx + 1;
+      if (!rec.groupGhNumber && rec.groupNumber > 0) {
+        const nextNum = (perGroupGhCounter.get(rec.groupNumber) || 0) + 1;
+        perGroupGhCounter.set(rec.groupNumber, nextNum);
+        rec.groupGhNumber = nextNum;
+      }
+    });
 
     const ghActivity = groupedGhRecords.filter(row => row.status !== 'COMPLETED');
     const ghHistory = groupedGhRecords.filter(row => row.status === 'COMPLETED');

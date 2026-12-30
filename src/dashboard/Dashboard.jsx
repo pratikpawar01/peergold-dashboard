@@ -5619,7 +5619,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
                   </span>
                   <div>
                     <h3 className="pg-ghr-title">GH Records</h3>
-                    <p className="pg-ghr-sub">Track GH for streak, assign, amount, received date and status.</p>
+                    <p className="pg-ghr-sub">Track GH by group, assign, amount, received date and status.</p>
                   </div>
                 </div>
                 <div className="pg-gh-tabs seg" role="tablist" aria-label="GH activity views">
@@ -5683,7 +5683,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
                                 <div className="pg-ghr-row-top">
                                   <div className="pg-ghr-cell pg-ghr-streak-cell">
                                     <span className="pg-ghr-flame" aria-hidden="true"><FlameIcon size={14} /></span>
-                                    <strong>{row.streakBased ? `GH for Streak ${row.sourceStreakNumber || "—"}` : "GH Record"}</strong>
+                                    <strong>{row.streakBased ? (row.groupNumber ? `Group ${row.groupNumber} · GH #${row.groupGhNumber || row.sourceStreakNumber || "—"}` : `GH #${row.groupGhNumber || row.sourceStreakNumber || "—"}`) : "GH Record"}</strong>
                                   </div>
 
                                   <div className="pg-ghr-vdiv" aria-hidden="true" />
@@ -7509,7 +7509,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
                     <h3 id="pg-ghr-modal-title">
                       {isWorking
                         ? "Working Income GH Splits"
-                        : (ghDetailsRow.streakBased ? `GH for Streak ${ghDetailsRow.sourceStreakNumber || "—"}` : "GH Payment Details")}
+                        : (ghDetailsRow.streakBased ? (ghDetailsRow.groupNumber ? `Group ${ghDetailsRow.groupNumber} · GH #${ghDetailsRow.groupGhNumber || ghDetailsRow.sourceStreakNumber || "—"}` : `GH #${ghDetailsRow.groupGhNumber || ghDetailsRow.sourceStreakNumber || "—"}`) : "GH Payment Details")}
                     </h3>
                   </div>
                   <div className="pg-ghr-modal-meta mono">
