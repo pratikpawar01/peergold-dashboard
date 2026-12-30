@@ -5674,7 +5674,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
                           const displayGhId = row.masterGhId || row.id || "—";
                           const displayPhId = row.phId || "—";
                           const receivedDisplay = formatDateTimeNoTz(isCompleted ? (row.completedAt || row.receivedAt) : row.receivedAt);
-                          const phDoneDisplay = row.phCompletedAt ? formatDateTimeNoTz(row.phCompletedAt) : "";
+                          const releasedDisplay = formatDateTimeNoTz(row.createdAt || row.dueAt);
                           return (
                             <article className={`pg-ghr-card ${statusClass}`} key={`${row.id}-${row.phId}-${index}`}>
                               <span className="pg-ghr-num mono">{serial}</span>
@@ -5690,14 +5690,12 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
 
                                   <div className="pg-ghr-cell pg-ghr-ph-cell">
                                     <svg className="pg-ghr-ic pg-ghr-ic-gold" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                                      <polyline points="14 2 14 8 20 8" />
-                                      <line x1="8" y1="13" x2="16" y2="13" />
-                                      <line x1="8" y1="17" x2="13" y2="17" />
+                                      <circle cx="12" cy="12" r="10" />
+                                      <polyline points="12 6 12 12 16 14" />
                                     </svg>
                                     <div className="pg-ghr-ph-stack">
-                                      <span className="pg-ghr-ph-id mono">{displayPhId}</span>
-                                      {phDoneDisplay && <small className="pg-ghr-ph-date">{phDoneDisplay}</small>}
+                                      <small className="pg-ghr-ph-date">Released</small>
+                                      <span className="pg-ghr-ph-id mono">{releasedDisplay}</span>
                                     </div>
                                   </div>
 
@@ -7513,7 +7511,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
                     </h3>
                   </div>
                   <div className="pg-ghr-modal-meta mono">
-                    {!isWorking && <span>PH: <b>{ghDetailsRow.phId || "—"}</b></span>}
+                    {!isWorking && <span>Released: <b>{formatDateTimeNoTz(ghDetailsRow.createdAt || ghDetailsRow.dueAt)}</b></span>}
                     <span>GH: <b>{ghDetailsRow.masterGhId || ghDetailsRow.id || "—"}</b></span>
                     <span>Total: <b className="pg-ghr-amount">{Number(ghDetailsRow.amount || 0).toFixed(2)} USDT</b></span>
                   </div>
