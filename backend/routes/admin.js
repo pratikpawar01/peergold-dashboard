@@ -7,6 +7,7 @@ const { generateId } = require("../idGenerator");
 const { recordCompletedPhIncome } = require("../services/commissionEngine");
 const { readPinWalletSettings } = require("../services/pinWalletRotation");
 const adminDataReset = require("../services/adminDataReset");
+const adminLogin2fa = require("../services/adminLogin2fa");
 const router = express.Router();
 
 const dataResetLimiter = require("express-rate-limit").rateLimit({
@@ -17,7 +18,19 @@ const dataResetLimiter = require("express-rate-limit").rateLimit({
   message: { success: false, message: "Too many Data Reset security attempts. Please wait 15 minutes and try again." }
 });
 
-const DEPARTMENTS = ["members", "pin_management", "ph_requests", "treasury", "reports", "system_settings", "admin_roles", "link_swap", "system_wallet", "telegram_management"];
+const DEPARTMENTS = [
+  "reports",
+  "members",
+  "pin_management",
+  "system_wallet",
+  "ph_requests",
+  "link_swap",
+  "support",
+  "treasury",
+  "admin_roles",
+  "system_settings",
+  "telegram_management"
+];
 function safeEqual(left, right) {
   const a = crypto.createHash("sha256").update(String(left || "")).digest();
   const b = crypto.createHash("sha256").update(String(right || "")).digest();
@@ -74,6 +87,9 @@ router.post("/login", adminLoginLimiter, async (req,res,next)=>{
     const adminPassword=String(process.env.ADMIN_PASSWORD||"");
     if(adminEmail && adminPassword.length>=12 && email===adminEmail && safeEqual(password,adminPassword)){
       const admin={id:"peergold-master-admin",name:"Administrator",email,role:"admin",departments:DEPARTMENTS};
+      if(adminLogin2fa.isAdmin2faRequired()){
+        return res.json(await adminLogin2fa.beginLogin2fa(admin));
+      }
       return res.json({success:true,admin,token:createToken(admin)});
     }
     const result=await pool.query("SELECT * FROM admin_accounts WHERE email=$1",[email]);
@@ -81,36 +97,95 @@ router.post("/login", adminLoginLimiter, async (req,res,next)=>{
     if(!row || row.status!=="active" || !(await bcrypt.compare(password,row.password_hash))){
       return res.status(401).json({success:false,message:"Incorrect admin email or password."});
     }
-    const admin={id:row.id,name:row.name,email:row.email,role:"department_admin",departments:row.departments};
+    const isCoMaster = row.role==="master_admin" || (Array.isArray(row.departments) && row.departments.includes("admin_roles"));
+    const admin={
+      id:row.id,
+      name:row.name,
+      email:row.email,
+      role:isCoMaster?"master_admin":"department_admin",
+      departments:isCoMaster?DEPARTMENTS:row.departments
+    };
+    if(adminLogin2fa.isAdmin2faRequired()){
+      return res.json(await adminLogin2fa.beginLogin2fa(admin));
+    }
     return res.json({success:true,admin,token:createToken(admin)});
+  } catch(error){next(error);}
+});
+
+router.post("/login/2fa/confirm-setup", adminLoginLimiter, async (req,res,next)=>{
+  try {
+    const challengeToken=String(req.body?.challengeToken||"");
+    const code=String(req.body?.code||"");
+    const result=await adminLogin2fa.confirmLogin2faSetup({challengeToken,code,allDepartments:DEPARTMENTS});
+    await audit(result.admin.email,"admin_2fa_enabled",result.admin.email,{role:result.admin.role}).catch(()=>{});
+    return res.json(result);
+  } catch(error){next(error);}
+});
+
+router.post("/login/2fa/verify", adminLoginLimiter, async (req,res,next)=>{
+  try {
+    const challengeToken=String(req.body?.challengeToken||"");
+    const code=String(req.body?.code||"");
+    const backupCode=String(req.body?.backupCode||"");
+    const result=await adminLogin2fa.verifyLogin2fa({challengeToken,code,backupCode,allDepartments:DEPARTMENTS});
+    if(result.usedBackupCode){
+      await audit(result.admin.email,"admin_2fa_backup_used",result.admin.email,{backupCodesRemaining:result.backupCodesRemaining}).catch(()=>{});
+    }
+    return res.json(result);
   } catch(error){next(error);}
 });
 
 router.use(requireAuth,requireAdmin);
 router.get("/roles",requireMaster,async(_req,res,next)=>{
-  try{const r=await pool.query("SELECT id,name,email,departments,status,created_at,updated_at FROM admin_accounts ORDER BY created_at DESC");res.json({success:true,admins:r.rows});}catch(e){next(e);}
+  try{
+    const r=await pool.query("SELECT id,name,email,role,departments,status,totp_enabled_at,created_at,updated_at FROM admin_accounts ORDER BY created_at DESC");
+    res.json({success:true,admins:r.rows,twoFactorRequired:adminLogin2fa.isAdmin2faRequired()});
+  }catch(e){next(e);}
 });
 router.post("/roles",requireMaster,async(req,res,next)=>{
   try{
-    
     const name=String(req.body.name||"").trim(),email=String(req.body.email||"").trim().toLowerCase(),password=String(req.body.password||"");
-    const departments=[...new Set(Array.isArray(req.body.departments)?req.body.departments:[])];
+    const requestedMaster = req.body.role==="master_admin" || req.body.fullMasterAccess===true;
+    let departments=[...new Set(Array.isArray(req.body.departments)?req.body.departments:[])];
+    const isCoMaster = requestedMaster || departments.includes("admin_roles") || DEPARTMENTS.every(d=>departments.includes(d));
+    if(isCoMaster) departments=[...DEPARTMENTS];
+    const role = isCoMaster ? "master_admin" : "department_admin";
     if(name.length<2||!/^\S+@\S+\.\S+$/.test(email)||password.length<12||departments.length===0||departments.some(d=>!DEPARTMENTS.includes(d))) return res.status(400).json({success:false,message:"Enter a valid name, email, password (12+ characters) and at least one valid department."});
     const hash=await bcrypt.hash(password,12),id=crypto.randomUUID();
-    const r=await pool.query("INSERT INTO admin_accounts(id,name,email,password_hash,departments) VALUES($1,$2,$3,$4,$5) RETURNING id,name,email,departments,status,created_at,updated_at",[id,name,email,hash,departments]);
-    await audit(req.auth.email,"admin_created",email,{departments});
+    const r=await pool.query("INSERT INTO admin_accounts(id,name,email,password_hash,role,departments) VALUES($1,$2,$3,$4,$5,$6) RETURNING id,name,email,role,departments,status,totp_enabled_at,created_at,updated_at",[id,name,email,hash,role,departments]);
+    await audit(req.auth.email,"admin_created",email,{role,departments});
     res.status(201).json({success:true,admin:r.rows[0]});
   }catch(e){if(e.code==="23505")return res.status(409).json({success:false,message:"An admin already exists with this email."});next(e);}
 });
 router.put("/roles/:id",requireMaster,async(req,res,next)=>{
   try{
-    const departments=[...new Set(Array.isArray(req.body.departments)?req.body.departments:[])];
+    const requestedMaster = req.body.role==="master_admin" || req.body.fullMasterAccess===true;
+    let departments=[...new Set(Array.isArray(req.body.departments)?req.body.departments:[])];
+    const isCoMaster = requestedMaster || departments.includes("admin_roles") || DEPARTMENTS.every(d=>departments.includes(d));
+    if(isCoMaster) departments=[...DEPARTMENTS];
+    const role = isCoMaster ? "master_admin" : "department_admin";
     const status=req.body.status||"active";
+    const newPassword=String(req.body.password||"");
     if(String(req.body.name||"").trim().length<2||!departments.length||departments.some(d=>!DEPARTMENTS.includes(d))||!["active","disabled"].includes(status))return res.status(400).json({success:false,message:"Select valid departments and status."});
-    const r=await pool.query("UPDATE admin_accounts SET name=$1,departments=$2,status=$3,updated_at=NOW() WHERE id=$4 RETURNING id,name,email,departments,status,created_at,updated_at",[String(req.body.name||"").trim(),departments,status,req.params.id]);
+    if(newPassword && newPassword.length<12) return res.status(400).json({success:false,message:"New password must be at least 12 characters."});
+    let r;
+    if(newPassword){
+      const hash=await bcrypt.hash(newPassword,12);
+      r=await pool.query("UPDATE admin_accounts SET name=$1,role=$2,departments=$3,status=$4,password_hash=$5,updated_at=NOW() WHERE id=$6 RETURNING id,name,email,role,departments,status,totp_enabled_at,created_at,updated_at",[String(req.body.name||"").trim(),role,departments,status,hash,req.params.id]);
+    } else {
+      r=await pool.query("UPDATE admin_accounts SET name=$1,role=$2,departments=$3,status=$4,updated_at=NOW() WHERE id=$5 RETURNING id,name,email,role,departments,status,totp_enabled_at,created_at,updated_at",[String(req.body.name||"").trim(),role,departments,status,req.params.id]);
+    }
     if(!r.rowCount)return res.status(404).json({success:false,message:"Admin not found."});
-    await audit(req.auth.email,"admin_permissions_updated",r.rows[0].email,{departments,status});
+    await audit(req.auth.email,"admin_permissions_updated",r.rows[0].email,{role,departments,status,passwordChanged:Boolean(newPassword)});
     res.json({success:true,admin:r.rows[0]});
+  }catch(e){next(e);}
+});
+router.post("/roles/:id/reset-2fa",requireMaster,async(req,res,next)=>{
+  try{
+    const updated=await adminLogin2fa.resetAccount2fa(req.params.id);
+    if(!updated)return res.status(404).json({success:false,message:"Admin not found."});
+    await audit(req.auth.email,"admin_2fa_reset",updated.email,{});
+    res.json({success:true,admin:updated,message:`2FA reset for ${updated.email}. They will scan a new Google Authenticator QR code on their next login.`});
   }catch(e){next(e);}
 });
 function adminDateRange(req) {
@@ -557,11 +632,25 @@ router.get('/streak-data', requireDepartment('reports'), async(req,res,next)=>{
       NULL::timestamptz AS post_restore_ph_deadline_at,
       COALESCE(ev.total_ph_events,0)::int AS total_ph_events,COALESCE(ev.total_ph_value,0)::numeric AS total_ph_value,
       COALESCE(ev.gh_eligible_count,0)::int AS gh_eligible_count,COALESCE(ev.gh_eligible_value,0)::numeric AS gh_eligible_value,
-      ev.last_event_type,ev.last_event_at,COALESCE(g.groups,'[]'::json) AS commitment_groups
+      ev.last_event_type,ev.last_event_at,COALESCE(g.groups,'[]'::json) AS commitment_groups,
+      COALESCE(g.active_group_count,0)::int AS active_group_count,
+      COALESCE(g.completed_group_count,0)::int AS completed_group_count
       FROM members m
-      LEFT JOIN LATERAL (SELECT SUM(ph_quantity) AS daily_ph_commitment,MIN(successful_streak_count) AS successful_streak_count,
-        MIN(created_at) AS started_at,MAX(created_at) AS updated_at,
-        json_agg(json_build_object('groupNumber',group_number,'phQuantity',ph_quantity,'successfulStreakCount',successful_streak_count,'qualifiedAt',qualified_at) ORDER BY group_number) AS groups
+      LEFT JOIN LATERAL (SELECT
+        COALESCE(SUM(ph_quantity) FILTER (WHERE status='ACTIVE'), 0) AS daily_ph_commitment,
+        COALESCE(MIN(successful_streak_count) FILTER (WHERE status='ACTIVE'), MAX(successful_streak_count), 0) AS successful_streak_count,
+        COUNT(*) FILTER (WHERE status='ACTIVE')::int AS active_group_count,
+        COUNT(*) FILTER (WHERE status='COMPLETED')::int AS completed_group_count,
+        MIN(created_at) AS started_at,MAX(COALESCE(completed_at, created_at)) AS updated_at,
+        json_agg(json_build_object(
+          'groupNumber',group_number,
+          'phQuantity',ph_quantity,
+          'successfulStreakCount',successful_streak_count,
+          'maxStreakDays',COALESCE(max_streak_days,45),
+          'status',status,
+          'qualifiedAt',qualified_at,
+          'completedAt',completed_at
+        ) ORDER BY group_number) AS groups
         FROM ph_streak_commitment_groups WHERE member_id=m.id) g ON TRUE
       LEFT JOIN LATERAL (SELECT completed_quantity AS completed_ph_count,status AS streak_status,restoration_deadline_at
         FROM ph_streak_daily_cycles WHERE member_id=m.id ORDER BY cycle_date DESC LIMIT 1) c ON TRUE
@@ -670,7 +759,7 @@ router.get('/platform-settings', requireDepartment('system_settings'), async(_re
   try {
     const r=await pool.query("SELECT value FROM app_settings WHERE key='platform_settings'");
     const v=r.rows[0]?.value||{};
-    res.json({success:true,settings:{pinPrice:Number(v.pinPrice??1),ghDueHours:Number(v.ghDueHours??24)}});
+    res.json({success:true,settings:{pinPrice:Number(v.pinPrice??1),ghDueHours:Number(v.ghDueHours??24),maxGroupStreakDays:Number(v.maxGroupStreakDays??45)}});
   } catch(e){next(e);}
 });
 router.put('/platform-settings', requireDepartment('system_settings'), async(req,res,next)=>{
@@ -678,11 +767,12 @@ router.put('/platform-settings', requireDepartment('system_settings'), async(req
     const body=req.body||{}, updates={};
     if(Object.prototype.hasOwnProperty.call(body,'pinPrice')){const n=Number(body.pinPrice);if(!Number.isFinite(n)||n<=0||n>100000)return res.status(400).json({success:false,message:'PIN price must be greater than 0 and no more than 100,000 USDT.'});updates.pinPrice=n;}
     if(Object.prototype.hasOwnProperty.call(body,'ghDueHours')){const n=Number(body.ghDueHours);if(!Number.isInteger(n)||n<1||n>720)return res.status(400).json({success:false,message:'GH action window must be a whole number from 1 to 720 hours.'});updates.ghDueHours=n;}
+    if(Object.prototype.hasOwnProperty.call(body,'maxGroupStreakDays')){const n=Number(body.maxGroupStreakDays);if(!Number.isInteger(n)||n<7||n>365)return res.status(400).json({success:false,message:'Max group streak days must be a whole number from 7 to 365.'});updates.maxGroupStreakDays=n;}
     if(!Object.keys(updates).length)return res.status(400).json({success:false,message:'No supported platform settings were supplied.'});
     // Merge supplied keys atomically; do not replace unrelated settings.
     await pool.query("INSERT INTO app_settings(key,value) VALUES('platform_settings',$1::jsonb) ON CONFLICT(key) DO UPDATE SET value=COALESCE(app_settings.value,'{}'::jsonb) || EXCLUDED.value",[JSON.stringify(updates)]);
     const r=await pool.query("SELECT value FROM app_settings WHERE key='platform_settings'");const v=r.rows[0]?.value||{};
-    const settings={pinPrice:Number(v.pinPrice??1),ghDueHours:Number(v.ghDueHours??24)};
+    const settings={pinPrice:Number(v.pinPrice??1),ghDueHours:Number(v.ghDueHours??24),maxGroupStreakDays:Number(v.maxGroupStreakDays??45)};
     await audit(req.auth.email,'platform_settings_updated',null,{updated:updates,settings});
     res.json({success:true,settings});
   } catch(e){next(e);}

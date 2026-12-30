@@ -1,6 +1,94 @@
 const { generateId } = require('../idGenerator');
 const { isZeroStreakPh, getStreakCycleStartMs, getPhGraceDeadlineMs } = require('./phStreakDeadlines');
 
+const DEFAULT_MAX_GROUP_STREAK_DAYS = 45;
+
+async function getMaxGroupStreakDays(client) {
+  try {
+    const r = await client.query("SELECT value FROM app_settings WHERE key='platform_settings'");
+    const raw = Number(r.rows[0]?.value?.maxGroupStreakDays);
+    if (Number.isInteger(raw) && raw >= 7 && raw <= 365) return raw;
+  } catch {
+    // Fallback safely to 45 if app_settings is unavailable.
+  }
+  return DEFAULT_MAX_GROUP_STREAK_DAYS;
+}
+
+async function completeGroupIfLimitReached(client, { memberId, cycleId, group, next, defaultMaxDays }) {
+  const maxDays = Number(group.max_streak_days || defaultMaxDays || DEFAULT_MAX_GROUP_STREAK_DAYS);
+  if (next < maxDays) return { completed: false, maxDays };
+
+  const activeBeforeRes = await client.query(
+    `SELECT COALESCE(SUM(ph_quantity),0)::int AS total FROM ph_streak_commitment_groups WHERE member_id=$1::uuid AND status='ACTIVE'`,
+    [memberId]
+  );
+  const previousActivePh = Number(activeBeforeRes.rows[0]?.total || 0);
+
+  const closed = await client.query(
+    `UPDATE ph_streak_commitment_groups
+     SET status='COMPLETED', completed_at=COALESCE(completed_at, NOW())
+     WHERE id=$1::uuid AND status='ACTIVE'
+     RETURNING id`,
+    [group.id]
+  );
+  if (!closed.rowCount) return { completed: false, maxDays };
+
+  const activeAfterRes = await client.query(
+    `SELECT COALESCE(SUM(ph_quantity),0)::int AS total FROM ph_streak_commitment_groups WHERE member_id=$1::uuid AND status='ACTIVE'`,
+    [memberId]
+  );
+  const newActivePh = Number(activeAfterRes.rows[0]?.total || 0);
+  const ghReleasesCompleted = Math.max(0, next - 6);
+
+  await client.query(
+    `INSERT INTO ph_streak_event_history(member_id,cycle_id,group_id,event_key,event_type,streak_number,ph_quantity,status,details)
+     VALUES($1::uuid,$2::uuid,$3::uuid,$4,'GROUP_COMPLETED',$5,$6,'COMPLETED',$7::jsonb)
+     ON CONFLICT(event_key) DO NOTHING`,
+    [
+      memberId,
+      cycleId,
+      group.id,
+      `streak-group-completed:${group.id}`,
+      next,
+      Number(group.ph_quantity),
+      JSON.stringify({
+        groupNumber: Number(group.group_number),
+        phQuantity: Number(group.ph_quantity),
+        maxStreakDays: maxDays,
+        ghReleasesCompleted,
+        previousActivePh,
+        newActivePh
+      })
+    ]
+  );
+
+  // Best-effort Telegram notification (never fail verified PH if table is absent).
+  try {
+    await client.query(
+      `INSERT INTO telegram_notification_queue(event_key,member_id,event_type,payload)
+       VALUES($1,$2::uuid,'GROUP_STREAK_COMPLETED',$3::jsonb)
+       ON CONFLICT(event_key) DO NOTHING`,
+      [
+        `group-completed:${group.id}`,
+        memberId,
+        JSON.stringify({
+          groupNumber: Number(group.group_number),
+          phQuantity: Number(group.ph_quantity),
+          streakCount: next,
+          maxStreakDays: maxDays,
+          ghReleasesCompleted,
+          previousActivePh,
+          newActivePh
+        })
+      ]
+    );
+  } catch {
+    // Non-blocking notification failure.
+  }
+
+  return { completed: true, maxDays, previousActivePh, newActivePh };
+}
+
 // PostgreSQL DATE columns come back from node-pg as JS Date objects in local time.
 // String(date).slice(0, 10) produces "Thu Dec 24" (Invalid Date!) instead of "2026-12-24".
 function toIsoDateKey(value) {
@@ -138,7 +226,7 @@ async function recordVerifiedPH(client, { ph, memberId, transactionHash, verifie
   // reopen/re-award the already-counted daily streak.
   if (cycle.status === 'COMPLETED' || cycle.post_completion_upgrade_pending === true || cycleGroup.rows[0]?.has_incremental_groups === true) {
     const incrementalGroups = await client.query(
-      `SELECT g.id,g.group_number,g.ph_quantity,g.successful_streak_count
+      `SELECT g.id,g.group_number,g.ph_quantity,g.successful_streak_count,g.max_streak_days
        FROM ph_streak_cycle_group_requests cgr
        JOIN ph_streak_cycle_groups cg ON cg.cycle_id=cgr.cycle_id AND cg.group_id=cgr.group_id
        JOIN ph_streak_commitment_groups g ON g.id=cgr.group_id
@@ -157,6 +245,7 @@ async function recordVerifiedPH(client, { ph, memberId, transactionHash, verifie
     if (!canAdvanceCurrentStreak) {
       return { tracked:true, completed, required:Number(cycle.commitment_total), incremental:true, dailyStreakCredited:false, groupAdvanced:false };
     }
+    const defaultMaxDays = await getMaxGroupStreakDays(client);
     for (const group of incrementalGroups.rows) {
       const progress = await client.query(
         `SELECT COUNT(*)::int AS required,COUNT(*) FILTER (WHERE cr.completed_at IS NOT NULL)::int AS completed
@@ -180,6 +269,7 @@ async function recordVerifiedPH(client, { ph, memberId, transactionHash, verifie
         qualified_at=CASE WHEN $2>=7 THEN COALESCE(qualified_at,NOW()) ELSE qualified_at END WHERE id=$1::uuid`, [group.id,next]);
       await client.query(`UPDATE ph_streak_cycle_groups SET success_number=$3 WHERE cycle_id=$1::uuid AND group_id=$2::uuid`, [cycleId,group.id,next]);
       await releaseQualifiedGroupGH(client,{memberId,group,cycleId,successNumber:next});
+      await completeGroupIfLimitReached(client,{memberId,cycleId,group,next,defaultMaxDays});
     }
     if (cycle.post_completion_upgrade_pending === true) {
       // Legacy safety cleanup only: streak-revert system is retired.
@@ -233,8 +323,9 @@ async function recordVerifiedPH(client, { ph, memberId, transactionHash, verifie
   await client.query(`UPDATE ph_streak_daily_cycles SET successful_cycle_number=$2 WHERE id=$1::uuid`,[cycleId,overallNext]);
   await client.query(`UPDATE ph_streak_event_history SET streak_number=$2
     WHERE cycle_id=$1::uuid AND event_type IN ('PH_REQUESTED','PH_COMPLETED')`,[cycleId,overallNext]);
+  const defaultMaxDays = await getMaxGroupStreakDays(client);
   const groups = await client.query(
-    `SELECT g.id,g.group_number,g.ph_quantity,g.successful_streak_count
+    `SELECT g.id,g.group_number,g.ph_quantity,g.successful_streak_count,g.max_streak_days
      FROM ph_streak_cycle_groups cg JOIN ph_streak_commitment_groups g ON g.id=cg.group_id
      WHERE cg.cycle_id=$1::uuid AND g.status='ACTIVE' AND cg.is_incremental=FALSE ORDER BY g.group_number FOR UPDATE OF g`, [cycleId]
   );
@@ -295,7 +386,8 @@ async function recordVerifiedPH(client, { ph, memberId, transactionHash, verifie
         }
       }
     }
+    await completeGroupIfLimitReached(client, { memberId, cycleId, group, next, defaultMaxDays });
   }
   return { tracked:true, completed, required:Number(cycle.commitment_total), cycleCompleted:true, streakAdvanced:true, completionStatus };
 }
-module.exports = { recordVerifiedPH };
+module.exports = { recordVerifiedPH, getMaxGroupStreakDays, DEFAULT_MAX_GROUP_STREAK_DAYS };

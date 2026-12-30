@@ -1,4 +1,5 @@
 const crypto = require("crypto");
+const bcrypt = require("bcryptjs");
 const { pool } = require("../db");
 const totp = require("./totpService");
 
@@ -92,12 +93,24 @@ function safeEqualPassword(left, right) {
   return String(left || "").length > 0 && String(right || "").length > 0 && crypto.timingSafeEqual(a, b);
 }
 
-function verifyMasterAdminPassword(auth, password) {
-  const adminPassword = String(process.env.ADMIN_PASSWORD || "");
-  if (!adminPassword || adminPassword.length < 12) {
-    throw Object.assign(new Error("Master ADMIN_PASSWORD is not configured on the server."), { status: 503 });
+async function verifyMasterAdminPassword(auth, password) {
+  const isPrimaryMaster = !auth?.sub || auth.sub === "peergold-master-admin" || auth.role === "admin";
+  if (isPrimaryMaster) {
+    const adminPassword = String(process.env.ADMIN_PASSWORD || "");
+    if (!adminPassword || adminPassword.length < 12) {
+      throw Object.assign(new Error("Master ADMIN_PASSWORD is not configured on the server."), { status: 503 });
+    }
+    if (!safeEqualPassword(password, adminPassword)) {
+      throw Object.assign(new Error("Incorrect Master Admin password."), { status: 401, code: "INVALID_PASSWORD" });
+    }
+    return true;
   }
-  if (!safeEqualPassword(password, adminPassword)) {
+  const r = await pool.query("SELECT password_hash, role, status FROM admin_accounts WHERE id=$1", [auth.sub]);
+  const row = r.rows[0];
+  if (!row || row.status !== "active" || row.role !== "master_admin") {
+    throw Object.assign(new Error("Master Admin access required."), { status: 403 });
+  }
+  if (!(await bcrypt.compare(String(password || ""), row.password_hash))) {
     throw Object.assign(new Error("Incorrect Master Admin password."), { status: 401, code: "INVALID_PASSWORD" });
   }
   return true;
@@ -180,7 +193,7 @@ async function getStatus() {
 
 async function startTotpSetup({ auth, password }) {
   assertResetEnabled();
-  verifyMasterAdminPassword(auth, password);
+  await verifyMasterAdminPassword(auth, password);
 
   const secret = totp.generateBase32Secret(20);
   const encryptedSecret = totp.encryptSecret(secret);
@@ -241,7 +254,7 @@ async function unlockDataReset({ auth, password }) {
       { status: 409, code: "TOTP_NOT_CONFIGURED" }
     );
   }
-  verifyMasterAdminPassword(auth, password);
+  await verifyMasterAdminPassword(auth, password);
   const unlock = totp.createUnlockToken({
     adminId: auth.sub || auth.id || "peergold-master-admin",
     adminEmail: auth.email,

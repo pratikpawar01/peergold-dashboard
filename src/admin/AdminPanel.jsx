@@ -30,6 +30,14 @@ export default function AdminPanel() {
   const [email, setEmail] = useState(IS_DEV ? DEMO_EMAIL : "");
   const [password, setPassword] = useState(IS_DEV ? DEMO_PASSWORD : "");
   const [error, setError] = useState("");
+  const [loginBusy, setLoginBusy] = useState(false);
+  const [twoFaStage, setTwoFaStage] = useState(null); // null | 'setup' | 'verify' | 'backup_codes'
+  const [twoFaData, setTwoFaData] = useState(null);
+  const [twoFaCode, setTwoFaCode] = useState("");
+  const [useBackupCode, setUseBackupCode] = useState(false);
+  const [backupCodeInput, setBackupCodeInput] = useState("");
+  const [pendingSession, setPendingSession] = useState(null);
+  const [copiedKey, setCopiedKey] = useState(false);
   const adminPageStorageKey = `pg-admin-active-page:${admin?.id || admin?.adminId || admin?.email || "session"}`;
   const adminPageAllowed = (candidate, currentAdmin) => {
     if (!currentAdmin) return candidate === "Overview";
@@ -123,9 +131,32 @@ export default function AdminPanel() {
     }
   }, [admin]);
 
+  function finishAdminLogin(adminData, token) {
+    const adminSession = { ...adminData, token };
+    sessionStorage.setItem("pg-admin-session", JSON.stringify(adminSession));
+    setTwoFaStage(null);
+    setTwoFaData(null);
+    setTwoFaCode("");
+    setBackupCodeInput("");
+    setUseBackupCode(false);
+    setPendingSession(null);
+    setAdmin(adminSession);
+  }
+
+  function resetTwoFaLogin() {
+    setTwoFaStage(null);
+    setTwoFaData(null);
+    setTwoFaCode("");
+    setBackupCodeInput("");
+    setUseBackupCode(false);
+    setPendingSession(null);
+    setError("");
+  }
+
   async function handleLogin(event) {
     event.preventDefault();
     setError("");
+    setLoginBusy(true);
     try {
       const response = await fetch(`${API}/admin/login`, {
         method: "POST", headers: { "Content-Type": "application/json" },
@@ -134,17 +165,88 @@ export default function AdminPanel() {
       const responseText = await response.text();
       let data = {};
       try { data = responseText ? JSON.parse(responseText) : {}; } catch {
-        throw new Error(`Admin API returned a non-JSON response (HTTP ${response.status}). This usually means the Vercel API route was not reached.`);
+        throw new Error(`Admin API returned a non-JSON response (HTTP ${response.status}).`);
       }
-      if (!response.ok || !data.success || !data.token) {
+      if (!response.ok || !data.success) {
         setError(data.message || `Admin sign in failed (HTTP ${response.status}).`);
         return;
       }
-      const adminSession = { ...data.admin, token: data.token };
-      sessionStorage.setItem("pg-admin-session", JSON.stringify(adminSession));
-      setAdmin(adminSession);
+      if (data.requires2faSetup) {
+        setTwoFaData(data);
+        setTwoFaCode("");
+        setTwoFaStage("setup");
+        return;
+      }
+      if (data.requires2fa) {
+        setTwoFaData(data);
+        setTwoFaCode("");
+        setBackupCodeInput("");
+        setUseBackupCode(false);
+        setTwoFaStage("verify");
+        return;
+      }
+      if (!data.token) {
+        setError("Admin sign in did not return a session token.");
+        return;
+      }
+      finishAdminLogin(data.admin, data.token);
     } catch (loginError) {
       setError(loginError?.message || "Unable to reach the admin API. Check the deployed /api/admin/login route.");
+    } finally {
+      setLoginBusy(false);
+    }
+  }
+
+  async function handleConfirm2faSetup(event) {
+    event.preventDefault();
+    setError("");
+    setLoginBusy(true);
+    try {
+      const response = await fetch(`${API}/admin/login/2fa/confirm-setup`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ challengeToken: twoFaData?.challengeToken, code: twoFaCode })
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data.success || !data.token) {
+        setError(data.message || "Invalid 6-digit authenticator code.");
+        return;
+      }
+      if (Array.isArray(data.backupCodes) && data.backupCodes.length > 0) {
+        setPendingSession({ admin: data.admin, token: data.token, backupCodes: data.backupCodes });
+        setTwoFaStage("backup_codes");
+      } else {
+        finishAdminLogin(data.admin, data.token);
+      }
+    } catch (err) {
+      setError(err?.message || "Could not verify Google Authenticator setup.");
+    } finally {
+      setLoginBusy(false);
+    }
+  }
+
+  async function handleVerify2faLogin(event) {
+    event.preventDefault();
+    setError("");
+    setLoginBusy(true);
+    try {
+      const response = await fetch(`${API}/admin/login/2fa/verify`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          challengeToken: twoFaData?.challengeToken,
+          code: useBackupCode ? "" : twoFaCode,
+          backupCode: useBackupCode ? backupCodeInput : ""
+        })
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data.success || !data.token) {
+        setError(data.message || "Invalid verification code.");
+        return;
+      }
+      finishAdminLogin(data.admin, data.token);
+    } catch (err) {
+      setError(err?.message || "Could not verify 2FA code.");
+    } finally {
+      setLoginBusy(false);
     }
   }
 
@@ -174,20 +276,100 @@ export default function AdminPanel() {
 
   if (!admin) return (
     <main className="pg-admin-login" data-theme="midnight-indigo" data-border="antique-bronze">
-      <form className="pg-admin-login-card pg-bl-section pg-bl-accent" onSubmit={handleLogin}>
-        <div className="pg-admin-logo"><ShieldCheck size={25}/></div>
-        <p className="pg-admin-kicker">PEERORBIT CONTROL CENTRE</p>
-        <h1>Admin Portal</h1>
-        <p className="pg-admin-muted">Sign in with your authorized administrator credentials.</p>
-        <label>Email address</label>
-        <input value={email} onChange={e => setEmail(e.target.value)} type="email" required/>
-        <label>Password</label>
-        <input value={password} onChange={e => setPassword(e.target.value)} type="password" required/>
-        {error && <div className="pg-admin-error">{error}</div>}
-        <button className="pg-admin-primary" type="submit">Enter Admin Panel <ArrowUpRight size={17}/></button>
-        {IS_DEV && <div className="pg-admin-demo"><b>Development demo access</b><span>{DEMO_EMAIL}</span><span>{DEMO_PASSWORD}</span></div>}
-        <a className="pg-admin-back" href="/">← Back to Member Portal</a>
-      </form>
+      {twoFaStage === "backup_codes" && pendingSession ? (
+        <div className="pg-admin-login-card pg-bl-section pg-bl-accent" style={{ maxWidth: 460 }}>
+          <div className="pg-admin-logo"><CheckCircle2 size={25}/></div>
+          <p className="pg-admin-kicker">2FA ACTIVATED — SAVE RECOVERY CODES</p>
+          <h1>Backup Recovery Codes</h1>
+          <p className="pg-admin-muted">Save these 10 one-time backup codes somewhere safe (shown once only). You can use them if you ever lose your phone.</p>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 8, margin: "14px 0" }}>
+            {pendingSession.backupCodes.map(code => (
+              <code key={code} style={{ padding: "8px 10px", textAlign: "center", borderRadius: 8, background: "rgba(8, 12, 31, 0.9)", border: "1px solid rgba(255, 186, 43, 0.35)", color: "#ffe08a", fontWeight: 700, letterSpacing: 1 }}>
+                {code}
+              </code>
+            ))}
+          </div>
+          <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 10 }}>
+            <button type="button" className="pg-admin-outline" style={{ flex: "1 1 140px" }} onClick={() => { navigator.clipboard?.writeText(pendingSession.backupCodes.join("\n")); setCopiedKey(true); setTimeout(() => setCopiedKey(false), 2000); }}>
+              {copiedKey ? "Copied!" : "Copy All Codes"}
+            </button>
+            <button type="button" className="pg-admin-primary" style={{ flex: "2 1 200px" }} onClick={() => finishAdminLogin(pendingSession.admin, pendingSession.token)}>
+              I Saved Them — Enter Admin <ArrowUpRight size={17}/>
+            </button>
+          </div>
+        </div>
+      ) : twoFaStage === "setup" && twoFaData ? (
+        <form className="pg-admin-login-card pg-bl-section pg-bl-accent" style={{ maxWidth: 460 }} onSubmit={handleConfirm2faSetup}>
+          <div className="pg-admin-logo"><ShieldCheck size={25}/></div>
+          <p className="pg-admin-kicker">ONE-TIME 2FA SETUP</p>
+          <h1>Connect Google Authenticator</h1>
+          <p className="pg-admin-muted">Scan this QR code in Google Authenticator on your phone for <b>{twoFaData.account}</b>, then enter the 6-digit code below.</p>
+          {twoFaData.qrDataUrl && (
+            <div style={{ display: "flex", justifyContent: "center", margin: "14px 0" }}>
+              <div style={{ background: "#ffffff", padding: 10, borderRadius: 12, boxShadow: "0 8px 24px rgba(0,0,0,0.35)" }}>
+                <img src={twoFaData.qrDataUrl} alt="Google Authenticator QR Code" width={200} height={200} style={{ display: "block" }} />
+              </div>
+            </div>
+          )}
+          <div style={{ padding: 10, borderRadius: 10, background: "rgba(8, 12, 31, 0.85)", border: "1px solid rgba(255, 186, 43, 0.3)", marginBottom: 12 }}>
+            <small style={{ color: "#aebbd8", display: "block", marginBottom: 4 }}>Or enter setup key manually:</small>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
+              <code style={{ fontSize: 13, letterSpacing: 1.2, color: "#ffe08a", fontWeight: 700 }}>{twoFaData.manualKey}</code>
+              <button type="button" className="pg-admin-outline" style={{ padding: "4px 10px", fontSize: 12 }} onClick={() => { navigator.clipboard?.writeText(twoFaData.rawSecret); setCopiedKey(true); setTimeout(() => setCopiedKey(false), 2000); }}>
+                {copiedKey ? "Copied" : "Copy Key"}
+              </button>
+            </div>
+          </div>
+          <label>6-Digit Authenticator Code</label>
+          <input value={twoFaCode} onChange={e => setTwoFaCode(e.target.value.replace(/\D/g, "").slice(0, 6))} inputMode="numeric" autoComplete="one-time-code" placeholder="123456" maxLength={6} required autoFocus/>
+          {error && <div className="pg-admin-error">{error}</div>}
+          <button className="pg-admin-primary" type="submit" disabled={loginBusy || twoFaCode.length !== 6}>
+            {loginBusy ? "Verifying..." : "Activate 2FA & Sign In"} <ArrowUpRight size={17}/>
+          </button>
+          <button type="button" className="pg-admin-back" style={{ background: "none", border: 0, cursor: "pointer" }} onClick={resetTwoFaLogin}>← Cancel & Back to Sign In</button>
+        </form>
+      ) : twoFaStage === "verify" && twoFaData ? (
+        <form className="pg-admin-login-card pg-bl-section pg-bl-accent" onSubmit={handleVerify2faLogin}>
+          <div className="pg-admin-logo"><ShieldCheck size={25}/></div>
+          <p className="pg-admin-kicker">TWO-FACTOR VERIFICATION</p>
+          <h1>Enter Authenticator Code</h1>
+          <p className="pg-admin-muted">Open Google Authenticator for <b>{twoFaData.account}</b> and enter your 6-digit code.</p>
+          {!useBackupCode ? (
+            <>
+              <label>6-Digit Google Authenticator Code</label>
+              <input value={twoFaCode} onChange={e => setTwoFaCode(e.target.value.replace(/\D/g, "").slice(0, 6))} inputMode="numeric" autoComplete="one-time-code" placeholder="123456" maxLength={6} required autoFocus/>
+            </>
+          ) : (
+            <>
+              <label>One-Time Backup Recovery Code</label>
+              <input value={backupCodeInput} onChange={e => setBackupCodeInput(e.target.value.toUpperCase().slice(0, 12))} placeholder="ABCD-1234" required autoFocus/>
+            </>
+          )}
+          {error && <div className="pg-admin-error">{error}</div>}
+          <button className="pg-admin-primary" type="submit" disabled={loginBusy || (!useBackupCode && twoFaCode.length !== 6) || (useBackupCode && backupCodeInput.trim().length < 6)}>
+            {loginBusy ? "Verifying..." : "Verify & Enter Admin"} <ArrowUpRight size={17}/>
+          </button>
+          <button type="button" className="pg-admin-back" style={{ background: "none", border: 0, cursor: "pointer" }} onClick={() => { setUseBackupCode(v => !v); setError(""); }}>
+            {useBackupCode ? "Use 6-digit Google Authenticator code instead" : "Lost phone? Use a Backup Recovery Code"}
+          </button>
+          <button type="button" className="pg-admin-back" style={{ background: "none", border: 0, cursor: "pointer", marginTop: 4 }} onClick={resetTwoFaLogin}>← Back to Sign In</button>
+        </form>
+      ) : (
+        <form className="pg-admin-login-card pg-bl-section pg-bl-accent" onSubmit={handleLogin}>
+          <div className="pg-admin-logo"><ShieldCheck size={25}/></div>
+          <p className="pg-admin-kicker">PEERORBIT CONTROL CENTRE</p>
+          <h1>Admin Portal</h1>
+          <p className="pg-admin-muted">Sign in with your authorized administrator credentials.</p>
+          <label>Email address</label>
+          <input value={email} onChange={e => setEmail(e.target.value)} type="email" required/>
+          <label>Password</label>
+          <input value={password} onChange={e => setPassword(e.target.value)} type="password" required/>
+          {error && <div className="pg-admin-error">{error}</div>}
+          <button className="pg-admin-primary" type="submit" disabled={loginBusy}>{loginBusy ? "Signing in..." : "Enter Admin Panel"} <ArrowUpRight size={17}/></button>
+          {IS_DEV && <div className="pg-admin-demo"><b>Development demo access</b><span>{DEMO_EMAIL}</span><span>{DEMO_PASSWORD}</span></div>}
+          <a className="pg-admin-back" href="/">← Back to Member Portal</a>
+        </form>
+      )}
     </main>
   );
 
@@ -379,18 +561,19 @@ function PinWalletManagementWorkspace() {
 }
 
 function PlatformSettingsWorkspace() {
-  const defaults={pinPrice:1,ghDueHours:24};
+  const defaults={pinPrice:1,ghDueHours:24,maxGroupStreakDays:45};
   const [settings,setSettings]=useState(defaults),[busy,setBusy]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState("");
   async function load(){setBusy(true);setError("");try{const r=await fetch(`${API}/admin/platform-settings`,{headers:adminHeaders()});const d=await r.json();if(!r.ok||!d.success)throw new Error(d.message||"Unable to load platform settings.");setSettings({...defaults,...d.settings});}catch(e){setError(e.message||"Unable to load platform settings.");}finally{setBusy(false);}}
   useEffect(()=>{load();},[]);
-  async function save(e){e.preventDefault();setBusy(true);setError("");setNotice("");try{const r=await fetch(`${API}/admin/platform-settings`,{method:"PUT",headers:{"Content-Type":"application/json",...adminHeaders()},body:JSON.stringify({pinPrice:settings.pinPrice,ghDueHours:settings.ghDueHours})});const d=await r.json();if(!r.ok||!d.success)throw new Error(d.message||"Could not save platform settings.");setSettings({...defaults,...d.settings});setNotice("PIN purchase and GH window settings saved permanently.");}catch(e){setError(e.message||"Could not save platform settings.");}finally{setBusy(false);}}
-  return <section className="pg-admin-panel pg-admin-full-panel pg-bl-section pg-platform-settings"><div className="pg-admin-panel-head"><div><p className="pg-admin-kicker">PLATFORM / PERSISTENT CONFIGURATION</p><h2>PIN Purchase &amp; GH Window Settings</h2><p>These values are stored in PostgreSQL and used by backend PIN purchase and GH window logic.</p></div><span className="pg-admin-count">Database saved</span></div>
+  async function save(e){e.preventDefault();setBusy(true);setError("");setNotice("");try{const r=await fetch(`${API}/admin/platform-settings`,{method:"PUT",headers:{"Content-Type":"application/json",...adminHeaders()},body:JSON.stringify({pinPrice:settings.pinPrice,ghDueHours:settings.ghDueHours,maxGroupStreakDays:Number(settings.maxGroupStreakDays)})});const d=await r.json();if(!r.ok||!d.success)throw new Error(d.message||"Could not save platform settings.");setSettings({...defaults,...d.settings});setNotice("Platform settings (PIN price, GH window, and Max Group Streak Days) saved permanently.");}catch(e){setError(e.message||"Could not save platform settings.");}finally{setBusy(false);}}
+  return <section className="pg-admin-panel pg-admin-full-panel pg-bl-section pg-platform-settings"><div className="pg-admin-panel-head"><div><p className="pg-admin-kicker">PLATFORM / PERSISTENT CONFIGURATION</p><h2>PIN Purchase, GH Window &amp; Streak Limit Settings</h2><p>These values are stored in PostgreSQL and used by backend PIN purchase, GH window, and group streak limit logic.</p></div><span className="pg-admin-count">Database saved</span></div>
     {error&&<div className="pg-admin-alert">{error}</div>}{notice&&<div className="pg-admin-success">{notice}</div>}
     <form className="pg-platform-settings-grid pg-bl-sub" onSubmit={save}>
       <label>PIN purchase value (USDT)<input type="number" min="0.000001" max="100000" step="0.000001" required value={settings.pinPrice} onChange={e=>setSettings(old=>({...old,pinPrice:e.target.value}))}/><small>Applied to new PIN purchase orders.</small></label>
       <label>GH action window (hours)<input type="number" min="1" max="720" step="1" required value={settings.ghDueHours} onChange={e=>setSettings(old=>({...old,ghDueHours:e.target.value}))}/><small>Time window after GH becomes eligible.</small></label>
+      <label>Max Group Streak Days<input type="number" min="7" max="365" step="1" required value={settings.maxGroupStreakDays} onChange={e=>setSettings(old=>({...old,maxGroupStreakDays:e.target.value}))}/><small>Streak days per commitment group before clean auto-completion (default 45).</small></label>
       <div className="pg-platform-settings-actions"><button className="pg-admin-primary" type="submit" disabled={busy}>{busy?"Saving…":"Save Platform Settings"}</button><button className="pg-admin-outline" type="button" onClick={load} disabled={busy}>Reload saved values</button></div>
-    </form><p className="pg-admin-muted">Settings updates merge into the existing platform configuration. Saving PIN price will not erase GH window settings, and saving GH window settings will not erase PIN price.</p>
+    </form><p className="pg-admin-muted">Settings updates merge into the existing platform configuration. Changing Max Group Streak Days applies cleanly to newly created commitment groups.</p>
   </section>;
 }
 
@@ -421,13 +604,19 @@ function StreakDataWorkspace() {
     <div className="pg-admin-streak-toolbar"><div className="pg-admin-search"><Search size={16}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search User ID, name or email…"/></div><button type="button" className="pg-admin-outline" onClick={()=>load(page)} disabled={busy}>{busy?"Loading…":"Refresh"}</button></div>
     {error&&<div className="pg-admin-alert" role="alert">{error}</div>}
     <div className="pg-admin-table-wrap"><table><thead><tr>
-      <th>Sr.</th><th>User ID / Name</th><th>Member Status</th><th>Daily PH Commitment</th><th>Successful Streaks</th><th>PH This Cycle</th><th>Streak Status</th><th>Restoration Lives</th><th>Restoration Deadline (IST)</th><th>GH Eligible</th><th>Last Event</th><th>Last Updated</th>
-    </tr></thead><tbody>{rows.map((row,index)=><tr key={row.member_id}>
+      <th>Sr.</th><th>User ID / Name</th><th>Member Status</th><th>Active Daily PH</th><th>Streak Groups</th><th>PH This Cycle</th><th>Streak Status</th><th>Restoration Lives</th><th>Restoration Deadline (IST)</th><th>GH Eligible</th><th>Last Event</th><th>Last Updated</th>
+    </tr></thead><tbody>{rows.map((row,index)=>{
+      const grpList = Array.isArray(row.commitment_groups) ? row.commitment_groups : [];
+      return <tr key={row.member_id}>
       <td>{(page-1)*pageSize+index+1}</td>
       <td><b>{row.user_id||"—"}</b><small className="pg-admin-subline">{row.full_name||"Member"}</small><small className="pg-admin-subline">{row.email||""}</small></td>
       <td><span className={`pg-admin-pill ${row.member_status==="active"?"green":"red"}`}>{row.member_status}</span></td>
-      <td>{row.daily_ph_commitment==null?"Not committed":`${row.daily_ph_commitment} PH`}</td>
-      <td><b>{row.successful_streak_count||0}</b></td>
+      <td>{row.daily_ph_commitment ? `${row.daily_ph_commitment} PH` : (row.completed_group_count > 0 ? "0 PH (Completed)" : "Not committed")}</td>
+      <td>{grpList.length > 0 ? <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>{grpList.map(g => (
+        <span key={g.groupNumber} className={`pg-admin-pill ${g.status === "COMPLETED" ? "blue" : g.status === "ACTIVE" ? "green" : "amber"}`} style={{ fontSize: 10, whiteSpace: "nowrap" }}>
+          G{g.groupNumber}: {g.phQuantity} PH · {g.successfulStreakCount}/{g.maxStreakDays || 45}{g.status === "COMPLETED" ? " ✓" : g.status === "ARCHIVED" ? " (Arch)" : ""}
+        </span>
+      ))}</div> : <b>{row.successful_streak_count||0}</b>}</td>
       <td>{row.completed_ph_count||0}</td>
       <td><span className={`pg-admin-pill ${row.streak_status==="ACTIVE"?"green":row.streak_status==="RESTORATION"?"amber":row.streak_status==="BROKEN"?"red":"blue"}`}>{row.streak_status||"NO STREAK"}</span></td>
       <td>{row.restoration_lives_used||0} / 2</td>
@@ -435,7 +624,8 @@ function StreakDataWorkspace() {
       <td>{Number(row.gh_eligible_count||0)} · {Number(row.gh_eligible_value||0).toFixed(2)} USDT</td>
       <td>{row.last_event_type||"—"}{row.last_event_at&&<small className="pg-admin-subline">{new Date(row.last_event_at).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"})}</small>}</td>
       <td>{row.updated_at?new Date(row.updated_at).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"}):"—"}</td>
-    </tr>)}{!rows.length&&<tr><td colSpan="12" className="pg-admin-streak-empty">{busy?"Loading member streak data…":"No streak records found."}</td></tr>}</tbody></table></div>
+    </tr>;
+    })}{!rows.length&&<tr><td colSpan="12" className="pg-admin-streak-empty">{busy?"Loading member streak data…":"No streak records found."}</td></tr>}</tbody></table></div>
     <footer className="pg-admin-streak-pagination"><span>Page {page} of {pages} · {total} members</span><div><button type="button" className="pg-admin-outline" disabled={busy||page<=1} onClick={()=>load(page-1)}>← Previous</button><button type="button" className="pg-admin-outline" disabled={busy||page>=pages} onClick={()=>load(page+1)}>Next →</button></div></footer>
   </section>;
 }
@@ -700,13 +890,23 @@ function EmptyState({ text }) {
 }
 
 const DEPARTMENT_OPTIONS = [
-  ["members", "User Management"], ["pin_management", "PIN Management"], ["ph_requests", "PH History"],
-  ["link_swap", "Link Swap Management"], ["support", "Support Center"],
-  ["treasury", "Treasury"], ["reports", "Reports & Analytics"], ["system_settings", "System Settings"]
+  ["reports", "Overview, Income & Streak Data"],
+  ["members", "User Management"],
+  ["pin_management", "PIN & Pin Wallet Management"],
+  ["system_wallet", "System ID & Wallet"],
+  ["ph_requests", "PH History"],
+  ["link_swap", "Link Swap Management"],
+  ["support", "Support Center & Wallet Change"],
+  ["treasury", "Treasury & GH Management"],
+  ["system_settings", "System Settings"],
+  ["telegram_management", "Telegram Bot Management"],
+  ["admin_roles", "Admin Roles (2nd Master Full Access)"]
 ];
+const ALL_DEPARTMENT_KEYS = DEPARTMENT_OPTIONS.map(([key]) => key);
 
 function AdminRolesWorkspace() {
   const [admins, setAdmins] = useState([]);
+  const [twoFactorRequired, setTwoFactorRequired] = useState(false);
   const [editing, setEditing] = useState(null);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -717,38 +917,89 @@ function AdminRolesWorkspace() {
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const headers = () => ({ ...adminHeaders(), "Content-Type": "application/json" });
-  async function load() { const r = await fetch(`${API}/admin/roles`, { headers: adminHeaders() }); const d = await r.json(); if (!r.ok || !d.success) throw new Error(d.message || "Could not load admins."); setAdmins(d.admins); }
+  async function load() {
+    const r = await fetch(`${API}/admin/roles`, { headers: adminHeaders() });
+    const d = await r.json();
+    if (!r.ok || !d.success) throw new Error(d.message || "Could not load admins.");
+    setAdmins(d.admins || []);
+    setTwoFactorRequired(Boolean(d.twoFactorRequired));
+  }
   useEffect(() => { load().catch(e => setError(e.message)); }, []);
-  function startEdit(a) { setEditing(a); setName(a.name); setEmail(a.email); setPassword(""); setDepartments(a.departments || []); setStatus(a.status); }
+  function startEdit(a) { setEditing(a); setName(a.name); setEmail(a.email); setPassword(""); setDepartments(a.role === "master_admin" ? [...ALL_DEPARTMENT_KEYS] : (a.departments || [])); setStatus(a.status); setError(""); setNotice(""); }
   function reset() { setEditing(null); setName(""); setEmail(""); setPassword(""); setDepartments([]); setStatus("active"); }
-  function toggle(d) { setDepartments(old => old.includes(d) ? old.filter(x => x !== d) : [...old, d]); }
+  function toggle(d) {
+    setDepartments(old => {
+      if (d === "admin_roles") {
+        return old.includes("admin_roles") ? old.filter(x => x !== "admin_roles") : [...ALL_DEPARTMENT_KEYS];
+      }
+      return old.includes(d) ? old.filter(x => x !== d) : [...old, d];
+    });
+  }
+  const allSelected = ALL_DEPARTMENT_KEYS.every(k => departments.includes(k));
+  const isCoMasterSelection = allSelected || departments.includes("admin_roles");
   async function save(e) {
     e.preventDefault(); setBusy(true); setError(""); setNotice("");
     try {
       const url = editing ? `${API}/admin/roles/${editing.id}` : `${API}/admin/roles`;
-      const r = await fetch(url, { method: editing ? "PUT" : "POST", headers: headers(), body: JSON.stringify({ name, email, password, departments, status }) });
+      const payload = {
+        name,
+        email,
+        departments: isCoMasterSelection ? ALL_DEPARTMENT_KEYS : departments,
+        role: isCoMasterSelection ? "master_admin" : "department_admin",
+        fullMasterAccess: isCoMasterSelection,
+        status
+      };
+      if (!editing || password.trim()) payload.password = password;
+      const r = await fetch(url, { method: editing ? "PUT" : "POST", headers: headers(), body: JSON.stringify(payload) });
       const d = await r.json(); if (!r.ok || !d.success) throw new Error(d.message || "Could not save admin.");
-      setNotice(editing ? "Admin permissions updated." : "Department admin created."); reset(); await load();
+      setNotice(editing ? "Admin permissions updated." : (isCoMasterSelection ? "2nd Master Admin created with full access to all 16 tabs." : "Department admin created.")); reset(); await load();
+    } catch (err) { setError(err.message); } finally { setBusy(false); }
+  }
+  async function handleReset2fa(targetAdmin) {
+    if (!window.confirm(`Reset Google Authenticator 2FA for ${targetAdmin.email}? They will scan a new QR code on their next login.`)) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const r = await fetch(`${API}/admin/roles/${targetAdmin.id}/reset-2fa`, { method: "POST", headers: headers() });
+      const d = await r.json();
+      if (!r.ok || !d.success) throw new Error(d.message || "Could not reset 2FA.");
+      setNotice(d.message || "2FA reset.");
+      await load();
     } catch (err) { setError(err.message); } finally { setBusy(false); }
   }
   const pagedAdmins = usePagination(admins, ADMIN_PAGE_SIZE, admins.length);
   return <section className="pg-admin-panel pg-admin-full-panel pg-bl-section">
-    <div className="pg-admin-panel-head"><div><p className="pg-admin-kicker">ACCESS CONTROL</p><h2>Admin Roles Workspace</h2><p>Create department admins and manage multiple department permissions per account.</p></div><span className="pg-admin-count">{admins.length} admins</span></div>
+    <div className="pg-admin-panel-head"><div><p className="pg-admin-kicker">ACCESS CONTROL</p><h2>Admin Roles Workspace</h2><p>Create Co-Master or department admins and manage all 16 workspace permissions per account.</p></div><span className="pg-admin-count">{admins.length} admins</span></div>
     {error && <div className="pg-admin-alert">{error}</div>}{notice && <div className="pg-admin-note">{notice}</div>}
     <form onSubmit={save} className="pg-admin-role-form pg-bl-sub">
       <div className="pg-admin-role-grid">
         <label>Admin name<input value={name} onChange={e => setName(e.target.value)} required minLength={2}/></label>
         <label>Email address<input value={email} onChange={e => setEmail(e.target.value)} type="email" required disabled={!!editing}/></label>
-        {!editing && <label>Temporary password<input value={password} onChange={e => setPassword(e.target.value)} type="password" minLength={12} required placeholder="At least 12 characters"/></label>}
+        {!editing && <label>Password<input value={password} onChange={e => setPassword(e.target.value)} type="password" minLength={12} required placeholder="At least 12 characters"/></label>}
+        {editing && <label>New password (optional)<input value={password} onChange={e => setPassword(e.target.value)} type="password" minLength={12} placeholder="Leave blank to keep current"/></label>}
         {editing && <label>Account status<select value={status} onChange={e => setStatus(e.target.value)}><option value="active">Active</option><option value="disabled">Disabled</option></select></label>}
       </div>
-      <b className="pg-admin-role-label">Assign departments</b>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8, margin: "12px 0 8px" }}>
+        <b className="pg-admin-role-label" style={{ margin: 0 }}>Assign departments (covers all 16 tabs)</b>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <button type="button" className="pg-admin-outline" style={{ padding: "5px 12px", fontSize: 12 }} onClick={() => setDepartments([...ALL_DEPARTMENT_KEYS])}>
+            Select All (2nd Master Admin)
+          </button>
+          <button type="button" className="pg-admin-outline" style={{ padding: "5px 12px", fontSize: 12 }} onClick={() => setDepartments([])}>
+            Clear All
+          </button>
+        </div>
+      </div>
+      {isCoMasterSelection && (
+        <div className="pg-admin-note" style={{ marginBottom: 10 }}>
+          <b>2nd Master Admin Mode:</b> This account will have complete access to all 16 Admin Panel tabs and all Master Admin actions (with its own separate login &amp; Google Authenticator 2FA).
+        </div>
+      )}
       <div className="pg-admin-department-grid">{DEPARTMENT_OPTIONS.map(([key, label]) => <label key={key}><input type="checkbox" checked={departments.includes(key)} onChange={() => toggle(key)}/>{label}</label>)}</div>
-      <div className="pg-admin-role-actions"><button className="pg-admin-primary" type="submit" disabled={busy || !departments.length}>{busy ? "Saving..." : editing ? "Save Changes" : "Create Department Admin"}</button>{editing && <button type="button" className="pg-admin-outline" onClick={reset}>Cancel</button>}</div>
+      <div className="pg-admin-role-actions"><button className="pg-admin-primary" type="submit" disabled={busy || !departments.length}>{busy ? "Saving..." : editing ? "Save Changes" : (isCoMasterSelection ? "Create 2nd Master Admin" : "Create Department Admin")}</button>{editing && <button type="button" className="pg-admin-outline" onClick={reset}>Cancel</button>}</div>
     </form>
-    <div className="pg-admin-table-wrap"><table><thead><tr><th>Admin</th><th>Departments</th><th>Status</th><th>Action</th></tr></thead><tbody>{pagedAdmins.pageRows.map(a => <tr key={a.id}><td><b>{a.name}</b><br/><small>{a.email}</small></td><td>{(a.departments || []).map(d => d.replaceAll("_", " ")).join(", ")}</td><td><span className={`pg-admin-pill ${a.status === "active" ? "green" : "red"}`}>{a.status}</span></td><td><button className="pg-admin-action" onClick={() => startEdit(a)}>Edit access</button></td></tr>)}</tbody></table></div>
+    <div className="pg-admin-table-wrap"><table><thead><tr><th>Admin</th><th>Role &amp; Departments</th><th>2FA</th><th>Status</th><th>Action</th></tr></thead><tbody>{pagedAdmins.pageRows.map(a => <tr key={a.id}><td><b>{a.name}</b><br/><small>{a.email}</small></td><td><span className={`pg-admin-pill ${a.role === "master_admin" ? "green" : "amber"}`} style={{ marginRight: 6 }}>{a.role === "master_admin" ? "2ND MASTER" : "DEPARTMENT"}</span><small>{a.role === "master_admin" ? "All 16 Tabs & Full Actions" : (a.departments || []).map(d => d.replaceAll("_", " ")).join(", ")}</small></td><td><span className={`pg-admin-pill ${a.totp_enabled_at ? "green" : "amber"}`}>{a.totp_enabled_at ? "2FA Active" : (twoFactorRequired ? "Setup on Login" : "2FA Off")}</span></td><td><span className={`pg-admin-pill ${a.status === "active" ? "green" : "red"}`}>{a.status}</span></td><td style={{ display: "flex", gap: 6, flexWrap: "wrap" }}><button className="pg-admin-action" onClick={() => startEdit(a)}>Edit access</button>{a.totp_enabled_at && <button className="pg-admin-action" onClick={() => handleReset2fa(a)} disabled={busy}>Reset 2FA</button>}</td></tr>)}</tbody></table></div>
     <AdminPagination {...pagedAdmins} onChange={pagedAdmins.setPage} label="admins"/>
-    <p className="pg-admin-note">Passwords are stored as secure hashes and cannot be viewed after creation. To change a password, use a separate password-reset workflow.</p>
+    <p className="pg-admin-note">Passwords are stored as secure hashes and cannot be viewed after creation. When 2FA is active on the server, each admin sets up their own Google Authenticator QR code on first login.</p>
   </section>;
 }
 

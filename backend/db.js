@@ -316,11 +316,23 @@ ADD COLUMN IF NOT EXISTS payment_sent_at TIMESTAMPTZ;
         name VARCHAR(120) NOT NULL,
         email VARCHAR(254) NOT NULL UNIQUE,
         password_hash TEXT NOT NULL,
+        role VARCHAR(30) NOT NULL DEFAULT 'department_admin',
         departments TEXT[] NOT NULL DEFAULT '{}',
         status VARCHAR(20) NOT NULL DEFAULT 'active' CHECK (status IN ('active','disabled')),
+        totp_secret_encrypted TEXT,
+        totp_pending_secret_encrypted TEXT,
+        totp_enabled_at TIMESTAMPTZ,
+        totp_last_used_counter BIGINT NOT NULL DEFAULT -1,
+        totp_backup_hashes JSONB NOT NULL DEFAULT '[]'::jsonb,
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
+      ALTER TABLE admin_accounts ADD COLUMN IF NOT EXISTS role VARCHAR(30) NOT NULL DEFAULT 'department_admin';
+      ALTER TABLE admin_accounts ADD COLUMN IF NOT EXISTS totp_secret_encrypted TEXT;
+      ALTER TABLE admin_accounts ADD COLUMN IF NOT EXISTS totp_pending_secret_encrypted TEXT;
+      ALTER TABLE admin_accounts ADD COLUMN IF NOT EXISTS totp_enabled_at TIMESTAMPTZ;
+      ALTER TABLE admin_accounts ADD COLUMN IF NOT EXISTS totp_last_used_counter BIGINT NOT NULL DEFAULT -1;
+      ALTER TABLE admin_accounts ADD COLUMN IF NOT EXISTS totp_backup_hashes JSONB NOT NULL DEFAULT '[]'::jsonb;
       CREATE TABLE IF NOT EXISTS admin_audit_log (
         id BIGSERIAL PRIMARY KEY,
         actor_email VARCHAR(254) NOT NULL,
@@ -700,8 +712,10 @@ ADD COLUMN IF NOT EXISTS payment_sent_at TIMESTAMPTZ;
         group_number INTEGER NOT NULL,
         ph_quantity SMALLINT NOT NULL CHECK (ph_quantity BETWEEN 1 AND 10),
         successful_streak_count INTEGER NOT NULL DEFAULT 0 CHECK (successful_streak_count >= 0),
+        max_streak_days INTEGER NOT NULL DEFAULT 45 CHECK (max_streak_days BETWEEN 7 AND 365),
         qualified_at TIMESTAMPTZ,
-        status VARCHAR(16) NOT NULL DEFAULT 'ACTIVE' CHECK(status IN ('ACTIVE','ARCHIVED')),
+        completed_at TIMESTAMPTZ,
+        status VARCHAR(16) NOT NULL DEFAULT 'ACTIVE' CHECK(status IN ('ACTIVE','COMPLETED','ARCHIVED')),
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         UNIQUE(member_id, group_number)
       );
@@ -799,6 +813,30 @@ ADD COLUMN IF NOT EXISTS payment_sent_at TIMESTAMPTZ;
       ALTER TABLE ph_streak_member_state ADD COLUMN IF NOT EXISTS streak_active BOOLEAN NOT NULL DEFAULT TRUE;
       ALTER TABLE ph_streak_member_state ADD COLUMN IF NOT EXISTS last_break_stage INTEGER NOT NULL DEFAULT 0;
       ALTER TABLE ph_streak_commitment_groups ADD COLUMN IF NOT EXISTS status VARCHAR(16) NOT NULL DEFAULT 'ACTIVE';
+      ALTER TABLE ph_streak_commitment_groups ADD COLUMN IF NOT EXISTS max_streak_days INTEGER NOT NULL DEFAULT 45;
+      ALTER TABLE ph_streak_commitment_groups ADD COLUMN IF NOT EXISTS completed_at TIMESTAMPTZ;
+      DO $$
+      DECLARE r RECORD;
+      BEGIN
+        FOR r IN (
+          SELECT conname FROM pg_constraint
+          WHERE conrelid = 'ph_streak_commitment_groups'::regclass
+            AND contype = 'c'
+            AND pg_get_constraintdef(oid) ILIKE '%status%'
+            AND pg_get_constraintdef(oid) NOT ILIKE '%COMPLETED%'
+        ) LOOP
+          EXECUTE format('ALTER TABLE ph_streak_commitment_groups DROP CONSTRAINT IF EXISTS %I', r.conname);
+        END LOOP;
+        IF NOT EXISTS (
+          SELECT 1 FROM pg_constraint
+          WHERE conrelid = 'ph_streak_commitment_groups'::regclass
+            AND conname = 'ph_streak_commitment_groups_status_valid_chk'
+        ) THEN
+          ALTER TABLE ph_streak_commitment_groups
+            ADD CONSTRAINT ph_streak_commitment_groups_status_valid_chk
+            CHECK (status IN ('ACTIVE','COMPLETED','ARCHIVED'));
+        END IF;
+      END $$;
       ALTER TABLE ph_streak_daily_cycles ADD COLUMN IF NOT EXISTS restore_available_at TIMESTAMPTZ;
       ALTER TABLE ph_streak_daily_cycles ADD COLUMN IF NOT EXISTS restore_expires_at TIMESTAMPTZ;
       ALTER TABLE ph_streak_daily_cycles ADD COLUMN IF NOT EXISTS restored_at TIMESTAMPTZ;

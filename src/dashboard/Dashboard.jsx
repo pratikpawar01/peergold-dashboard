@@ -1277,7 +1277,8 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
   const phBatchLock = useRef(false);
   const [phFilter, setPhFilter] = useState("Pending");
   const [phTab, setPhTab] = useState("Activity");
-  const [phStreakData, setPhStreakData] = useState({ streak: null, streakStarted: false, lockedDailyPhCommitment: null, history: [], cycleHistory: [], commitmentHistory: [], groups: [], cycle: null, todayCycle: null, todayRequestedCount: 0, remainingPhToRequest: 0, streakReinstatementPending: false, streakReinstatementDeadline: null });
+  const [phStreakData, setPhStreakData] = useState({ streak: null, streakStarted: false, lockedDailyPhCommitment: null, history: [], cycleHistory: [], commitmentHistory: [], groups: [], allGroups: [], recentlyCompletedGroups: [], maxGroupStreakDays: 45, cycle: null, todayCycle: null, todayRequestedCount: 0, remainingPhToRequest: 0, streakReinstatementPending: false, streakReinstatementDeadline: null });
+  const [streakGroupFilter, setStreakGroupFilter] = useState("ALL");
   const [phStreakTab, setPhStreakTab] = useState("Activity");
   const [phStreakCommitment, setPhStreakCommitment] = useState("1");
   const [phStreakBusy, setPhStreakBusy] = useState(false);
@@ -1825,6 +1826,9 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
           commitmentHistory: Array.isArray(data.commitmentHistory) ? data.commitmentHistory : [],
           restorationHistory: Array.isArray(data.restorationHistory) ? data.restorationHistory : [],
           groups: Array.isArray(data.groups) ? data.groups : [],
+          allGroups: Array.isArray(data.allGroups) ? data.allGroups : [],
+          recentlyCompletedGroups: Array.isArray(data.recentlyCompletedGroups) ? data.recentlyCompletedGroups : [],
+          maxGroupStreakDays: Number(data.maxGroupStreakDays || 45),
           cycle: data.cycle || null,
           todayCycle: data.todayCycle || null,
           todayStreakCompleted: Boolean(data.todayStreakCompleted),
@@ -4078,32 +4082,54 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
                   <div className="inset-panel">
                     <div className="between" style={{ marginBottom: 8 }}>
                       <span className="pg-eyebrow" style={{ margin: 0 }}>
-                        OVERALL STREAK MILESTONE{streakCohorts.primary ? ` · ${streakCohorts.primary.phQuantity} PH` : ""}
+                        ACTIVE STREAK GROUPS · {Number(phStreakData.streak.daily_ph_commitment || 0)} PH/DAY
                       </span>
                       <span className="mono" style={{ fontSize: "0.78rem", fontWeight: 700, color: "#34D399" }}>
-                        {Math.min(7, Number(phStreakData.streak.successful_streak_count || 0))} / 7 SUCCESSFUL STREAKS
+                        {(phStreakData.groups || []).length} ACTIVE {(phStreakData.groups || []).length === 1 ? "GROUP" : "GROUPS"}
                       </span>
                     </div>
-                    <div className="pg-ph-streak-progress">
-                      <span style={{ width: `${Math.min(100, (Number(phStreakData.streak.successful_streak_count || 0) / 7) * 100)}%` }} />
+                    {Array.isArray(phStreakData.recentlyCompletedGroups) && phStreakData.recentlyCompletedGroups.length > 0 && (
+                      <div style={{ padding: "10px 12px", borderRadius: 10, background: "rgba(52, 211, 153, 0.12)", border: "1px solid rgba(52, 211, 153, 0.35)", marginBottom: 10, fontSize: "0.76rem", color: "#d1fae5", lineHeight: 1.45 }}>
+                        {phStreakData.recentlyCompletedGroups.map((cg) => (
+                          <div key={cg.id}>
+                            🏆 <strong>Group #{cg.group_number} ({cg.ph_quantity} PH/day)</strong> completed its <strong>{cg.successful_streak_count}/{cg.max_streak_days}</strong> streak! Your daily PH automatically adjusted to <strong>{Number(phStreakData.streak?.daily_ph_commitment || 0)} PH/day</strong>.
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    <div className="pg-rn-stack" style={{ gap: 10, marginTop: 6 }}>
+                      {(phStreakData.groups || []).map((g) => {
+                        const limit = Number(g.max_streak_days || phStreakData.maxGroupStreakDays || 45);
+                        const count = Number(g.successful_streak_count || 0);
+                        const remaining = Math.max(0, limit - count);
+                        const maxGh = Math.max(0, limit - 6);
+                        const releasedGh = Math.min(maxGh, Math.max(0, count - 6));
+                        const qualified = count >= 7 || Boolean(g.qualified_at);
+                        const pct = Math.min(100, Math.round((count / Math.max(1, limit)) * 100));
+                        return (
+                          <div key={g.id || g.group_number} style={{ padding: "10px 12px", borderRadius: 10, background: "rgba(10, 14, 34, 0.55)", border: "1px solid rgba(148, 163, 210, 0.18)" }}>
+                            <div className="between" style={{ gap: 8, marginBottom: 6 }}>
+                              <span className="pg-eyebrow" style={{ margin: 0, color: "#eef2ff", fontWeight: 700 }}>
+                                GROUP #{g.group_number} · {g.ph_quantity} PH/DAY
+                              </span>
+                              <span className="mono" style={{ fontSize: "0.74rem", fontWeight: 700, color: qualified ? "#34D399" : "#FFBA2B" }}>
+                                DAY {count} / {limit}
+                              </span>
+                            </div>
+                            <div className="pg-ph-streak-progress">
+                              <span style={{ width: `${pct}%` }} />
+                            </div>
+                            <div className="between" style={{ gap: 8, marginTop: 6, fontSize: "0.7rem", color: "#9ba6c0" }}>
+                              <span>{qualified ? `✅ GH Qualified (${releasedGh}/${maxGh} GH)` : `⏳ ${Math.min(7, count)}/7 days to GH`}</span>
+                              <span className="mono">{remaining} {remaining === 1 ? "day" : "days"} left</span>
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
-                  {streakCohorts.upgrades.length > 0 && (
-                    <div className="inset-panel pg-rn-stack" style={{ gap: 12 }}>
-                      <div className="between"><strong>Commitment qualification groups</strong><span className="pg-eyebrow">7 SUCCESSFUL DAYS EACH</span></div>
-                      {streakCohorts.upgrades.map((cohort, idx) => (
-                        <div key={cohort.key}>
-                          <div className="between" style={{ marginBottom: 7 }}>
-                            <span className="pg-eyebrow" style={{ margin: 0 }}>GROUP {idx + 1} · {cohort.phQuantity} PH</span>
-                            <span className="mono" style={{ color: cohort.qualified ? "#34D399" : "#FFBA2B", fontWeight: 700 }}>{cohort.qualified ? "GH QUALIFIED" : `${Math.min(7, cohort.successfulStreakCount)} / 7`}</span>
-                          </div>
-                          <div className="pg-ph-streak-progress"><span style={{ width: `${cohort.qualified ? 100 : Math.min(100, cohort.successfulStreakCount / 7 * 100)}%` }} /></div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
                   <p className="pg-ph-streak-lock-note">
-                    <Icon name="lock" size={11} /> Your commitment can only increase. Every increase adds an independent qualification group; already-qualified groups remain qualified.
+                    <Icon name="lock" size={11} /> Each group runs independently up to {Number(phStreakData.maxGroupStreakDays || 45)} days. When a group completes {Number(phStreakData.maxGroupStreakDays || 45)}/{Number(phStreakData.maxGroupStreakDays || 45)}, it closes cleanly with zero penalty and your daily PH auto-adjusts.
                   </p>
                 </div>
               )}
@@ -4111,9 +4137,13 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
               )}
 
               {phStreakTab === "History" && (() => {
-                const countedCycles = (phStreakData.cycleHistory || []).filter(
+                const allGroupRows = Array.isArray(phStreakData.allGroups) ? phStreakData.allGroups : [];
+                const rawCountedCycles = (phStreakData.cycleHistory || []).filter(
                   (c) => c && c.status === "COMPLETED" && c.completed_at && Number(c.successful_cycle_number || 0) > 0
                 );
+                const countedCycles = streakGroupFilter === "ALL"
+                  ? rawCountedCycles
+                  : rawCountedCycles.filter((c) => Array.isArray(c.cycle_groups) && c.cycle_groups.some((cg) => String(cg.groupId) === String(streakGroupFilter)));
                 const commitRows = Array.isArray(phStreakData.commitmentHistory) ? phStreakData.commitmentHistory : [];
                 const restoreRows = Array.isArray(phStreakData.restorationHistory) ? phStreakData.restorationHistory : [];
                 const formatCountedDate = (iso) => {
@@ -4157,13 +4187,66 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
 
                 return (
                   <div className="pg-sh-history-tab pg-rn-stack" style={{ gap: 14 }}>
-                    <div className="inset-panel pg-sh-cal-panel">
+                    <div className="inset-panel pg-sh-commit-panel">
                       <div className="between" style={{ gap: 8, marginBottom: 10 }}>
+                        <div>
+                          <strong className="pg-sh-subhead">Streak Groups (Active &amp; Completed)</strong>
+                          <small className="pg-sh-subhint">Each group tracks its own {Number(phStreakData.maxGroupStreakDays || 45)}-day streak and GH progress</small>
+                        </div>
+                        <span className="badge b-ind">{allGroupRows.length} {allGroupRows.length === 1 ? "GROUP" : "GROUPS"}</span>
+                      </div>
+                      {allGroupRows.length > 0 ? (
+                        <div className="pg-rn-stack" style={{ gap: 8 }}>
+                          {allGroupRows.map((g) => {
+                            const statusUpper = String(g.status || "ACTIVE").toUpperCase();
+                            const limit = Number(g.max_streak_days || phStreakData.maxGroupStreakDays || 45);
+                            const count = Number(g.successful_streak_count || 0);
+                            const maxGh = Math.max(0, limit - 6);
+                            const relGh = Math.min(maxGh, Math.max(0, count - 6));
+                            const pillColor = statusUpper === "COMPLETED" ? "#34D399" : statusUpper === "ACTIVE" ? "#60A5FA" : "#9CA3AF";
+                            return (
+                              <div key={g.id} style={{ padding: "10px 12px", borderRadius: 10, background: "rgba(10, 14, 34, 0.55)", border: "1px solid rgba(148, 163, 210, 0.16)" }}>
+                                <div className="between" style={{ gap: 8, marginBottom: 4 }}>
+                                  <strong style={{ fontSize: "0.82rem", color: "#eef2ff" }}>Group #{g.group_number} · {g.ph_quantity} PH/Day</strong>
+                                  <span className="mono" style={{ fontSize: "0.7rem", fontWeight: 700, color: pillColor }}>
+                                    {statusUpper === "COMPLETED" ? "🏆 COMPLETED" : statusUpper}
+                                  </span>
+                                </div>
+                                <div className="between" style={{ gap: 8, fontSize: "0.72rem", color: "#9ba6c0" }}>
+                                  <span>Streak: <b style={{ color: "#fff" }}>{count} / {limit}</b> · GH: <b style={{ color: "#fff" }}>{relGh} / {maxGh}</b></span>
+                                  <span>{formatFullDate(g.created_at)}{g.completed_at ? ` → ${formatFullDate(g.completed_at)}` : ""}</span>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        <div className="pg-empty-state"><b>No commitment groups yet</b></div>
+                      )}
+                    </div>
+
+                    <div className="inset-panel pg-sh-cal-panel">
+                      <div className="between" style={{ gap: 8, marginBottom: 10, flexWrap: "wrap" }}>
                         <div>
                           <strong className="pg-sh-subhead">Completed Streak Squares</strong>
                           <small className="pg-sh-subhint">Tap any square for details · Swipe sideways for more</small>
                         </div>
-                        <span className="badge b-warn">{countedCycles.length} {countedCycles.length === 1 ? "STREAK" : "STREAKS"}</span>
+                        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                          {allGroupRows.length > 1 && (
+                            <select
+                              aria-label="Filter by group"
+                              value={streakGroupFilter}
+                              onChange={(e) => setStreakGroupFilter(e.target.value)}
+                              style={{ padding: "4px 8px", borderRadius: 8, background: "rgba(10,14,34,0.85)", color: "#eef2ff", border: "1px solid rgba(148,163,210,0.28)", fontSize: "0.72rem" }}
+                            >
+                              <option value="ALL">All Groups</option>
+                              {allGroupRows.map((g) => (
+                                <option key={g.id} value={g.id}>Group #{g.group_number} ({g.ph_quantity} PH)</option>
+                              ))}
+                            </select>
+                          )}
+                          <span className="badge b-warn">{countedCycles.length} {countedCycles.length === 1 ? "STREAK" : "STREAKS"}</span>
+                        </div>
                       </div>
 
                       {countedCycles.length > 0 ? (

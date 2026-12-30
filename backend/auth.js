@@ -29,7 +29,7 @@ function generateSessionId() {
 }
 
 function isAdminRole(role) {
-  return ["admin", "department_admin"].includes(role);
+  return ["admin", "master_admin", "department_admin"].includes(role);
 }
 
 function createToken(user, sessionId = null) {
@@ -125,7 +125,7 @@ async function requireAuth(req, res, next) {
 }
 
 function requireAdmin(req, res, next) {
-  if (!["admin", "department_admin"].includes(req.auth?.role)) return res.status(403).json({ success: false, message: "Administrator access required." });
+  if (!["admin", "master_admin", "department_admin"].includes(req.auth?.role)) return res.status(403).json({ success: false, message: "Administrator access required." });
   next();
 }
 

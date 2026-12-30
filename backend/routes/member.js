@@ -268,7 +268,7 @@ router.get('/ph-streak', async (req,res,next) => {
     if (hasExpiredUpgrade.rows[0]?.needs_expiry) {
       await expireUnrequestedPostCompletionUpgrades({ memberId: req.auth.sub });
     }
-    const groups = await pool.query(`SELECT id,group_number,ph_quantity,successful_streak_count,qualified_at,created_at
+    const groups = await pool.query(`SELECT id,group_number,ph_quantity,successful_streak_count,max_streak_days,qualified_at,completed_at,status,created_at
       FROM ph_streak_commitment_groups WHERE member_id=$1 AND status='ACTIVE' ORDER BY group_number`,[req.auth.sub]);
     const total = groups.rows.reduce((n,g)=>n+Number(g.ph_quantity),0);
     // A missed IST cycle enters a separate 24-hour restoration window after its 48h grace deadline.
@@ -294,7 +294,7 @@ router.get('/ph-streak', async (req,res,next) => {
           COALESCE((SELECT SUM(amount) FROM ph_requests WHERE member_id=$1 AND payment_sent_at IS NOT NULL),0)
         FROM target_missed tm
         WHERE tm.missed_date < (NOW() AT TIME ZONE 'Asia/Kolkata')::date
-          AND EXISTS(SELECT 1 FROM ph_streak_commitment_groups WHERE member_id=$1 AND created_at < ((tm.missed_date + 1)::timestamp AT TIME ZONE 'Asia/Kolkata'))
+          AND EXISTS(SELECT 1 FROM ph_streak_commitment_groups WHERE member_id=$1 AND status='ACTIVE' AND created_at < ((tm.missed_date + 1)::timestamp AT TIME ZONE 'Asia/Kolkata'))
           AND (
             COALESCE((SELECT overall_successful_streak_count FROM ph_streak_member_state WHERE member_id=$1), 0) > 0
             OR EXISTS(SELECT 1 FROM ph_requests p2 WHERE p2.member_id=$1 AND p2.payment_sent_at IS NOT NULL)
@@ -458,7 +458,20 @@ router.get('/ph-streak', async (req,res,next) => {
           ) OR (c.completed_at IS NOT NULL AND (c.completed_at AT TIME ZONE 'Asia/Kolkata')::date > c.cycle_date)
             THEN 'GRACE'
           ELSE 'COMPLETED'
-        END AS completion_type
+        END AS completion_type,
+        COALESCE((
+          SELECT json_agg(json_build_object(
+            'groupId', g.id,
+            'groupNumber', g.group_number,
+            'phQuantity', g.ph_quantity,
+            'successNumber', scg.success_number,
+            'maxStreakDays', COALESCE(g.max_streak_days, 45),
+            'status', g.status
+          ) ORDER BY g.group_number)
+          FROM ph_streak_cycle_groups scg
+          JOIN ph_streak_commitment_groups g ON g.id=scg.group_id
+          WHERE scg.cycle_id=c.id
+        ), '[]'::json) AS cycle_groups
       FROM ph_streak_daily_cycles c
       WHERE c.member_id=$1::uuid
         AND c.status='COMPLETED'
@@ -468,6 +481,38 @@ router.get('/ph-streak', async (req,res,next) => {
       ORDER BY c.completed_at DESC, c.cycle_date DESC
       LIMIT 180`,[req.auth.sub]),
     ]);
+    const [allGroupsResult, maxStreakSettingsResult] = await Promise.all([
+      pool.query(`SELECT g.id,g.group_number,g.ph_quantity,g.successful_streak_count,
+        COALESCE(g.max_streak_days, 45)::int AS max_streak_days,
+        g.qualified_at,g.completed_at,g.status,g.created_at
+        FROM ph_streak_commitment_groups g
+        WHERE g.member_id=$1::uuid
+        ORDER BY g.group_number ASC, g.created_at ASC`, [req.auth.sub]),
+      pool.query("SELECT value FROM app_settings WHERE key='platform_settings'")
+    ]);
+    const maxGroupStreakDays = (() => {
+      const n = Number(maxStreakSettingsResult.rows[0]?.value?.maxGroupStreakDays);
+      return Number.isInteger(n) && n >= 7 && n <= 365 ? n : 45;
+    })();
+    const allGroupsFormatted = allGroupsResult.rows.map(g => {
+      const limit = Number(g.max_streak_days || maxGroupStreakDays || 45);
+      const count = Number(g.successful_streak_count || 0);
+      const maxGh = Math.max(0, limit - 6);
+      const releasedGh = Math.min(maxGh, Math.max(0, count - 6));
+      return {
+        ...g,
+        group_number: Number(g.group_number),
+        ph_quantity: Number(g.ph_quantity),
+        successful_streak_count: count,
+        max_streak_days: limit,
+        remaining_days: Math.max(0, limit - count),
+        gh_released_days: releasedGh,
+        gh_total_days: maxGh
+      };
+    });
+    const recentlyCompletedGroups = allGroupsFormatted.filter(
+      g => g.status === 'COMPLETED' && g.completed_at && (Date.now() - new Date(g.completed_at).getTime()) <= 48 * 60 * 60 * 1000
+    );
     const [commitmentHistory, restorationHistory, timer, totals, firstPhRequest] = await Promise.all([
       pool.query(`SELECT id,
         ph_quantity::int AS added_ph,
@@ -669,7 +714,15 @@ router.get('/ph-streak', async (req,res,next) => {
       total_ph_count:Number(totals.rows[0]?.total_ph||0),total_ph_usdt:Number(totals.rows[0]?.total_ph_value||0),
       last_break_stage:Number(activeCycle?.break_stage||memberState.rows[0]?.last_break_stage||0),
       completed_ph_count:Number(todayCycle?.completed_quantity ?? completedTodayCycle?.completed_quantity ?? 0),status:(todayCycle?.status==='RESTORATION'||current.rows[0]?.status==='RESTORATION')?'RESTORATION':(todayStreakCompleted && !gracePeriodActive ? 'COMPLETED' : (todayCycle?.status||current.rows[0]?.status||'ACTIVE')),restoration_deadline_at:current.rows[0]?.restoration_deadline_at||null
-    }:null,groups:groups.rows.map(g=>({...g,ph_quantity:Number(g.ph_quantity),successful_streak_count:Number(g.successful_streak_count)})),
+    }:null,groups:groups.rows.map(g=>{
+      const limit=Number(g.max_streak_days||maxGroupStreakDays||45);
+      const count=Number(g.successful_streak_count||0);
+      const maxGh=Math.max(0,limit-6);
+      return {...g,ph_quantity:Number(g.ph_quantity),successful_streak_count:count,max_streak_days:limit,remaining_days:Math.max(0,limit-count),gh_released_days:Math.min(maxGh,Math.max(0,count-6)),gh_total_days:maxGh};
+    }),
+    allGroups:allGroupsFormatted,
+    recentlyCompletedGroups,
+    maxGroupStreakDays,
     streakStarted:groups.rows.length>0,lockedDailyPhCommitment:total||null,
     history:history.rows.reverse(),cycle:current.rows[0]||null,todayCycle,
     streakReinstatementPending:false,
@@ -820,8 +873,10 @@ router.post('/ph-streak/commit', async (req,res,next) => {
       last_break_stage=CASE WHEN ph_streak_member_state.streak_active=FALSE THEN 0 ELSE ph_streak_member_state.last_break_stage END,
       streak_generation=CASE WHEN ph_streak_member_state.streak_active=FALSE THEN ph_streak_member_state.streak_generation+1 ELSE ph_streak_member_state.streak_generation END,
       streak_active=TRUE,updated_at=NOW()`,[req.auth.sub]);
-    await client.query(`INSERT INTO ph_streak_commitment_groups(id,member_id,group_number,ph_quantity)
-      VALUES($1::uuid,$2::uuid,$3,$4)`,[groupId,req.auth.sub,groupNumber,increase]);
+    const { getMaxGroupStreakDays } = require('../services/phStreakEngine');
+    const maxStreakDays = await getMaxGroupStreakDays(client);
+    await client.query(`INSERT INTO ph_streak_commitment_groups(id,member_id,group_number,ph_quantity,max_streak_days)
+      VALUES($1::uuid,$2::uuid,$3,$4,$5)`,[groupId,req.auth.sub,groupNumber,increase,maxStreakDays]);
     await client.query(`INSERT INTO ph_streak_event_history(member_id,group_id,event_key,event_type,ph_quantity,status,details)
       VALUES($1::uuid,$2::uuid,$3,'STREAK_STARTED',$4,'ACTIVE',$5::jsonb) ON CONFLICT(event_key) DO NOTHING`,
       [req.auth.sub,groupId,`streak-group-started:${groupId}`,increase,JSON.stringify({groupNumber,dailyCommitment:requested,startsNewGeneration:total===0})]);

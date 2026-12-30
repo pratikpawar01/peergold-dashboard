@@ -120,7 +120,8 @@ function buildNotificationText(eventType, member, payload = {}) {
     GH_RECEIVED: ghReceivedText,
     STREAK_GRACE_STARTED: `🟠 <b>PH grace period started</b>\nYour additional 24-hour PH completion window has started.\nCurrent streak: <b>${streak} day${streak === 1 ? '' : 's'}</b>.`,
     PH_REMINDER: `⏰ <b>PH deadline approaching</b>\nYour PH is still pending. Complete it before today's cycle ends.\nCurrent streak: <b>${streak} day${streak === 1 ? '' : 's'}</b>.`,
-    PH_GRACE_REMINDER: `🚨 <b>PH grace period reminder</b>\nYour PH is still pending. Complete it before the grace period expires.\nCurrent streak: <b>${streak} day${streak === 1 ? '' : 's'}</b>.`
+    PH_GRACE_REMINDER: `🚨 <b>PH grace period reminder</b>\nYour PH is still pending. Complete it before the grace period expires.\nCurrent streak: <b>${streak} day${streak === 1 ? '' : 's'}</b>.`,
+    GROUP_STREAK_COMPLETED: `🏆 <b>Group #${Number(payload.groupNumber || 1)} (${Number(payload.phQuantity || 1)} PH/day) Completed!</b>\nYou completed all <b>${Number(payload.streakCount || 45)}/${Number(payload.maxStreakDays || 45)} days</b> and unlocked all <b>${Number(payload.ghReleasesCompleted || 39)}</b> GH releases for this group.\n${Number(payload.newActivePh || 0) > 0 ? `Your active daily PH automatically adjusted from <b>${Number(payload.previousActivePh || 0)} PH</b> → <b>${Number(payload.newActivePh || 0)} PH</b>.` : `Your active daily PH is now <b>0 PH</b> — you can start a fresh commitment group anytime!`}`
   };
   const body = messages[eventType] || `📢 <b>PeerOrbit account update</b>\n${escapeHtml(eventType)}`;
   return `${identity}\n\n${body}\n\n<i>PeerOrbit Notifications</i>`;
