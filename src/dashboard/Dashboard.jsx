@@ -193,7 +193,8 @@ const StreakArcBadge = ({ count = 0, variant = "gold", onClick }) => {
 
         <text x="100" y="138" textAnchor="middle" fill="rgba(0,0,0,0.75)" fontSize={countFontSize} fontWeight="900">{displayCount}</text>
         <text x="100" y="135" textAnchor="middle" fill={`url(#pg-arc-num-${uid})`} fontSize={countFontSize} fontWeight="900">{displayCount}</text>
-        <text x="100" y="156" textAnchor="middle" fill={t.label} fontSize="9.5" fontWeight="800" letterSpacing="1.6">PLATFORM STREAK</text>
+        <text x="100" y="152" textAnchor="middle" fill={t.label} fontSize="9.5" fontWeight="800" letterSpacing="1.8">PLATFORM</text>
+        <text x="100" y="164" textAnchor="middle" fill={t.label} fontSize="10.5" fontWeight="800" letterSpacing="2.4">STREAK</text>
       </svg>
     </button>
   );
@@ -356,6 +357,10 @@ const PAGE_SIZE = 10;
 const PH_BATCH_PENDING_STORAGE_KEY = "pg-ph-batch-pending";
 const ARC_CIRCUMFERENCE = 289.03;
 const PEERGOLD_CHAIN_ID = Number(import.meta.env.VITE_PEERGOLD_CHAIN_ID || 97);
+const PEERGOLD_IS_MAINNET = PEERGOLD_CHAIN_ID === 56;
+const PEERGOLD_EXPLORER_URL = PEERGOLD_IS_MAINNET ? "https://bscscan.com" : "https://testnet.bscscan.com";
+const PEERGOLD_TOKEN_DECIMALS = Number(import.meta.env.VITE_PEERGOLD_TOKEN_DECIMALS || (PEERGOLD_IS_MAINNET ? 18 : 6));
+const PEERGOLD_PH_TOTAL_UNITS = 20n * (10n ** BigInt(PEERGOLD_TOKEN_DECIMALS));
 const PEERGOLD_FACTORY_ADDRESS = import.meta.env.VITE_PEERGOLD_FACTORY_ADDRESS || "0x913f89eB696ac06a974AA3FFC84831b1CccDA338";
 const PEERGOLD_TOKEN_ADDRESS = import.meta.env.VITE_PEERGOLD_TOKEN_ADDRESS || "0x3817B11f3B4dA843c8a68f671b14C127862C403c";
 const FACTORY_ABI = parseAbi([
@@ -1564,8 +1569,8 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
     setWalletChangeBusy(true);
     setWalletChangeMessage("");
     try {
-      if (chainId !== 97) {
-        await switchChainAsync({ chainId: 97 });
+      if (chainId !== PEERGOLD_CHAIN_ID) {
+        await switchChainAsync({ chainId: PEERGOLD_CHAIN_ID });
       }
       const challenge = await apiRequest(
         `/support/tickets/${walletChangeTicket.id}/wallet-challenge`,
@@ -2804,7 +2809,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
       if (gasBalance === 0n) throw new Error("Your wallet has 0 BNB for gas fees on BNB Smart Chain. Add a small amount of BNB and try again.");
       setSmartAccountAddress(activeAccountAddress);
 
-      const totalUnits = BigInt(phRequestIds.length) * 20_000_000n;
+      const totalUnits = BigInt(phRequestIds.length) * PEERGOLD_PH_TOTAL_UNITS;
       const decimals = Number(decimalsRaw);
       if (decimals !== 6) throw new Error(`MockUSDT returned ${decimals} decimals; PEERORBIT requires 6. No PH payment was sent.`);
       if (balance < totalUnits) throw new Error(`Your wallet needs ${(Number(totalUnits) / 1_000_000).toFixed(2)} USDT for this batch.`);
@@ -2911,7 +2916,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
     if (!(await ensureWalletReadyForAction())) return;
     if (chainId !== PEERGOLD_CHAIN_ID) {
       try {
-        await switchChainAsync({ chainId: 97 });
+        await switchChainAsync({ chainId: PEERGOLD_CHAIN_ID });
         setPhMessage("Switched to BNB Smart Chain. Click Send 20 USDT again to continue.");
       } catch (error) {
         setPhMessage(error.shortMessage || error.message || "Unable to switch to BNB Smart Chain.");
@@ -2972,16 +2977,16 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
           args: [connectedWalletAddress, activeAccountAddress]
         })
       ]);
-      if (balance < 20_000_000n) throw new Error("Your wallet needs at least 20 USDT to complete this PH transfer.");
+      if (balance < PEERGOLD_PH_TOTAL_UNITS) throw new Error("Your wallet needs at least 20 USDT to complete this PH transfer.");
       let singleApprovalConfirmed = false;
-      if (allowance < 20_000_000n) {
+      if (allowance < PEERGOLD_PH_TOTAL_UNITS) {
         setPhMessage("Please approve 20 USDT for your PEERORBIT account in your wallet…");
         const approvalHash = await walletClient.writeContract({
           account: connectedWalletAddress,
           address: PEERGOLD_TOKEN_ADDRESS,
           abi: TOKEN_ABI,
           functionName: "approve",
-          args: [activeAccountAddress, 20_000_000n]
+          args: [activeAccountAddress, PEERGOLD_PH_TOTAL_UNITS]
         });
         const approvalReceipt = await peergoldReadClient.waitForTransactionReceipt({ hash: approvalHash });
         if (approvalReceipt.status !== "success") throw new Error("MockUSDT approval transaction reverted.");
@@ -4623,7 +4628,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
                               <span className="pg-ps-gc-val">
                                 <span className="pg-ps-mono pg-ps-rcpt-gold" style={{ fontSize: "12px" }}>{shortAddress(rTx)}</span>
                                 {isBscScanHash(rTx) && (
-                                  <a className="pg-ps-inline-icon-btn" href={`https://testnet.bscscan.com/tx/${rTx}`} target="_blank" rel="noopener noreferrer" title="View on BSCScan">
+                                  <a className="pg-ps-inline-icon-btn" href={`${PEERGOLD_EXPLORER_URL}/tx/${rTx}`} target="_blank" rel="noopener noreferrer" title="View on BSCScan">
                                     <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" /><polyline points="15 3 21 3 21 9" /><line x1="10" y1="14" x2="21" y2="3" /></svg>
                                   </a>
                                 )}
@@ -4677,7 +4682,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
                         </div>
 
                         {pendingStreakRestoreTxHash && (
-                          <a className="pg-ps-tx-track-link pg-ps-mono" href={`https://testnet.bscscan.com/tx/${pendingStreakRestoreTxHash}`} target="_blank" rel="noopener noreferrer">
+                          <a className="pg-ps-tx-track-link pg-ps-mono" href={`${PEERGOLD_EXPLORER_URL}/tx/${pendingStreakRestoreTxHash}`} target="_blank" rel="noopener noreferrer">
                             TX: {shortAddress(pendingStreakRestoreTxHash)} ↗
                           </a>
                         )}
@@ -5248,7 +5253,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
                                 <td>{formatPHDate(row.payment_sent_at)}</td>
                                 <td>
                                   {isBscScanHash(txHash) ? (
-                                    <a className="mono" href={`https://testnet.bscscan.com/tx/${txHash}`} target="_blank" rel="noopener noreferrer" title="Open transaction on BscScan">
+                                    <a className="mono" href={`${PEERGOLD_EXPLORER_URL}/tx/${txHash}`} target="_blank" rel="noopener noreferrer" title="Open transaction on BscScan">
                                       {shortWalletValue(txHash)} <Icon name="arrow-up-right" size={12} />
                                     </a>
                                   ) : (
@@ -5557,7 +5562,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
                         {activeTxHash && (
                           <a
                             className="pg-ps-tx-track-link pg-ps-mono"
-                            href={`https://testnet.bscscan.com/tx/${activeTxHash}`}
+                            href={`${PEERGOLD_EXPLORER_URL}/tx/${activeTxHash}`}
                             target="_blank"
                             rel="noopener noreferrer"
                           >
@@ -6411,7 +6416,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
                           <td>{formatPHDate(row.created_at)}</td>
                           <td className="mono">
                             {row.transaction_hash && isBscScanHash(row.transaction_hash) ? (
-                              <a href={`https://testnet.bscscan.com/tx/${row.transaction_hash}`} target="_blank" rel="noopener noreferrer">
+                              <a href={`${PEERGOLD_EXPLORER_URL}/tx/${row.transaction_hash}`} target="_blank" rel="noopener noreferrer">
                                 {shortWalletValue(row.transaction_hash)}
                               </a>
                             ) : (row.practice_reference || "—")}
@@ -6709,7 +6714,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
                         {modalTxHash && (
                           <a
                             className="pg-ps-tx-track-link pg-ps-mono"
-                            href={`https://testnet.bscscan.com/tx/${modalTxHash}`}
+                            href={`${PEERGOLD_EXPLORER_URL}/tx/${modalTxHash}`}
                             target="_blank"
                             rel="noopener noreferrer"
                           >
@@ -6841,7 +6846,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
                             {isBscScanHash(rcptTx) && (
                               <a
                                 className="pg-ps-inline-icon-btn"
-                                href={`https://testnet.bscscan.com/tx/${rcptTx}`}
+                                href={`${PEERGOLD_EXPLORER_URL}/tx/${rcptTx}`}
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 title="View on BSC Testnet Explorer"
@@ -7447,7 +7452,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
                         {isBscScanHash(sentTx) && (
                           <a
                             className="pg-ps-inline-icon-btn"
-                            href={`https://testnet.bscscan.com/tx/${sentTx}`}
+                            href={`${PEERGOLD_EXPLORER_URL}/tx/${sentTx}`}
                             target="_blank"
                             rel="noopener noreferrer"
                             title="View on BSC Testnet Explorer"
@@ -7546,7 +7551,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
                           <td className="mono">
                             {hasHash ? (
                               <span className="pg-ghr-hash-wrap">
-                                <a href={`https://testnet.bscscan.com/tx/${p.txHash}`} target="_blank" rel="noopener noreferrer">
+                                <a href={`${PEERGOLD_EXPLORER_URL}/tx/${p.txHash}`} target="_blank" rel="noopener noreferrer">
                                   {shortWalletValue(p.txHash)}
                                 </a>
                                 <button type="button" className="pg-ghr-copy-btn" onClick={() => copyHash(p.txHash)} aria-label="Copy transaction hash">
