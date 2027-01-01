@@ -4531,7 +4531,8 @@ body {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  min-width: 780px;
+  min-width: 0;
+  width: 100%;
 }
 
 .pg-shell .pg-ghr-card {
@@ -4586,15 +4587,15 @@ body {
 
 .pg-shell .pg-ghr-row-top {
   display: grid;
-  grid-template-columns: minmax(150px, 1.15fr) 1px minmax(170px, 1.25fr) 1px minmax(145px, 1.05fr) 1px minmax(98px, auto);
+  grid-template-columns: minmax(115px, 1.05fr) 1px minmax(145px, 1.2fr) 1px minmax(125px, 1.05fr) 1px max-content;
   align-items: center;
   gap: 10px;
-  padding: 7px 12px;
+  padding: 8px 12px;
 }
 
 .pg-shell .pg-ghr-row-bottom {
   display: grid;
-  grid-template-columns: minmax(130px, 1fr) 1px minmax(130px, 1fr) 1px minmax(175px, 1.25fr);
+  grid-template-columns: minmax(0, 1fr) 1px minmax(0, 1fr) 1px minmax(0, 1.25fr);
   align-items: center;
   gap: 10px;
   padding: 7px 12px;
@@ -4678,6 +4679,9 @@ body {
 
 .pg-shell .pg-ghr-status-cell {
   justify-content: flex-end;
+  overflow: visible;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .pg-shell .pg-ghr-status {
@@ -4759,6 +4763,7 @@ body {
   box-shadow: 0 2px 10px rgba(114, 91, 255, 0.35);
   cursor: pointer;
   white-space: nowrap;
+  flex-shrink: 0;
   transition: transform 0.15s ease, box-shadow 0.15s ease;
 }
 
@@ -5861,5 +5866,106 @@ body {
 @media (max-width: 520px) {
   .pg-shell .pg-settings-actions .pg-gold-button {
     width: 100%;
+  }
+}
+
+/* GH Records — Responsive Mobile & Tablet Card Layout (no horizontal clipping) */
+@media (max-width: 860px) {
+  .pg-shell .pg-ghr-scroll {
+    overflow-x: visible;
+    padding-bottom: 0;
+  }
+
+  .pg-shell .pg-ghr-list {
+    min-width: 0;
+    width: 100%;
+    gap: 10px;
+  }
+
+  .pg-shell .pg-ghr-card {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: 8px 10px;
+    padding: 10px;
+  }
+
+  .pg-shell .pg-ghr-num {
+    grid-column: 1;
+    grid-row: 1;
+    justify-self: start;
+  }
+
+  .pg-shell .pg-ghr-view-btn {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+    padding: 5px 11px;
+  }
+
+  .pg-shell .pg-ghr-panel {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    width: 100%;
+  }
+
+  .pg-shell .pg-ghr-vdiv {
+    display: none;
+  }
+
+  .pg-shell .pg-ghr-row-top {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 7px 10px;
+    padding: 9px 10px;
+  }
+
+  .pg-shell .pg-ghr-streak-cell {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .pg-shell .pg-ghr-status-cell {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+    overflow: visible;
+  }
+
+  .pg-shell .pg-ghr-ghid-cell {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    min-width: 0;
+  }
+
+  .pg-shell .pg-ghr-ph-cell {
+    grid-column: 1 / -1;
+    grid-row: 3;
+  }
+
+  .pg-shell .pg-ghr-ph-stack {
+    flex-direction: row;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+
+  .pg-shell .pg-ghr-ph-date {
+    margin-top: 0;
+  }
+
+  .pg-shell .pg-ghr-row-bottom {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 9px 10px;
+    padding: 9px 10px;
+  }
+
+  .pg-shell .pg-ghr-row-bottom .pg-ghr-metric:last-child {
+    grid-column: 1 / -1;
+    padding-top: 6px;
+    border-top: 1px solid rgba(184, 167, 255, 0.1);
+  }
+
+  .pg-shell .pg-ghr-metric strong {
+    white-space: normal;
+    word-break: break-word;
   }
 }
