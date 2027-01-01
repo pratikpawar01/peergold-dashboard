@@ -41,6 +41,8 @@ const wagmiAdapter = new WagmiAdapter({
 });
 export const wagmiConfig = wagmiAdapter.wagmiConfig;
 
+const appOrigin = typeof window !== "undefined" ? window.location.origin : "https://peerorbit.org";
+
 createAppKit({
   adapters: [wagmiAdapter],
   projectId,
@@ -50,8 +52,8 @@ createAppKit({
   metadata: {
     name: "PEERORBIT",
     description: "PEERORBIT BNB Smart Chain wallet verification",
-    url: typeof window !== "undefined" ? window.location.origin : "https://peerorbit.org",
-    icons: []
+    url: appOrigin,
+    icons: [`${appOrigin}/apple-touch-icon.png`, `${appOrigin}/favicon.png`]
   },
   features: { analytics: false, email: false, socials: false },
   allWallets: "SHOW",
