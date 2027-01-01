@@ -7,7 +7,7 @@ const { requireVerifiedWallet } = require("../middleware/requireVerifiedWallet")
 const blockchain = require("../services/peergoldBlockchain");
 
 const router = express.Router();
-const BSC_CHAIN_ID = 97;
+const BSC_CHAIN_ID = Number(process.env.PEERGOLD_CHAIN_ID || 97);
 const CHALLENGE_TTL_MINUTES = 5;
 
 function normalizeAddress(value) {
@@ -133,7 +133,7 @@ router.post("/nonce", async (req, res, next) => {
     const address = normalizeAddress(req.body?.address);
     const chainId = Number(req.body?.chainId);
     if (chainId !== BSC_CHAIN_ID) {
-      return res.status(400).json({ success: false, message: "Only BNB Testnet (Chain ID 97) is enabled for PEERORBIT testing." });
+      return res.status(400).json({ success: false, message: `Only ${BSC_CHAIN_ID === 56 ? 'BNB Smart Chain Mainnet (Chain ID 56)' : 'BNB Testnet (Chain ID 97)'} is enabled.` });
     }
 
     const member = await pool.query(

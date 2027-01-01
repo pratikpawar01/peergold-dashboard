@@ -2,9 +2,9 @@ import React, { useCallback, useEffect, useState } from "react";
 import { useAppKit } from "@reown/appkit/react";
 import { useAccount, useChainId, useSignMessage, useSwitchChain } from "wagmi";
 import { apiRequest } from "../lib/api";
+import { ACTIVE_CHAIN_ID as BSC_CHAIN_ID } from "../lib/walletKit";
 import "./WalletLinkGate.css";
 
-const BSC_CHAIN_ID = 97;
 const WALLET_SESSION_KEY = "peergold-wallet-session";
 
 export default function WalletLinkGate({ session, onVerified, onLogout }) {
@@ -66,7 +66,7 @@ export default function WalletLinkGate({ session, onVerified, onLogout }) {
       <p className="pg-wallet-gate-eyebrow">ACCOUNT SECURITY</p>
       <h1>Link your wallet</h1>
       <p className="pg-wallet-gate-copy">Connect and verify ownership of one wallet on BNB Smart Chain. Wallet linking is required before you can access your PEERORBIT dashboard.</p>
-      <div className="pg-wallet-network"><span className="pg-wallet-network-dot"/> BNB Smart Chain <b>Chain ID 97</b></div>
+      <div className="pg-wallet-network"><span className="pg-wallet-network-dot"/> BNB Smart Chain <b>Chain ID {BSC_CHAIN_ID}</b></div>
       {isConnected && <div className="pg-wallet-connected-address">Connected: <strong>{address.slice(0, 8)}…{address.slice(-6)}</strong></div>}
       <button className="pg-wallet-primary" type="button" onClick={() => open({ view: "Connect", namespace: "eip155" })} disabled={busy || switching || signing}>
         {isConnected ? "Change / select wallet" : "Connect wallet"}

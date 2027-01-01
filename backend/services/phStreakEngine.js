@@ -262,7 +262,7 @@ async function recordVerifiedPH(client, { ph, memberId, transactionHash, verifie
          VALUES($1::uuid,$2::uuid,$3::uuid,$4,'STREAK_COMPLETED',$5,$6,'COMPLETED',$7::jsonb)
          ON CONFLICT(event_key) DO NOTHING RETURNING id`,
         [memberId,cycleId,group.id,`streak-group:${group.id}:${next}`,next,Number(group.ph_quantity),
-          JSON.stringify({groupNumber:group.group_number,qualificationTarget:7,incrementalSameDay:true,dailyStreakCredited:false})]
+          JSON.stringify({groupNumber:group.group_number,maxStreakDays:Number(group.max_streak_days||defaultMaxDays||DEFAULT_MAX_GROUP_STREAK_DAYS),qualificationTarget:7,incrementalSameDay:true,dailyStreakCredited:false})]
       );
       if (!event.rowCount) continue;
       await client.query(`UPDATE ph_streak_commitment_groups SET successful_streak_count=$2,
@@ -336,7 +336,7 @@ async function recordVerifiedPH(client, { ph, memberId, transactionHash, verifie
     await client.query(`UPDATE ph_streak_cycle_groups SET success_number=$2 WHERE cycle_id=$1::uuid AND group_id=$3::uuid`, [cycleId,next,group.id]);
     await client.query(`INSERT INTO ph_streak_event_history(member_id,cycle_id,group_id,event_key,event_type,streak_number,ph_quantity,status,details)
       VALUES($1::uuid,$2::uuid,$3::uuid,$4,'STREAK_COMPLETED',$5,$6,'COMPLETED',$7::jsonb) ON CONFLICT(event_key) DO NOTHING`,
-      [memberId,cycleId,group.id,`streak-group:${group.id}:${next}`,next,Number(group.ph_quantity),JSON.stringify({groupNumber:group.group_number,qualificationTarget:7})]);
+      [memberId,cycleId,group.id,`streak-group:${group.id}:${next}`,next,Number(group.ph_quantity),JSON.stringify({groupNumber:group.group_number,maxStreakDays:Number(group.max_streak_days||defaultMaxDays||DEFAULT_MAX_GROUP_STREAK_DAYS),qualificationTarget:7})]);
     if (next >= 7) {
       const source = await client.query(
         `SELECT c.id FROM ph_streak_cycle_groups scg

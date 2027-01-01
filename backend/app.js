@@ -114,12 +114,36 @@ app.all("/api/cron/telegram-notifications", async (req, res) => {
   }
 });
 
+// Protected scheduler endpoint to remove expired support media (7-day retention) and stale temp chunks.
+app.all("/api/cron/support-media-cleanup", async (req, res) => {
+  if (!["GET", "POST"].includes(req.method)) {
+    return res.status(405).json({ success: false, message: "Method not allowed." });
+  }
+  const crypto = require("crypto");
+  const configuredSecret = String(process.env.CRON_SECRET || "").trim();
+  const supplied = String(req.headers.authorization || "").replace(/^Bearer\s+/i, "").trim();
+  if (!configuredSecret) return res.status(503).json({ success: false, message: "Scheduled cleanup is not configured." });
+  const expectedHash = crypto.createHash("sha256").update(configuredSecret).digest();
+  const suppliedHash = crypto.createHash("sha256").update(supplied).digest();
+  if (!supplied || !crypto.timingSafeEqual(expectedHash, suppliedHash)) {
+    return res.status(401).json({ success: false, message: "Unauthorized scheduled request." });
+  }
+  try {
+    const cleanup = await require("./services/supportStorage").cleanupExpiredLocalMedia({ maxAgeDays: 7, maxTempAgeHours: 2 });
+    res.json({ success: true, cleanup });
+  } catch (error) {
+    console.error("[SUPPORT MEDIA CLEANUP] Failed:", error.message);
+    res.status(500).json({ success: false, message: "Support media cleanup failed." });
+  }
+});
+
 app.use("/api/auth", authRoutes);
 app.use("/api/admin", adminRoutes);
 app.use("/api/admin/telegram", telegramAdminRoutes);
 app.use("/api/telegram", telegramRoutes);
 // Wallet linking must remain accessible before the member dashboard is unlocked.
 app.use("/api/wallet", walletRoutes);
+app.use("/api/support/storage", supportRoutes.storage);
 app.use("/api/support", supportRoutes.member);
 app.use("/api/admin/support", supportRoutes.admin);
 app.use("/api/member", memberRoutes);
@@ -182,7 +206,7 @@ app.use((err, req, res, _next) => {
     return res.status(503).json({
       success: false,
       code: "BLOCKCHAIN_RPC_UNAVAILABLE",
-      message: "BNB Testnet RPC is temporarily unavailable. The submitted payment has not been marked failed. Retry verification with the same transaction hash; do not send another payment."
+      message: `${Number(process.env.PEERGOLD_CHAIN_ID || 97) === 56 ? "BNB Smart Chain" : "BNB Testnet"} RPC is temporarily unavailable. The submitted payment has not been marked failed. Retry verification with the same transaction hash; do not send another payment.`
     });
   }
 

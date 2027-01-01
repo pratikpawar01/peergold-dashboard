@@ -429,7 +429,7 @@ export default function AdminPanel() {
               })}><Menu size={20}/></button>
             <div><span className="pg-admin-mobile-brand">PEERORBIT / </span><b>{page}</b><small>Manage your platform operations</small></div>
           </div>
-          <div className="pg-admin-top-right"><span className="pg-admin-mode">DEVELOPMENT MODE</span><button className="pg-admin-icon"><Bell size={18}/></button><div className="pg-admin-avatar">PA</div><div className="pg-admin-admin-name"><b>{admin.name || "Administrator"}</b><small>{isMaster ? "Master administrator" : "Department administrator"}</small></div><button className="pg-admin-icon" onClick={logout}><LogOut size={17}/></button></div>
+          <div className="pg-admin-top-right"><span className="pg-admin-mode">{Number(import.meta.env.VITE_PEERGOLD_CHAIN_ID || 97) === 56 ? "LIVE MAINNET" : "DEVELOPMENT MODE"}</span><button className="pg-admin-icon"><Bell size={18}/></button><div className="pg-admin-avatar">PA</div><div className="pg-admin-admin-name"><b>{admin.name || "Administrator"}</b><small>{isMaster ? "Master administrator" : "Department administrator"}</small></div><button className="pg-admin-icon" onClick={logout}><LogOut size={17}/></button></div>
         </header>
 
         {error && <div className="pg-admin-alert">{error}<button onClick={() => setError("")}><X size={15}/></button></div>}

@@ -53,7 +53,7 @@ async function recordWalletSnapshot(memberId, wallet, result, errorMessage = "")
     `INSERT INTO link_assignment_wallet_snapshots
       (member_id,wallet_address,chain_id,token_address,token_balance,native_balance,block_number,result,details)
      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb)`,
-    [memberId, wallet.walletAddress || wallet, wallet.chainId || 97, wallet.tokenAddress || "",
+    [memberId, wallet.walletAddress || wallet, wallet.chainId || Number(process.env.PEERGOLD_CHAIN_ID || 97), wallet.tokenAddress || "",
       wallet.tokenBalance ?? null, wallet.nativeBnbBalance ?? null, wallet.blockNumber ?? null,
       result, JSON.stringify(errorMessage ? { error: errorMessage } : { observedAt: wallet.observedAt })]
   );

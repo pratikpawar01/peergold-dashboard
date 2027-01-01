@@ -627,7 +627,7 @@ router.get('/streak-data', requireDepartment('reports'), async(req,res,next)=>{
       NULL::uuid AS streak_id,COALESCE(g.daily_ph_commitment,0)::int AS daily_ph_commitment,
       COALESCE(g.successful_streak_count,0)::int AS successful_streak_count,
       COALESCE(c.completed_ph_count,0)::int AS completed_ph_count,COALESCE(c.streak_status,'NOT_STARTED') AS streak_status,
-      g.started_at,g.updated_at,NULL::timestamptz AS ended_at,0::int AS restoration_lives_used,
+      g.started_at,g.updated_at,NULL::timestamptz AS ended_at,COALESCE(ms.restoration_attempts,0)::int AS restoration_lives_used,
       NULL::timestamptz AS restoration_started_at,c.restoration_deadline_at,NULL::timestamptz AS restoration_fee_paid_at,
       NULL::timestamptz AS post_restore_ph_deadline_at,
       COALESCE(ev.total_ph_events,0)::int AS total_ph_events,COALESCE(ev.total_ph_value,0)::numeric AS total_ph_value,
@@ -636,6 +636,7 @@ router.get('/streak-data', requireDepartment('reports'), async(req,res,next)=>{
       COALESCE(g.active_group_count,0)::int AS active_group_count,
       COALESCE(g.completed_group_count,0)::int AS completed_group_count
       FROM members m
+      LEFT JOIN ph_streak_member_state ms ON ms.member_id=m.id
       LEFT JOIN LATERAL (SELECT
         COALESCE(SUM(ph_quantity) FILTER (WHERE status='ACTIVE'), 0) AS daily_ph_commitment,
         COALESCE(MIN(successful_streak_count) FILTER (WHERE status='ACTIVE'), MAX(successful_streak_count), 0) AS successful_streak_count,
@@ -664,7 +665,7 @@ router.get('/streak-data', requireDepartment('reports'), async(req,res,next)=>{
       LIMIT $${values.length+1} OFFSET $${values.length+2}`,[...values,pageSize,offset]);
     res.json({success:true,streaks:rows.rows.map(r=>({...r,daily_ph_commitment:Number(r.daily_ph_commitment||0),
       successful_streak_count:Number(r.successful_streak_count||0),completed_ph_count:Number(r.completed_ph_count||0),
-      restoration_lives_used:0,total_ph_events:Number(r.total_ph_events||0),total_ph_value:Number(r.total_ph_value||0),
+      restoration_lives_used:Number(r.restoration_lives_used||0),total_ph_events:Number(r.total_ph_events||0),total_ph_value:Number(r.total_ph_value||0),
       gh_eligible_count:Number(r.gh_eligible_count||0),gh_eligible_value:Number(r.gh_eligible_value||0)})),
       total:Number(count.rows[0]?.total||0),page,pageSize});
   }catch(error){next(error);}
@@ -784,7 +785,7 @@ router.get('/compensation-settings', requireDepartment('system_settings'), async
     const saved=r.rows[0]?.value||{};
     const levelAmounts=Array.isArray(saved.levelAmounts)&&saved.levelAmounts.length===10
       ? saved.levelAmounts.map(Number) : Array(10).fill(0.5);
-    res.json({success:true,settings:{levelAmounts,levelUnlockDirects:Array.from({length:10},(_,i)=>i+1),enabled:true,distributionTotal:levelAmounts.reduce((sum,n)=>sum+n,0)}});
+    res.json({success:true,settings:{levelAmounts,levelUnlockDirects:Array.from({length:10},(_,i)=>i+1),enabled:saved.enabled!==false,distributionTotal:levelAmounts.reduce((sum,n)=>sum+n,0)}});
   }catch(e){next(e);}
 });
 router.put('/compensation-settings', requireDepartment('system_settings'), async(req,res,next)=>{

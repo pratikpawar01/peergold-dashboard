@@ -174,16 +174,46 @@ AFTER UPDATE OF status ON gh_requests
 FOR EACH ROW EXECUTE FUNCTION peergold_telegram_gh_received();
 
 CREATE OR REPLACE FUNCTION peergold_telegram_streak_event() RETURNS trigger AS $$
+DECLARE
+  v_group_number INTEGER;
+  v_max_days INTEGER;
 BEGIN
+  SELECT
+    COALESCE(NULLIF((NEW.details->>'groupNumber')::int, 0), g.group_number),
+    COALESCE(NULLIF((NEW.details->>'maxStreakDays')::int, 0), g.max_streak_days, 45)
+  INTO v_group_number, v_max_days
+  FROM ph_streak_commitment_groups g
+  WHERE g.id = NEW.group_id;
+
+  IF v_group_number IS NULL THEN
+    v_group_number := NULLIF((NEW.details->>'groupNumber')::int, 0);
+  END IF;
+  IF v_max_days IS NULL OR v_max_days <= 0 THEN
+    v_max_days := COALESCE(NULLIF((NEW.details->>'maxStreakDays')::int, 0), 45);
+  END IF;
+
   IF NEW.event_type = 'STREAK_COMPLETED' THEN
     PERFORM peergold_enqueue_telegram_notification(
       NEW.member_id, 'streak-completed:'||NEW.event_key, 'STREAK_UPDATED',
-      jsonb_build_object('streakCount',NEW.streak_number,'phQuantity',NEW.ph_quantity,'cycleId',NEW.cycle_id)
+      jsonb_build_object(
+        'streakCount', NEW.streak_number,
+        'phQuantity', NEW.ph_quantity,
+        'cycleId', NEW.cycle_id,
+        'groupId', NEW.group_id,
+        'groupNumber', v_group_number,
+        'maxStreakDays', v_max_days
+      )
     );
   ELSIF NEW.event_type = 'PH_REQUESTED' THEN
     PERFORM peergold_enqueue_telegram_notification(
       NEW.member_id, 'streak-ph-requested:'||NEW.event_key, 'PH_PENDING',
-      jsonb_build_object('streakCount',NEW.streak_number,'phQuantity',NEW.ph_quantity,'cycleId',NEW.cycle_id)
+      jsonb_build_object(
+        'streakCount', NEW.streak_number,
+        'phQuantity', NEW.ph_quantity,
+        'cycleId', NEW.cycle_id,
+        'groupId', NEW.group_id,
+        'groupNumber', v_group_number
+      )
     );
   END IF;
   RETURN NEW;

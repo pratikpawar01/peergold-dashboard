@@ -99,6 +99,9 @@ function buildBroadcastText({ kind = 'NOTICE', title = '', message = '' } = {}) 
 function buildNotificationText(eventType, member, payload = {}) {
   const identity = `<b>${escapeHtml(member.user_code || member.referral_code || 'PeerOrbit UID')}</b> · ${escapeHtml(member.full_name || 'Member')}`;
   const streak = Number(payload.streakCount || 0);
+  const groupNumber = Number(payload.groupNumber || 0);
+  const maxStreakDays = Number(payload.maxStreakDays || 45);
+  const phQty = Number(payload.phQuantity || 0);
   const amount = Number(payload.amount || 0);
   const amountText = amount ? `${amount.toFixed(2)} USDT` : '';
   const hourNumber = Math.max(1, Number(payload.hourNumber || 1));
@@ -106,12 +109,15 @@ function buildNotificationText(eventType, member, payload = {}) {
   const totalParts = Number(payload.totalParts || (ghType === 'WORKING_INCOME' ? 2 : 3));
   const partNumber = Number(payload.partNumber || 0);
   const isWorkingGh = ghType === 'WORKING_INCOME';
+  const streakUpdatedText = groupNumber > 0
+    ? `🔥 <b>Group #${groupNumber}${phQty > 0 ? ` (${phQty} PH/day)` : ''} — Streak Day ${streak}/${maxStreakDays} Completed!</b>\nYour <b>Group #${groupNumber}</b> streak is now <b>${streak} day${streak === 1 ? '' : 's'}</b> (out of ${maxStreakDays}).`
+    : `🔥 <b>Streak successfully updated!</b>\nYour current streak is now <b>${streak} day${streak === 1 ? '' : 's'}</b>.`;
   const ghReceivedText = partNumber > 0 && totalParts > 1
     ? `💰 <b>${isWorkingGh ? 'Working GH' : 'GH'} payment ${partNumber}/${totalParts} received${partNumber >= totalParts ? ' (Completed)' : ''}</b>\nYou have received <b>${amountText || '10.00 USDT'}</b> (Part <b>${partNumber}/${totalParts}</b> of your ${isWorkingGh ? 'Working Income GH' : 'GH payout'}).\nGH reference: <code>${escapeHtml(payload.masterGhId || payload.ghId || '')}</code>`
     : `💰 <b>GH successfully received</b>\nYour GH${amountText ? ` of <b>${amountText}</b>` : ''} receipt has been confirmed.\nGH reference: <code>${escapeHtml(payload.ghId || '')}</code>`;
   const messages = {
     STREAK_CYCLE_STARTED: `🌅 <b>New PH streak cycle started</b>\nYour current streak: <b>${streak} day${streak === 1 ? '' : 's'}</b>.\nPlease complete your PH commitment within today's cycle.`,
-    STREAK_UPDATED: `🔥 <b>Streak successfully updated!</b>\nYour current streak is now <b>${streak} day${streak === 1 ? '' : 's'}</b>.`,
+    STREAK_UPDATED: streakUpdatedText,
     PH_PENDING: `⏳ <b>PH is pending</b>\nYour PH commitment has been recorded.\nCurrent streak: <b>${streak} day${streak === 1 ? '' : 's'}</b>.`,
     PH_HOURLY_PENDING_REMINDER: `⏳ <b>PH is pending (Reminder #${hourNumber})</b>\nYour GH link is assigned${amountText ? ` for <b>${amountText}</b>` : ''}, and your PH payment is still pending.\nPH reference: <code>${escapeHtml(payload.phId || '')}</code>\nPlease complete your PH payment soon to protect your streak.`,
     PH_LINKS_ASSIGNED: `🔗 <b>PH links assigned</b>\nYour PH payment links have been fully assigned${amountText ? ` for <b>${amountText}</b>` : ''}.\nPH reference: <code>${escapeHtml(payload.phId || '')}</code>`,

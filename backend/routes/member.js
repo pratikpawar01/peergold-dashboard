@@ -27,6 +27,8 @@ const id = (prefix) => {
   return generateId(prefix);
 };
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
+const activeNetworkLabel = () => (Number(process.env.PEERGOLD_CHAIN_ID || 97) === 56 ? 'BNB Smart Chain' : 'BNB Testnet');
+const activeTokenLabel = () => (Number(process.env.PEERGOLD_CHAIN_ID || 97) === 56 ? 'USDT' : 'mUSDT');
 
 // A streak commitment is only a count commitment. Every PH request must also
 // own one distinct PIN that has been reserved for that exact PH request.
@@ -132,7 +134,7 @@ async function autoCompleteConfirmedGhRequests(client, { phId, txHash, verifiedR
 
 async function getPhPaymentRecipients(db, phId) {
   const links = await db.query(`SELECT l.id,l.amount,l.status,
-      COALESCE(NULLIF(m.wallet_address,''),m.verified_wallet_address,NULLIF(g.wallet_address,''),sw.wallet_address,'') AS recipient_wallet
+      COALESCE(NULLIF(m.verified_wallet_address,''),NULLIF(m.wallet_address,''),NULLIF(g.wallet_address,''),sw.wallet_address,'') AS recipient_wallet
     FROM help_links l
     LEFT JOIN gh_requests g ON g.id=l.gh_id
     LEFT JOIN members m ON m.id=l.receiver_id
@@ -950,7 +952,7 @@ router.post('/ph-streak/restore', async (req,res,next) => {
   }
   const txHash=String(req.body?.txHash||'').trim();
   const intentId=String(req.body?.intentId||'').trim();
-  if(!/^0x[0-9a-fA-F]{64}$/.test(txHash)||!intentId) return res.status(400).json({success:false,message:'A valid payment intent and BNB Testnet transaction hash are required.'});
+  if(!/^0x[0-9a-fA-F]{64}$/.test(txHash)||!intentId) return res.status(400).json({success:false,message:`A valid payment intent and ${activeNetworkLabel()} transaction hash are required.`});
   const client=await pool.connect();
   try {
     await client.query('BEGIN');
@@ -969,7 +971,7 @@ router.post('/ph-streak/restore', async (req,res,next) => {
       throw fail('Payment sender does not match your verified member wallet.',403);
     const verified=await blockchain.verifySystemFeeTransfer({txHash,senderAddress:sender,recipientAddress:intent.recipient_wallet,amount:Number(intent.amount)});
     const cfg=blockchain.config();
-    if(String(intent.token_address).toLowerCase()!==cfg.tokenAddress.toLowerCase()||Number(intent.chain_id)!==97) throw fail('The payment intent token/network configuration is invalid.',409);
+    if(String(intent.token_address).toLowerCase()!==cfg.tokenAddress.toLowerCase()||Number(intent.chain_id)!==cfg.chainId) throw fail('The payment intent token/network configuration is invalid.',409);
     const cycleResult=await client.query(`SELECT id,restore_available_at,restore_expires_at,restored_at,break_stage,break_total_ph,break_total_ph_value,post_completion_upgrade_pending,post_completion_upgrade_streak_before
       FROM ph_streak_daily_cycles WHERE id=$1::uuid AND member_id=$2::uuid FOR UPDATE`,[intent.cycle_id,req.auth.sub]);
     const cycle=cycleResult.rows[0];
@@ -1532,7 +1534,7 @@ router.get('/activity', async (req, res, next) => {
                          g.gh_type,g.member_name AS gh_member_name,
                          CASE WHEN sw.id IS NOT NULL THEN CASE WHEN COALESCE(sw.full_name,'') ~* '^System ID:' THEN 'PEERORBIT Receiver' ELSE COALESCE(NULLIF(sw.full_name,''),'PEERORBIT Receiver') END ELSE COALESCE(NULLIF(m.full_name,''),NULLIF(g.member_name,''),'Member') END AS receiver_name,
                          COALESCE(NULLIF(m.user_code,''),NULLIF(m.referral_code,''),NULLIF(sw.public_uid,''),g.system_id,'—') AS receiver_user_id,
-                         COALESCE(NULLIF(m.wallet_address,''),m.verified_wallet_address,NULLIF(g.wallet_address,''),sw.wallet_address,'') AS receiver_wallet
+                         COALESCE(NULLIF(m.verified_wallet_address,''),NULLIF(m.wallet_address,''),NULLIF(g.wallet_address,''),sw.wallet_address,'') AS receiver_wallet
                   FROM help_links l
                   LEFT JOIN ph_requests p ON p.id=l.ph_id
                   LEFT JOIN gh_requests g ON g.id=l.gh_id
@@ -1908,7 +1910,7 @@ function getPinClaimChainId(order, configuredChainId) {
   // Backward compatibility: the previous claim implementation always queried
   // the configured BNB Testnet provider (chain 97). Only infer that legacy
   // value when the order itself also belongs to the currently configured chain.
-  if (Number(order?.chain_id) === Number(configuredChainId) && Number(configuredChainId) === 97) {
+  if (Number(order?.chain_id) === Number(configuredChainId) && [56, 97].includes(Number(configuredChainId))) {
     return Number(configuredChainId);
   }
   return null;
@@ -1931,7 +1933,7 @@ async function recoverAbandonedPinAuthorization(db, order, memberId, senderAddre
       !Number.isSafeInteger(baselineNonce) || baselineNonce < 0 || !claimToken ||
       !senderAddress || !claimWallet ||
       claimWallet.toLowerCase() !== String(senderAddress).toLowerCase() ||
-      claimChainId !== cfg.chainId || cfg.chainId !== 97) return order;
+      claimChainId !== cfg.chainId || ![56, 97].includes(cfg.chainId)) return order;
 
   const currentNonce = await blockchain.getPendingTransactionCount(claimWallet,{minResponses:2});
   // Equality is required. A higher nonce may indicate a submitted payment; a
@@ -1981,11 +1983,11 @@ router.get('/pins/pending', async (req,res,next) => {
         await pool.query(`UPDATE pin_purchase_orders SET status='EXPIRED',metadata=metadata || $2::jsonb
           WHERE id=$1 AND member_id=$3::uuid AND status='PENDING' AND transaction_hash IS NULL`,
           [row.id,JSON.stringify({expiredReason:staleConfig?'TOKEN_CONFIGURATION_CHANGED':'PAYMENT_ORDER_EXPIRED',expiredAt:new Date().toISOString()}),req.auth.sub]);
-        return res.json({success:true,orderId:null,message:'The old unpaid PIN order was safely closed. Prepare a fresh order with the current BNB Testnet configuration.'});
+        return res.json({success:true,orderId:null,message:`The old unpaid PIN order was safely closed. Prepare a fresh order with the current ${activeNetworkLabel()} configuration.`});
       }
     }
     const recoveryMessage = row.status==='PAYMENT_AUTHORIZING' && !row.transaction_hash
-      ? 'This wallet authorization is still protected. The backend can release it only after the original BNB Testnet wallet nonce is verified unchanged. If this order was created on another network or its original nonce evidence is missing, it must be reconciled before another payment can start.'
+      ? `This wallet authorization is still protected. The backend can release it only after the original ${activeNetworkLabel()} wallet nonce is verified unchanged. If this order was created on another network or its original nonce evidence is missing, it must be reconciled before another payment can start.`
       : '';
     res.json({ success:true,orderId:row.id,quantity:Number(row.quantity),totalAmount:Number(row.total_amount),
       unitPrice:Number(row.metadata?.unitPrice || (Number(row.total_amount)/Number(row.quantity))),
@@ -2069,7 +2071,7 @@ router.post('/pins/prepare', async (req,res,next) => {
     await client.query(`INSERT INTO pin_purchase_orders(id,member_id,quantity,total_amount,status,recipient_wallet,token_address,chain_id,expires_at,metadata)
       VALUES($1,$2,$3,$4,'PENDING',$5,$6,$7,$8,$9::jsonb)`,
       [orderId,req.auth.sub,quantity,totalAmount,receiving.address,cfg.tokenAddress,cfg.chainId,expiresAt,
-       JSON.stringify({unitPrice,recipientSlot:receiving.slot,rotationNextAt:receiving.nextRotationAt,paymentMethod:'BNB_TESTNET_USDT'})]);
+       JSON.stringify({unitPrice,recipientSlot:receiving.slot,rotationNextAt:receiving.nextRotationAt,paymentMethod:cfg.chainId===56?'BNB_MAINNET_USDT':'BNB_TESTNET_USDT'})]);
     await client.query('COMMIT');
     res.status(201).json({success:true,orderId,quantity,unitPrice,totalAmount,recipientAddress:receiving.address,
       tokenAddress:cfg.tokenAddress,chainId:cfg.chainId,expiresAt,txHash:'',status:'PENDING',message:'Payment details prepared. Complete the USDT transfer from your connected wallet.'});
@@ -2211,7 +2213,7 @@ router.post('/pins/submit', async(req,res,next)=>{
   const orderId=String(req.body?.orderId||'').trim();
   const txHash=String(req.body?.txHash||'').trim();
   const checkoutToken=String(req.body?.checkoutToken||'').trim();
-  if(!orderId||!/^0x[0-9a-fA-F]{64}$/.test(txHash)) return res.status(400).json({success:false,message:'A valid order ID and BNB Testnet transaction hash are required.'});
+  if(!orderId||!/^0x[0-9a-fA-F]{64}$/.test(txHash)) return res.status(400).json({success:false,message:`A valid order ID and ${activeNetworkLabel()} transaction hash are required.`});
   const client=await pool.connect();
   try{
     await client.query('BEGIN');
@@ -2267,7 +2269,7 @@ router.post('/pins/fail', async(req,res,next)=>{
 router.post('/pins/confirm', async(req,res,next)=>{
   const orderId=String(req.body?.orderId||'').trim();
   const txHash=String(req.body?.txHash||'').trim();
-  if(!orderId||!/^0x[0-9a-fA-F]{64}$/.test(txHash)) return res.status(400).json({success:false,message:'A valid order ID and BNB Testnet transaction hash are required.'});
+  if(!orderId||!/^0x[0-9a-fA-F]{64}$/.test(txHash)) return res.status(400).json({success:false,message:`A valid order ID and ${activeNetworkLabel()} transaction hash are required.`});
   let client;
   try{
     // Read the immutable checkout snapshot first, then verify the blockchain receipt
@@ -2287,7 +2289,8 @@ router.post('/pins/confirm', async(req,res,next)=>{
       throw fail('This payment order expired before payment was submitted. Create a new order.',410);
     }
     const paymentNetwork=blockchain.config();
-    if(Number(paymentNetwork.chainId)!==97) throw fail('PIN payment verification is not configured for BNB Testnet. No PINs were issued.',503);
+    const activeChainId = blockchain.config().chainId;
+    if(Number(paymentNetwork.chainId)!==activeChainId) throw fail(`PIN payment verification is not configured for chain ${activeChainId}. No PINs were issued.`,503);
     if(!preview.token_address || !/^0x[0-9a-fA-F]{40}$/.test(String(preview.token_address)) ||
        !preview.recipient_wallet || !/^0x[0-9a-fA-F]{40}$/.test(String(preview.recipient_wallet)) ||
        !Number.isFinite(Number(preview.total_amount)) || Number(preview.total_amount)<=0 ||
@@ -2357,9 +2360,7 @@ router.post('/pins/confirm', async(req,res,next)=>{
 // Legacy practice endpoint is intentionally disabled so no PIN can be credited without on-chain verification.
 router.post('/pins', async (_req,res)=>res.status(410).json({success:false,message:'Practice PIN orders are disabled. Use the secure PIN purchase checkout.'}));
 
-router.post('/wallet', async (req,res,next)=>{
-  try{const address=String(req.body?.address||'').trim();if(!/^0x[a-fA-F0-9]{40}$/.test(address))return res.status(400).json({success:false,message:'Enter a valid EVM wallet address.'});const r=await pool.query("UPDATE members SET wallet_address=$1,updated_at=NOW() WHERE id=$2 AND status='active' RETURNING wallet_address",[address,req.auth.sub]);if(!r.rowCount)return res.status(404).json({success:false,message:'Active member account not found.'});res.json({success:true,walletAddress:r.rows[0].wallet_address});}catch(error){next(error);}
-});
+router.post('/wallet', async (_req,res)=>res.status(410).json({success:false,message:'Direct wallet overwrite is disabled. Use cryptographic wallet linking or Support wallet recovery.'}));
 
 
 // Request multiple PIN-backed PH records in one action. The daily quota is
@@ -2634,12 +2635,12 @@ router.post('/ph-requests/batch/prepare-payment', async (req,res,next)=>{
       const snapshotMatches=Boolean(savedInstructions[0]?.tokenAddress && savedInstructions[0]?.factoryAddress &&
         String(savedInstructions[0].tokenAddress).toLowerCase()===currentConfig.tokenAddress.toLowerCase() &&
         String(savedInstructions[0].factoryAddress).toLowerCase()===currentConfig.factoryAddress.toLowerCase() &&
-        Number(savedInstructions[0].chainId)===97);
+        Number(savedInstructions[0].chainId)===currentConfig.chainId);
       if(new Date(activeIntent.expires_at).getTime()>Date.now() && snapshotMatches){
         if(JSON.stringify(activeIntent.request_ids)!==JSON.stringify(requestedIds) || activeIntent.owner_address.toLowerCase()!==ownerAddress.toLowerCase() || activeIntent.account_address.toLowerCase()!==accountAddress.toLowerCase())
           throw fail('Another Send All PH authorization is still active. Complete or wait for that authorization to expire before preparing a different batch.',409);
         await client.query('COMMIT');
-        return res.json({success:true,batchId:activeIntent.id,chainId:97,accountAddress,ownerAddress,
+        return res.json({success:true,batchId:activeIntent.id,chainId:currentConfig.chainId,accountAddress,ownerAddress,
           factoryAddress:currentConfig.factoryAddress,tokenAddress:currentConfig.tokenAddress,
           phCount:savedInstructions.length,recipientCount:savedInstructions.length*2,totalAmount:savedInstructions.length*20,instructions:savedInstructions,
           expiresAt:activeIntent.expires_at,reused:true});
@@ -2678,7 +2679,7 @@ router.post('/ph-requests/batch/prepare-payment', async (req,res,next)=>{
       [requestedIds,batchId,req.auth.sub]);
     if(reserved.rowCount!==requestedIds.length) throw fail('One or more PH requests changed while the batch authorization was being prepared. Refresh and try again.',409);
     await client.query('COMMIT');
-    res.json({success:true,batchId,chainId:97,accountAddress,ownerAddress,
+    res.json({success:true,batchId,chainId:currentConfig.chainId,accountAddress,ownerAddress,
       factoryAddress:currentConfig.factoryAddress,tokenAddress:currentConfig.tokenAddress,
       phCount:signed.length,recipientCount:signed.length*2,totalAmount:signed.length*20,instructions:signed,expiresAt});
   }catch(error){try{await client.query('ROLLBACK')}catch(_){} next(error);}
@@ -2719,7 +2720,7 @@ router.post('/ph-requests/batch/submit-tx', async(req,res,next)=>{
     if(rows.rows.some((row)=>row.payment_tx_hash&&String(row.payment_tx_hash).toLowerCase()!==txHash.toLowerCase())) throw fail('A selected PH already has a different transaction awaiting reconciliation. Do not send again.',409);
     const provider=blockchain.getProvider();
     const transaction=await provider.getTransaction(txHash);
-    if(!transaction) throw fail('The batch transaction is not visible on BNB Testnet yet. Retry with the same transaction hash.',409);
+    if(!transaction) throw fail(`The batch transaction is not visible on ${activeNetworkLabel()} yet. Retry with the same transaction hash.`,409);
     if(String(transaction.from||'').toLowerCase()!==owner.toLowerCase()||String(transaction.to||'').toLowerCase()!==String(intent.account_address||'').toLowerCase()) throw fail('Batch transaction sender or destination does not match the prepared PEERORBIT account.',400);
     await claimPhTransaction(client,{txHash,memberId:req.auth.sub,phRequestIds,paymentKind:'BATCH'});
     const updated=await client.query(`UPDATE ph_requests SET payment_tx_hash=$2,
@@ -2825,12 +2826,13 @@ router.post('/ph-requests/batch/confirm-payment', async(req,res,next)=>{
       tokenAddress:savedInstructions[0]?.tokenAddress || undefined});
     await claimPhTransaction(client,{txHash,memberId:req.auth.sub,phRequestIds,paymentKind:'BATCH'});
 
+    const batchChainId = blockchain.config().chainId;
     for(const ph of phRows){
       const sent=await client.query(`UPDATE ph_requests SET payment_sent_at=NOW(),status='Completed',payment_tx_hash=$2,
         metadata=metadata || jsonb_build_object('blockchainMode',true,'practiceMode',false,'paymentSubmittedByMember',true,
-          'verifiedChainId',97,'verifiedBlockNumber',$3::bigint,'batchPayment',true,'batchPaymentTxHash',$2::text,'batchPaymentRequestIds',$4::jsonb,'batchPaymentIntentId',$5::text)
+          'verifiedChainId',$6::int,'verifiedBlockNumber',$3::bigint,'batchPayment',true,'batchPaymentTxHash',$2::text,'batchPaymentRequestIds',$4::jsonb,'batchPaymentIntentId',$5::text)
         WHERE id=$1::varchar(80) AND payment_sent_at IS NULL AND payment_batch_intent_id=$5 RETURNING payment_sent_at,amount`,
-        [ph.id,verified.transactionHash,verified.blockNumber,JSON.stringify(phRequestIds),batchId]);
+        [ph.id,verified.transactionHash,verified.blockNumber,JSON.stringify(phRequestIds),batchId,batchChainId]);
       if(!sent.rowCount) throw fail(`PH ${ph.id} changed during batch verification. Refresh and reconcile the same transaction.`,409);
       await client.query(`UPDATE help_links SET status='CONFIRMED',updated_at=NOW() WHERE ph_id=$1::varchar(80) AND status IN ('PENDING','SLIP_UPLOADED')`,[ph.id]);
       const verifiedInstruction=instructions.find((item)=>item.phRequestId===ph.id);
@@ -2842,9 +2844,9 @@ router.post('/ph-requests/batch/confirm-payment', async(req,res,next)=>{
       });
       await client.query(`INSERT INTO link_swap_logs(actor_email,action,link_id,details)
         SELECT $1::varchar(254),'ONCHAIN_PH_BATCH_PAYMENT_VERIFIED',l.id,
-          jsonb_build_object('phId',$2::varchar(80),'txHash',$3::text,'chainId',97,'amount',20,'batchCount',$4::int)
+          jsonb_build_object('phId',$2::varchar(80),'txHash',$3::text,'chainId',$5::int,'amount',20,'batchCount',$4::int)
         FROM help_links l WHERE l.ph_id=$2::varchar(80) AND l.status='CONFIRMED'`,
-        [req.auth.email||'member',ph.id,verified.transactionHash,phRows.length]);
+        [req.auth.email||'member',ph.id,verified.transactionHash,phRows.length,batchChainId]);
       await require('../services/commissionEngine').recordCompletedPhIncome(client,{phId:ph.id,memberId:ph.member_id,phAmount:sent.rows[0].amount,memberName:ph.member_name||''});
       const consumedPin=await client.query(`UPDATE pin_purchases SET status='CONSUMED'
         WHERE id=$1::varchar(80) AND member_id=$2::uuid AND status='REQUESTED' RETURNING id`,[allocatedPins.get(ph.id).id,req.auth.sub]);
@@ -2863,7 +2865,7 @@ router.post('/ph-requests/batch/confirm-payment', async(req,res,next)=>{
     await client.query('COMMIT');
     res.json({success:true,blockchainVerified:true,batchId,txHash:verified.transactionHash,blockNumber:verified.blockNumber,
       amount:verified.totalAmount,requestCount:verified.phCount,recipientCount:verified.recipientCount,
-      message:`${verified.phCount} PH requests were verified in one BNB Testnet transaction. ${verified.recipientCount} recipient transfers were confirmed.`});
+      message:`${verified.phCount} PH requests were verified in one ${activeNetworkLabel()} transaction. ${verified.recipientCount} recipient transfers were confirmed.`});
     // Run post-commit auto-matching & Telegram flush asynchronously so they NEVER
     // hold the user's PH confirmation response hostage for 30-180s or cause a 504 timeout.
     Promise.resolve().then(async () => {
@@ -2899,7 +2901,7 @@ router.post('/ph-requests/:id/prepare-payment', async (req,res,next)=>{
     if (!accountAddress) throw fail('Your individual PEERORBIT smart account has not been created yet.',409);
 
     const links = await pool.query(`SELECT l.id,l.amount,l.status,
-        COALESCE(NULLIF(m.wallet_address,''),m.verified_wallet_address,NULLIF(g.wallet_address,''),sw.wallet_address,'') AS recipient_wallet
+        COALESCE(NULLIF(m.verified_wallet_address,''),NULLIF(m.wallet_address,''),NULLIF(g.wallet_address,''),sw.wallet_address,'') AS recipient_wallet
       FROM help_links l
       LEFT JOIN gh_requests g ON g.id=l.gh_id
       LEFT JOIN members m ON m.id=l.receiver_id
@@ -2934,7 +2936,7 @@ router.post('/ph-requests/:id/submit-tx', async (req,res,next)=>{
   const client = await pool.connect();
   try {
     const txHash = String(req.body?.txHash || '').trim();
-    if (!/^0x[0-9a-fA-F]{64}$/.test(txHash)) throw fail('A valid BNB Testnet transaction hash is required.');
+    if (!/^0x[0-9a-fA-F]{64}$/.test(txHash)) throw fail(`A valid ${activeNetworkLabel()} transaction hash is required.`);
     await client.query('BEGIN');
     const locked = await client.query(
       `SELECT id,member_id,amount,status,metadata,payment_sent_at,payment_tx_hash,payment_batch_intent_id
@@ -2959,7 +2961,7 @@ router.post('/ph-requests/:id/submit-tx', async (req,res,next)=>{
     }
     const provider = blockchain.getProvider();
     const transaction = await provider.getTransaction(txHash);
-    if (!transaction) throw fail('The transaction is not visible on BNB Testnet yet. Wait briefly and submit the same hash again.',409);
+    if (!transaction) throw fail(`The transaction is not visible on ${activeNetworkLabel()} yet. Wait briefly and submit the same hash again.`,409);
     const submittedReceipt = await provider.getTransactionReceipt(txHash);
     if (submittedReceipt && submittedReceipt.status === 0) throw fail('This PH transaction reverted. Submit a new transaction hash after correcting the issue.',409);
     if (String(transaction.from||'').toLowerCase() !== owner.toLowerCase() ||
@@ -2988,12 +2990,41 @@ router.post('/ph-requests/:id/submit-tx', async (req,res,next)=>{
   } finally { client.release(); }
 });
 
+// Release a single PH transaction reservation only after on-chain verification proves it reverted.
+router.post('/ph-requests/:id/fail-tx', async (req,res,next)=>{
+  const client = await pool.connect();
+  try {
+    const txHash = String(req.body?.txHash || '').trim();
+    if (!/^0x[0-9a-fA-F]{64}$/.test(txHash)) throw fail(`A valid ${activeNetworkLabel()} transaction hash is required.`);
+    const provider = blockchain.getProvider();
+    const receipt = await provider.getTransactionReceipt(txHash);
+    if (!receipt) throw fail('Transaction is still pending on-chain. Do not retry payment yet.',409);
+    if (Number(receipt.status) !== 0) throw fail('This transaction succeeded on-chain. Reconcile it instead of releasing.',409);
+    await client.query('BEGIN');
+    const released = await client.query(
+      `UPDATE ph_requests SET payment_tx_hash=NULL
+       WHERE id=$1 AND member_id=$2::uuid AND payment_sent_at IS NULL AND LOWER(payment_tx_hash)=LOWER($3)
+       RETURNING id`,
+      [req.params.id, req.auth.sub, txHash]
+    );
+    await client.query(
+      `DELETE FROM ph_payment_tx_claims WHERE LOWER(transaction_hash)=LOWER($1) AND status='SUBMITTED'`,
+      [txHash]
+    );
+    await client.query('COMMIT');
+    res.json({success:true,released:Boolean(released.rowCount),message:'Reverted transaction released. You can safely retry payment.'});
+  } catch(error) {
+    await client.query('ROLLBACK').catch(()=>{});
+    next(error);
+  } finally { client.release(); }
+});
+
 // Verify the actual transaction on-chain before updating PEERORBIT's PH ledger.
 router.post('/ph-requests/:id/confirm-payment', async (req,res,next)=>{
   const client = await pool.connect();
   try {
     const txHash = String(req.body?.txHash || '').trim();
-    if (!/^0x[0-9a-fA-F]{64}$/.test(txHash)) throw fail('A valid BNB Testnet transaction hash is required.');
+    if (!/^0x[0-9a-fA-F]{64}$/.test(txHash)) throw fail(`A valid ${activeNetworkLabel()} transaction hash is required.`);
     await client.query('BEGIN');
     const locked = await client.query(`SELECT id,member_id,member_name,amount,status,metadata,created_at,ph_payment_deadline_at,payment_sent_at,payment_tx_hash,payment_batch_intent_id
       FROM ph_requests WHERE id=$1::varchar(80) AND member_id=$2::uuid FOR UPDATE`, [req.params.id,req.auth.sub]);
@@ -3018,7 +3049,7 @@ router.post('/ph-requests/:id/confirm-payment', async (req,res,next)=>{
     const ownerAddress = member.rows[0]?.verified_wallet_address;
     const accountAddress = ph.metadata?.paymentAccountAddress || member.rows[0]?.peergold_account_address;
     if (!ownerAddress || ownerAddress.toLowerCase()!==String(req.verifiedWalletAddress).toLowerCase() || !accountAddress) throw fail('Verified wallet or individual smart account is missing.',403);
-    const links = await client.query(`SELECT l.amount,COALESCE(NULLIF(m.wallet_address,''),m.verified_wallet_address,NULLIF(g.wallet_address,''),sw.wallet_address,'') AS recipient_wallet
+    const links = await client.query(`SELECT l.amount,COALESCE(NULLIF(m.verified_wallet_address,''),NULLIF(m.wallet_address,''),NULLIF(g.wallet_address,''),sw.wallet_address,'') AS recipient_wallet
       FROM help_links l LEFT JOIN gh_requests g ON g.id=l.gh_id LEFT JOIN members m ON m.id=l.receiver_id
       LEFT JOIN system_wallet_profiles sw ON sw.id=l.system_wallet_profile_id
       WHERE l.ph_id=$1::varchar(80) AND l.status IN ('PENDING','SLIP_UPLOADED','CONFIRMED') AND COALESCE(g.status,'OPEN')<>'CANCELLED' ORDER BY l.created_at ASC,l.id ASC`,[ph.id]);
@@ -3030,9 +3061,10 @@ router.post('/ph-requests/:id/confirm-payment', async (req,res,next)=>{
     const phRequestBytes32 = require('ethers').keccak256(require('ethers').toUtf8Bytes(String(ph.id)));
     const verified = await blockchain.verifyPHTransaction({txHash,accountAddress,ownerAddress,phRequestBytes32,recipientA,recipientB});
     await claimPhTransaction(client,{txHash,memberId:req.auth.sub,phRequestIds:[ph.id],paymentKind:'SINGLE'});
+    const singleChainId = blockchain.config().chainId;
     const sent = await client.query(`UPDATE ph_requests SET payment_sent_at=NOW(),status='Completed',payment_tx_hash=$2,
-      metadata=metadata || jsonb_build_object('blockchainMode',true,'practiceMode',false,'paymentSubmittedByMember',true,'verifiedChainId',97,'verifiedBlockNumber',$3::bigint)
-      WHERE id=$1::varchar(80) AND payment_sent_at IS NULL RETURNING payment_sent_at,amount`,[ph.id,verified.transactionHash,verified.blockNumber]);
+      metadata=metadata || jsonb_build_object('blockchainMode',true,'practiceMode',false,'paymentSubmittedByMember',true,'verifiedChainId',$4::int,'verifiedBlockNumber',$3::bigint)
+      WHERE id=$1::varchar(80) AND payment_sent_at IS NULL RETURNING payment_sent_at,amount`,[ph.id,verified.transactionHash,verified.blockNumber,singleChainId]);
     if(!sent.rowCount) throw fail('PH payment status changed during verification. Refresh and check history.',409);
     await client.query(`UPDATE help_links SET status='CONFIRMED',updated_at=NOW() WHERE ph_id=$1::varchar(80) AND status IN ('PENDING','SLIP_UPLOADED')`,[ph.id]);
     await autoCompleteConfirmedGhRequests(client,{
@@ -3042,8 +3074,8 @@ router.post('/ph-requests/:id/confirm-payment', async (req,res,next)=>{
       blockNumber:verified.blockNumber
     });
     await client.query(`INSERT INTO link_swap_logs(actor_email,action,link_id,details)
-      SELECT $1::varchar(254),'ONCHAIN_PH_PAYMENT_VERIFIED',l.id,jsonb_build_object('phId',$2::varchar(80),'txHash',$3::text,'chainId',97,'amount',20)
-      FROM help_links l WHERE l.ph_id=$2::varchar(80) AND l.status='CONFIRMED'`,[req.auth.email||'member',ph.id,verified.transactionHash]);
+      SELECT $1::varchar(254),'ONCHAIN_PH_PAYMENT_VERIFIED',l.id,jsonb_build_object('phId',$2::varchar(80),'txHash',$3::text,'chainId',$4::int,'amount',20)
+      FROM help_links l WHERE l.ph_id=$2::varchar(80) AND l.status='CONFIRMED'`,[req.auth.email||'member',ph.id,verified.transactionHash,singleChainId]);
     await require('../services/commissionEngine').recordCompletedPhIncome(client,{phId:ph.id,memberId:ph.member_id,phAmount:sent.rows[0].amount,memberName:ph.member_name||''});
     const consumedPin = await client.query(`UPDATE pin_purchases SET status='CONSUMED'
       WHERE id=$1::varchar(80) AND member_id=$2::uuid AND status='REQUESTED' RETURNING id`,[allocatedPin.id,req.auth.sub]);
@@ -3057,7 +3089,7 @@ router.post('/ph-requests/:id/confirm-payment', async (req,res,next)=>{
     await client.query(`UPDATE ph_payment_tx_claims SET status='CONFIRMED',block_number=$2::bigint,confirmed_at=NOW()
       WHERE transaction_hash=$1 AND member_id=$3::uuid`,[txHash.toLowerCase(),verified.blockNumber,req.auth.sub]);
     await client.query('COMMIT');
-    res.json({success:true,blockchainVerified:true,txHash:verified.transactionHash,blockNumber:verified.blockNumber,amount:20,message:'Two 10 mUSDT transfers were verified on BNB Testnet. PH is completed.'});
+    res.json({success:true,blockchainVerified:true,txHash:verified.transactionHash,blockNumber:verified.blockNumber,amount:20,message:`Two 10 ${activeTokenLabel()} transfers were verified on ${activeNetworkLabel()}. PH is completed.`});
     // Run post-commit auto-matching & Telegram flush asynchronously so they NEVER
     // hold the user's PH confirmation response hostage for 30-180s or cause a 504 timeout.
     Promise.resolve().then(async () => {

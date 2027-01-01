@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import Dashboard from "./dashboard/Dashboard";
+const Dashboard = React.lazy(() => import("./dashboard/Dashboard"));
 const AdminPanel = React.lazy(() => import("./admin/AdminPanel"));
 import EmailOtpVerification from "./auth/EmailOtpVerification";
 import { LegalDocumentModal } from "./legal/LegalDocument";
@@ -564,19 +564,25 @@ export default function App() {
   if (isLoggedIn) {
     // Wallet linking is optional at sign-in. Transaction APIs enforce the
     // permanently linked wallet separately; dashboard reads remain available.
-    return <Dashboard user={session.user} onLogout={handleLogout} />;
+    return (
+      <React.Suspense fallback={<div style={{ minHeight: "100vh", background: "#070b1a" }} />}>
+        <Dashboard user={session.user} onLogout={handleLogout} />
+      </React.Suspense>
+    );
   }
 
   if (!showAuthScreen) {
     return (
-      <Dashboard
-        user={{ fullName: "Guest Preview", userId: "PREVIEW", email: "" }}
-        isGuestPreview
-        onOpenAuth={(authMode) => {
-          setMode(authMode || "signup");
-          setShowAuthScreen(true);
-        }}
-      />
+      <React.Suspense fallback={<div style={{ minHeight: "100vh", background: "#070b1a" }} />}>
+        <Dashboard
+          user={{ fullName: "Guest Preview", userId: "PREVIEW", email: "" }}
+          isGuestPreview
+          onOpenAuth={(authMode) => {
+            setMode(authMode || "signup");
+            setShowAuthScreen(true);
+          }}
+        />
+      </React.Suspense>
     );
   }
 

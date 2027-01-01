@@ -41,15 +41,43 @@ const accountInterface = new Interface(ACCOUNT_ABI);
 
 function config() {
   const chainId = Number(process.env.PEERGOLD_CHAIN_ID || 97);
-  if (chainId !== 97) throw new Error("PEERORBIT test integration is restricted to BNB Testnet (chain ID 97).");
-  const rpcUrl = String(process.env.PEERGOLD_RPC_URL || "https://bsc-testnet-dataseed.bnbchain.org").trim();
-  const fallbackUrls = String(process.env.PEERGOLD_RPC_FALLBACK_URLS || "https://bsc-testnet.bnbchain.org,https://bsc-prebsc-dataseed.bnbchain.org")
+  if (chainId !== 56 && chainId !== 97) {
+    throw new Error("PEERORBIT blockchain integration only supports BNB Smart Chain Mainnet (56) or Testnet (97).");
+  }
+  const isMainnet = chainId === 56;
+  const networkName = isMainnet ? "BNB Smart Chain" : "BNB Testnet";
+  const defaultRpc = isMainnet
+    ? "https://bsc-dataseed.binance.org"
+    : "https://bsc-testnet-dataseed.bnbchain.org";
+  const defaultFallbacks = isMainnet
+    ? "https://bsc-dataseed1.defibit.io,https://bsc-dataseed1.ninicoin.io,https://bsc.publicnode.com"
+    : "https://bsc-testnet.bnbchain.org,https://bsc-prebsc-dataseed.bnbchain.org";
+  const rpcUrl = String(process.env.PEERGOLD_RPC_URL || defaultRpc).trim();
+  const fallbackUrls = String(process.env.PEERGOLD_RPC_FALLBACK_URLS || defaultFallbacks)
     .split(",").map((url) => url.trim()).filter(Boolean);
   const rpcUrls = [...new Set([rpcUrl, ...fallbackUrls])];
   const factoryAddress = String(process.env.PEERGOLD_FACTORY_ADDRESS || "").trim();
   const tokenAddress = String(process.env.PEERGOLD_TOKEN_ADDRESS || "").trim();
   if (!factoryAddress || !tokenAddress) throw new Error("Set PEERGOLD_FACTORY_ADDRESS and PEERGOLD_TOKEN_ADDRESS in backend/.env.");
-  return { chainId, rpcUrl, rpcUrls, factoryAddress: getAddress(factoryAddress), tokenAddress: getAddress(tokenAddress) };
+  const tokenDecimals = Number(process.env.PEERGOLD_TOKEN_DECIMALS || (isMainnet ? 18 : 6));
+  if (!Number.isInteger(tokenDecimals) || (tokenDecimals !== 6 && tokenDecimals !== 18)) {
+    throw new Error("PEERGOLD_TOKEN_DECIMALS must be 18 (BSC Mainnet USDT) or 6 (Testnet mUSDT).");
+  }
+  const unitScale = 10n ** BigInt(tokenDecimals);
+  const phSplitUnits = 10n * unitScale;
+  const phTotalUnits = 20n * unitScale;
+  return {
+    chainId,
+    isMainnet,
+    networkName,
+    rpcUrl,
+    rpcUrls,
+    factoryAddress: getAddress(factoryAddress),
+    tokenAddress: getAddress(tokenAddress),
+    tokenDecimals,
+    phSplitUnits,
+    phTotalUnits,
+  };
 }
 
 class FailoverJsonRpcProvider extends AbstractProvider {
@@ -107,7 +135,7 @@ class FailoverJsonRpcProvider extends AbstractProvider {
       }
     }
     if(this.invalidEndpoints.size===this.rpcProviders.length && lastError?.code==='UNSUPPORTED_NETWORK') throw lastError;
-    const unavailable=Object.assign(new Error('All configured BNB Testnet RPC endpoints are unavailable.'), {
+    const unavailable=Object.assign(new Error(`All configured ${this.rpcChainId === 56 ? 'BNB Smart Chain' : 'BNB Testnet'} RPC endpoints are unavailable.`), {
       code:'BLOCKCHAIN_RPC_UNAVAILABLE',status:503,cause:lastError||undefined
     });
     throw unavailable;
@@ -131,8 +159,9 @@ function getProvider() {
 }
 
 async function assertNetwork(provider = getProvider()) {
+  const cfg = config();
   const network = await provider.getNetwork();
-  if (Number(network.chainId) !== 97) throw new Error(`Connected RPC is chain ${network.chainId}; expected BNB Testnet 97.`);
+  if (Number(network.chainId) !== cfg.chainId) throw new Error(`Connected RPC is chain ${network.chainId}; expected ${cfg.networkName} (${cfg.chainId}).`);
   return network;
 }
 
@@ -147,19 +176,20 @@ function getToken(provider = getProvider(), tokenAddress = config().tokenAddress
 // a transaction that may already have been broadcast without its hash reaching us.
 async function getPendingTransactionCount(walletAddress, { minResponses = 1 } = {}) {
   const provider = getProvider();
+  const cfg = config();
   const address = getAddress(walletAddress);
   // Use the highest pending nonce from the configured endpoints. Recovery/release
   // callers require a two-endpoint quorum so one lagging RPC cannot free a payment.
   const checks = await Promise.allSettled(provider.rpcProviders.map(async (endpoint) => {
     const chainIdHex = await endpoint.send('eth_chainId', []);
-    if (Number(BigInt(chainIdHex)) !== 97) throw Object.assign(new Error('A configured RPC endpoint is not on BNB Testnet.'), { code: 'UNSUPPORTED_NETWORK' });
+    if (Number(BigInt(chainIdHex)) !== cfg.chainId) throw Object.assign(new Error(`A configured RPC endpoint is not on ${cfg.networkName} (${cfg.chainId}).`), { code: 'UNSUPPORTED_NETWORK' });
     return Number(await endpoint.getTransactionCount(address, 'pending'));
   }));
   const valid = checks.filter((result) => result.status === 'fulfilled').map((result) => result.value);
   const requiredResponses = Math.max(1, Math.min(3, Number(minResponses) || 1));
   if (valid.length < requiredResponses) {
     const failed = checks.find((result) => result.status === 'rejected');
-    throw Object.assign(new Error(`Unable to verify the wallet pending nonce on the required ${requiredResponses}-endpoint BNB Testnet RPC quorum. Keep the PIN checkout locked and retry.`), {
+    throw Object.assign(new Error(`Unable to verify the wallet pending nonce on the required ${requiredResponses}-endpoint ${cfg.networkName} RPC quorum. Keep the PIN checkout locked and retry.`), {
       code: 'BLOCKCHAIN_RPC_UNAVAILABLE', status: 503, cause: failed?.reason
     });
   }
@@ -208,7 +238,7 @@ async function getWalletIntelligence(walletAddress) {
   const { formatUnits } = require("ethers");
   return {
     walletAddress: wallet,
-    chainId: 97,
+    chainId: cfg.chainId,
     tokenAddress: cfg.tokenAddress,
     tokenBalance: Number(formatUnits(rawToken, decimals)),
     nativeBnbBalance: Number(formatUnits(rawGas, 18)),
@@ -254,7 +284,7 @@ async function signPHAuthorization({ accountAddress, ownerAddress, phRequestId, 
   const cfg = config();
   const privateKey = String(process.env.PEERGOLD_ADMIN_PRIVATE_KEY || "").trim();
   if (!/^0x[0-9a-fA-F]{64}$/.test(privateKey)) {
-    throw Object.assign(new Error("PEERGOLD_ADMIN_PRIVATE_KEY is not configured for the testnet backend signer."), { status: 503 });
+    throw Object.assign(new Error(`PEERGOLD_ADMIN_PRIVATE_KEY is not configured for the ${cfg.networkName} backend signer.`), { status: 503 });
   }
   const signer = new Wallet(privateKey, provider);
   const factory = getFactory(provider);
@@ -272,7 +302,7 @@ async function signPHAuthorization({ accountAddress, ownerAddress, phRequestId, 
     throw Object.assign(new Error("Individual PEERORBIT account does not match the verified member wallet and configured token."), { status: 409 });
   }
   const phRequestBytes32 = keccak256(toUtf8Bytes(String(phRequestId)));
-  const domain = { name: "PEERGOLD User Account", version: "1", chainId: 97, verifyingContract: getAddress(accountAddress) };
+  const domain = { name: "PEERGOLD User Account", version: "1", chainId: cfg.chainId, verifyingContract: getAddress(accountAddress) };
   const types = {
     PHAuthorization: [
       { name: "phRequestId", type: "bytes32" },
@@ -288,7 +318,7 @@ async function signPHAuthorization({ accountAddress, ownerAddress, phRequestId, 
     owner: getAddress(ownerAddress),
     recipientA: getAddress(recipientA),
     recipientB: getAddress(recipientB),
-    amountPerRecipient: 10_000_000n,
+    amountPerRecipient: cfg.phSplitUnits,
     deadline: BigInt(deadline),
   };
   const signature = await signer.signTypedData(domain, types, value);
@@ -303,7 +333,7 @@ async function signPHBatchAuthorizations({ accountAddress, ownerAddress, instruc
   const cfg = config();
   const privateKey = String(process.env.PEERGOLD_ADMIN_PRIVATE_KEY || "").trim();
   if (!/^0x[0-9a-fA-F]{64}$/.test(privateKey)) {
-    throw Object.assign(new Error("PEERGOLD_ADMIN_PRIVATE_KEY is not configured for the testnet backend signer."), { status: 503 });
+    throw Object.assign(new Error(`PEERGOLD_ADMIN_PRIVATE_KEY is not configured for the ${cfg.networkName} backend signer.`), { status: 503 });
   }
   const normalizedAccount = getAddress(accountAddress);
   const normalizedOwner = getAddress(ownerAddress);
@@ -328,7 +358,7 @@ async function signPHBatchAuthorizations({ accountAddress, ownerAddress, instruc
     throw Object.assign(new Error("Individual PEERORBIT account does not match the verified member wallet and configured token."), { status: 409 });
   }
 
-  const domain = { name: "PEERGOLD User Account", version: "1", chainId: 97, verifyingContract: normalizedAccount };
+  const domain = { name: "PEERGOLD User Account", version: "1", chainId: cfg.chainId, verifyingContract: normalizedAccount };
   const types = {
     PHAuthorization: [
       { name: "phRequestId", type: "bytes32" },
@@ -351,7 +381,7 @@ async function signPHBatchAuthorizations({ accountAddress, ownerAddress, instruc
       owner: normalizedOwner,
       recipientA,
       recipientB,
-      amountPerRecipient: 10_000_000n,
+      amountPerRecipient: cfg.phSplitUnits,
       deadline: BigInt(instruction.deadline),
     });
     signed.push({
@@ -363,7 +393,7 @@ async function signPHBatchAuthorizations({ accountAddress, ownerAddress, instruc
       signature,
       tokenAddress: cfg.tokenAddress,
       factoryAddress: cfg.factoryAddress,
-      chainId: 97,
+      chainId: cfg.chainId,
     });
   }
   return signed;
@@ -377,21 +407,23 @@ async function getSystemFeeTransferReceiptStatus(txHash) {
   return { found: true, status: Number(receipt.status), transactionHash: receipt.hash };
 }
 
-async function verifySystemFeeTransfer({ txHash, senderAddress, recipientAddress, amount, tokenAddress, chainId = 97 }) {
+async function verifySystemFeeTransfer({ txHash, senderAddress, recipientAddress, amount, tokenAddress, chainId }) {
+  const cfg = config();
+  const expectedChainId = Number(chainId || cfg.chainId);
   const provider = getProvider();
   await assertNetwork(provider);
-  if (Number(chainId) !== 97) throw Object.assign(new Error("Payment order belongs to a different blockchain network."), { status: 409 });
-  const configuredToken = getAddress(tokenAddress || config().tokenAddress);
+  if (expectedChainId !== cfg.chainId) throw Object.assign(new Error("Payment order belongs to a different blockchain network."), { status: 409 });
+  const configuredToken = getAddress(tokenAddress || cfg.tokenAddress);
   const { parseUnits } = require("ethers");
   const receipt = await provider.getTransactionReceipt(txHash);
-  if (!receipt) throw Object.assign(new Error("The transaction is not mined on BNB Testnet yet. Keep this order and retry verification; do not pay again."), { status: 409, code: 'TX_NOT_MINED' });
-  if (Number(receipt.status) !== 1) throw Object.assign(new Error("The BNB Testnet transaction reverted. The payment was not completed."), { status: 409, code: 'TX_REVERTED' });
+  if (!receipt) throw Object.assign(new Error(`The transaction is not mined on ${cfg.networkName} yet. Keep this order and retry verification; do not pay again.`), { status: 409, code: 'TX_NOT_MINED' });
+  if (Number(receipt.status) !== 1) throw Object.assign(new Error(`The ${cfg.networkName} transaction reverted. The payment was not completed.`), { status: 409, code: 'TX_REVERTED' });
   if (receipt.to?.toLowerCase() !== configuredToken.toLowerCase()) throw Object.assign(new Error("Transaction destination is not the token contract saved on this PIN order."), { status: 400 });
   if (receipt.from.toLowerCase() !== getAddress(senderAddress).toLowerCase()) throw Object.assign(new Error("Payment sender does not match your verified wallet."), { status: 403 });
   const expectedRecipient = getAddress(recipientAddress).toLowerCase();
   const token = getToken(provider, configuredToken);
   const decimals = Number(await token.decimals());
-  if (decimals !== 6) throw Object.assign(new Error("The saved MockUSDT contract does not use the required 6 decimals. This order must be reviewed; do not pay again."), { status: 409 });
+  if (decimals !== cfg.tokenDecimals) throw Object.assign(new Error(`The saved USDT contract does not use the required ${cfg.tokenDecimals} decimals. This order must be reviewed; do not pay again.`), { status: 409 });
   const expectedAmount = parseUnits(String(amount), decimals);
   const matching = receipt.logs.map((log) => {
     if (log.address.toLowerCase() !== configuredToken.toLowerCase()) return null;
@@ -422,7 +454,7 @@ async function verifyPHTransaction({ txHash, accountAddress, ownerAddress, phReq
   if (getAddress(accountTokenAddress).toLowerCase() !== expectedTokenAddress.toLowerCase()) {
     throw Object.assign(new Error("The PH smart account token does not match the token used for this payment."), { status: 409 });
   }
-  if (!receipt || receipt.status !== 1) throw Object.assign(new Error("PH transaction is not confirmed successfully on BNB Testnet."), { status: 400 });
+  if (!receipt || receipt.status !== 1) throw Object.assign(new Error(`PH transaction is not confirmed successfully on ${config().networkName}.`), { status: 400 });
   if (receipt.to?.toLowerCase() !== normalizedAccount.toLowerCase() || receipt.from.toLowerCase() !== normalizedOwner.toLowerCase()) {
     throw Object.assign(new Error("Transaction sender or destination does not match this PEERORBIT PH request."), { status: 400 });
   }
@@ -446,24 +478,25 @@ async function verifyPHTransaction({ txHash, accountAddress, ownerAddress, phReq
       } catch { /* Ignore unrelated account logs. */ }
     }
   }
+  const cfg = config();
   const expectedA = getAddress(recipientA).toLowerCase();
   const expectedB = getAddress(recipientB).toLowerCase();
   const expectedRecipients = [expectedA, expectedB];
   if (transfers.length !== 2 || transfers.some((item, index) =>
-    item.to.toLowerCase() !== expectedRecipients[index] || item.amount !== 10_000_000n)) {
-    throw Object.assign(new Error("Transaction does not contain the two expected 10 mUSDT transfers in order."), { status: 400 });
+    item.to.toLowerCase() !== expectedRecipients[index] || item.amount !== cfg.phSplitUnits)) {
+    throw Object.assign(new Error("Transaction does not contain the two expected 10 USDT transfers in order."), { status: 400 });
   }
   if (paidEvents.length !== 2 || paidEvents.some((event, index) =>
     event.args.phRequestId.toLowerCase() !== phRequestBytes32.toLowerCase() ||
     event.args.sender.toLowerCase() !== normalizedOwner.toLowerCase() ||
     event.args.recipient.toLowerCase() !== expectedRecipients[index] ||
-    event.args.amount !== 10_000_000n || Number(event.args.splitIndex) !== index + 1)) {
+    event.args.amount !== cfg.phSplitUnits || Number(event.args.splitIndex) !== index + 1)) {
     throw Object.assign(new Error("PEERORBIT account payment events do not match the approved PH instruction."), { status: 400 });
   }
   if (!executedEvent || executedEvent.args.phRequestId.toLowerCase() !== phRequestBytes32.toLowerCase() ||
       executedEvent.args.sender.toLowerCase() !== normalizedOwner.toLowerCase() ||
       executedEvent.args.recipientA.toLowerCase() !== expectedA || executedEvent.args.recipientB.toLowerCase() !== expectedB ||
-      executedEvent.args.totalAmount !== 20_000_000n) {
+      executedEvent.args.totalAmount !== cfg.phTotalUnits) {
     throw Object.assign(new Error("PEERORBIT payment completion event is missing or does not match this PH request."), { status: 400 });
   }
   // Wave 2: verify executedPH flag & block timestamp in parallel.
@@ -498,7 +531,7 @@ async function verifyBatchPHTransaction({ txHash, accountAddress, ownerAddress, 
   if (getAddress(accountTokenAddress).toLowerCase() !== expectedTokenAddress.toLowerCase()) {
     throw Object.assign(new Error("The PH smart account token does not match the token used for this batch."), { status: 409 });
   }
-  if (!receipt || receipt.status !== 1) throw Object.assign(new Error("PH batch transaction is not confirmed successfully on BNB Testnet."), { status: 400 });
+  if (!receipt || receipt.status !== 1) throw Object.assign(new Error(`PH batch transaction is not confirmed successfully on ${config().networkName}.`), { status: 400 });
   const normalizedAccountLower = normalizedAccount.toLowerCase();
   const normalizedOwnerLower = normalizedOwner.toLowerCase();
   if (receipt.to?.toLowerCase() !== normalizedAccountLower || receipt.from.toLowerCase() !== normalizedOwnerLower) {
@@ -535,10 +568,11 @@ async function verifyBatchPHTransaction({ txHash, accountAddress, ownerAddress, 
     }
   }
 
+  const cfg = config();
   const expectedTransferCount = instructions.length * 2;
   if (transfers.length !== expectedTransferCount || transfers.some((item, index) =>
-    item.to !== expectedRecipients[index] || item.amount !== 10_000_000n)) {
-    throw Object.assign(new Error(`Batch receipt must contain exactly ${expectedTransferCount} ordered transfers of 10 mUSDT to the authorized recipients.`), { status: 400 });
+    item.to !== expectedRecipients[index] || item.amount !== cfg.phSplitUnits)) {
+    throw Object.assign(new Error(`Batch receipt must contain exactly ${expectedTransferCount} ordered transfers of 10 USDT to the authorized recipients.`), { status: 400 });
   }
 
   if (paidEvents.length !== expectedTransferCount || paidEvents.some((event, index) => {
@@ -547,7 +581,7 @@ async function verifyBatchPHTransaction({ txHash, accountAddress, ownerAddress, 
     return event.args.phRequestId.toLowerCase() !== expectedIds[phIndex] ||
       event.args.sender.toLowerCase() !== normalizedOwnerLower ||
       event.args.recipient.toLowerCase() !== expectedRecipients[index] ||
-      event.args.amount !== 10_000_000n || Number(event.args.splitIndex) !== splitIndex;
+      event.args.amount !== cfg.phSplitUnits || Number(event.args.splitIndex) !== splitIndex;
   })) {
     throw Object.assign(new Error("Batch recipient payment events do not match the approved PH instructions."), { status: 400 });
   }
@@ -557,7 +591,7 @@ async function verifyBatchPHTransaction({ txHash, accountAddress, ownerAddress, 
     event.args.sender.toLowerCase() !== normalizedOwnerLower ||
     event.args.recipientA.toLowerCase() !== expectedRecipients[index * 2] ||
     event.args.recipientB.toLowerCase() !== expectedRecipients[index * 2 + 1] ||
-    event.args.totalAmount !== 20_000_000n)) {
+    event.args.totalAmount !== cfg.phTotalUnits)) {
     throw Object.assign(new Error("One or more PH completion events do not match the authorized batch."), { status: 400 });
   }
 
@@ -567,7 +601,7 @@ async function verifyBatchPHTransaction({ txHash, accountAddress, ownerAddress, 
   if (emittedIds.length !== expectedIds.length || emittedIds.some((id, index) => id !== expectedIds[index]) ||
       batchEvent.args.sender.toLowerCase() !== normalizedOwnerLower ||
       Number(batchEvent.args.phCount) !== instructions.length ||
-      batchEvent.args.totalAmount !== BigInt(instructions.length) * 20_000_000n) {
+      batchEvent.args.totalAmount !== BigInt(instructions.length) * cfg.phTotalUnits) {
     throw Object.assign(new Error("The PH batch summary event does not match the requested PH count and total."), { status: 400 });
   }
 

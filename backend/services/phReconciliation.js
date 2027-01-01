@@ -80,6 +80,7 @@ async function autoCompleteGhForPh(client, { phId, txHash, verifiedRecipients = 
 }
 
 async function finalizeReconciledPh(client, { ph, txHash, verifiedRecipients, blockNumber, blockTimestamp, actor, batchId = null, phRequestIds = null }) {
+  const activeChainId = Number(process.env.PEERGOLD_CHAIN_ID || 97);
   const sent = await client.query(`
     UPDATE ph_requests
     SET payment_sent_at = NOW(),
@@ -91,12 +92,12 @@ async function finalizeReconciledPh(client, { ph, txHash, verifiedRecipients, bl
           'practiceMode', false,
           'paymentSubmittedByMember', true,
           'reconciledAutomatically', true,
-          'verifiedChainId', 97,
+          'verifiedChainId', $4::int,
           'verifiedBlockNumber', $3::bigint
         )
     WHERE id = $1::varchar(80) AND payment_sent_at IS NULL
     RETURNING payment_sent_at, amount
-  `, [ph.id, txHash, blockNumber]);
+  `, [ph.id, txHash, blockNumber, activeChainId]);
   if (!sent.rowCount) return false;
 
   await client.query(
@@ -107,10 +108,10 @@ async function finalizeReconciledPh(client, { ph, txHash, verifiedRecipients, bl
   await client.query(`
     INSERT INTO link_swap_logs(actor_email, action, link_id, details)
     SELECT $1::varchar(254), 'ONCHAIN_PH_RECONCILED', l.id,
-           jsonb_build_object('phId', $2::varchar(80), 'txHash', $3::text, 'chainId', 97, 'amount', $4::numeric, 'batchId', $5::text)
+           jsonb_build_object('phId', $2::varchar(80), 'txHash', $3::text, 'chainId', $6::int, 'amount', $4::numeric, 'batchId', $5::text)
     FROM help_links l
     WHERE l.ph_id = $2::varchar(80) AND l.status = 'CONFIRMED'
-  `, [actor, ph.id, txHash, Number(sent.rows[0].amount || 20), batchId]);
+  `, [actor, ph.id, txHash, Number(sent.rows[0].amount || 20), batchId, activeChainId]);
 
   await recordCompletedPhIncome(client, {
     phId: ph.id,
@@ -216,7 +217,7 @@ async function reconcilePendingPhTransactions({ limit = 20, memberId = null, act
             );
           }
           await client.query(
-            `UPDATE ph_payment_tx_claims SET status='FAILED' WHERE LOWER(transaction_hash)=LOWER($1) AND status<>'CONFIRMED'`,
+            `DELETE FROM ph_payment_tx_claims WHERE LOWER(transaction_hash)=LOWER($1) AND status='SUBMITTED'`,
             [txHash]
           );
           await client.query("COMMIT");
@@ -295,7 +296,7 @@ async function reconcilePendingPhTransactions({ limit = 20, memberId = null, act
       }
       const linksRes = await pool.query(`
         SELECT l.amount,
-               COALESCE(NULLIF(m.wallet_address,''), m.verified_wallet_address, NULLIF(g.wallet_address,''), sw.wallet_address, '') AS recipient_wallet
+               COALESCE(NULLIF(m.verified_wallet_address,''), NULLIF(m.wallet_address,''), NULLIF(g.wallet_address,''), sw.wallet_address, '') AS recipient_wallet
         FROM help_links l
         LEFT JOIN gh_requests g ON g.id = l.gh_id
         LEFT JOIN members m ON m.id = l.receiver_id

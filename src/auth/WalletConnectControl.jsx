@@ -3,9 +3,9 @@ import { createPortal } from "react-dom";
 import { useAppKit } from "@reown/appkit/react";
 import { useAccount, useChainId, useDisconnect, useSignMessage, useSwitchChain } from "wagmi";
 import { apiRequest } from "../lib/api";
+import { ACTIVE_CHAIN_ID as BSC_CHAIN_ID } from "../lib/walletKit";
 import "./WalletConnectControl.css";
 
-const BSC_CHAIN_ID = 97;
 const CONNECTED_WALLET_KEY = "peergold-connected-wallet";
 const short = (value) => value ? `${value.slice(0, 6)}…${value.slice(-4)}` : "";
 

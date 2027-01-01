@@ -279,7 +279,7 @@ ADD COLUMN IF NOT EXISTS payment_sent_at TIMESTAMPTZ;
         value JSONB NOT NULL
       );
       INSERT INTO app_settings (key, value) VALUES
-        ('compensation', '{"levelRates":[0,0,0,0,0,0,0,0,0,0],"levelUnlockDirects":[1,2,3,4,5,6,7,8,9,10],"enabled":false}'::jsonb),
+        ('compensation', '{"levelRates":[0,0,0,0,0,0,0,0,0,0],"levelUnlockDirects":[1,2,3,4,5,6,7,8,9,10],"enabled":true}'::jsonb),
         ('pinPrice', '5'::jsonb),
         ('phAmount', '20'::jsonb),
         ('collectiveRewardWithdrawalMinimum', '20'::jsonb)
@@ -385,7 +385,7 @@ ADD COLUMN IF NOT EXISTS payment_sent_at TIMESTAMPTZ;
         object_key TEXT NOT NULL UNIQUE,
         file_name VARCHAR(180) NOT NULL,
         content_type VARCHAR(100) NOT NULL,
-        size_bytes BIGINT NOT NULL CHECK (size_bytes > 0 AND size_bytes <= 52428800),
+        size_bytes BIGINT NOT NULL CHECK (size_bytes > 0 AND size_bytes <= 262144000),
         expires_at TIMESTAMPTZ NOT NULL,
         used_at TIMESTAMPTZ,
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -399,9 +399,13 @@ ADD COLUMN IF NOT EXISTS payment_sent_at TIMESTAMPTZ;
         object_key TEXT NOT NULL UNIQUE,
         file_name VARCHAR(180) NOT NULL,
         content_type VARCHAR(100) NOT NULL,
-        size_bytes BIGINT NOT NULL CHECK (size_bytes > 0 AND size_bytes <= 52428800),
+        size_bytes BIGINT NOT NULL CHECK (size_bytes > 0 AND size_bytes <= 262144000),
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
+      ALTER TABLE support_upload_intents DROP CONSTRAINT IF EXISTS support_upload_intents_size_bytes_check;
+      ALTER TABLE support_upload_intents ADD CONSTRAINT support_upload_intents_size_bytes_check CHECK (size_bytes > 0 AND size_bytes <= 262144000);
+      ALTER TABLE support_attachments DROP CONSTRAINT IF EXISTS support_attachments_size_bytes_check;
+      ALTER TABLE support_attachments ADD CONSTRAINT support_attachments_size_bytes_check CHECK (size_bytes > 0 AND size_bytes <= 262144000);
       CREATE INDEX IF NOT EXISTS support_attachments_ticket_idx ON support_attachments(ticket_id,created_at);
 
       CREATE TABLE IF NOT EXISTS support_wallet_change_challenges (
@@ -868,7 +872,7 @@ ADD COLUMN IF NOT EXISTS payment_sent_at TIMESTAMPTZ;
         sender_wallet VARCHAR(42) NOT NULL,
         recipient_wallet VARCHAR(42) NOT NULL,
         token_address VARCHAR(42) NOT NULL,
-        chain_id INTEGER NOT NULL CHECK(chain_id=97),
+        chain_id INTEGER NOT NULL CHECK(chain_id IN (56, 97)),
         status VARCHAR(20) NOT NULL DEFAULT 'PENDING',
         expires_at TIMESTAMPTZ NOT NULL,
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
