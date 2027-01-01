@@ -3,7 +3,7 @@ import { createLatestLoader, syncWithRetry } from "./phSync.js";
 import { createPortal } from "react-dom";
 import { useAppKit } from "@reown/appkit/react";
 import { useAccount, useChainId, useDisconnect, usePublicClient, useSignMessage, useSwitchChain, useWalletClient } from "wagmi";
-import { parseAbi, parseUnits } from "viem";
+import { formatUnits, parseAbi, parseUnits } from "viem";
 import "./Dashboard.css";
 import "./Dashboard.mobile.css";
 import { apiRequest } from "../lib/api";
@@ -361,6 +361,15 @@ const PEERGOLD_IS_MAINNET = PEERGOLD_CHAIN_ID === 56;
 const PEERGOLD_EXPLORER_URL = PEERGOLD_IS_MAINNET ? "https://bscscan.com" : "https://testnet.bscscan.com";
 const PEERGOLD_TOKEN_DECIMALS = Number(import.meta.env.VITE_PEERGOLD_TOKEN_DECIMALS || (PEERGOLD_IS_MAINNET ? 18 : 6));
 const PEERGOLD_PH_TOTAL_UNITS = 20n * (10n ** BigInt(PEERGOLD_TOKEN_DECIMALS));
+const PEERGOLD_TOKEN_LABEL = PEERGOLD_IS_MAINNET ? "USDT" : "MockUSDT";
+const PEERGOLD_NETWORK_LABEL = PEERGOLD_IS_MAINNET ? "BNB Smart Chain" : "BNB Testnet";
+const formatTokenUnits = (raw, fixed = 6) => {
+  try {
+    return Number(formatUnits(BigInt(raw || 0n), PEERGOLD_TOKEN_DECIMALS)).toFixed(fixed);
+  } catch {
+    return (0).toFixed(fixed);
+  }
+};
 const PEERGOLD_FACTORY_ADDRESS = import.meta.env.VITE_PEERGOLD_FACTORY_ADDRESS || "0x913f89eB696ac06a974AA3FFC84831b1CccDA338";
 const PEERGOLD_TOKEN_ADDRESS = import.meta.env.VITE_PEERGOLD_TOKEN_ADDRESS || "0x3817B11f3B4dA843c8a68f671b14C127862C403c";
 const FACTORY_ABI = parseAbi([
@@ -1571,6 +1580,8 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
     try {
       if (chainId !== PEERGOLD_CHAIN_ID) {
         await switchChainAsync({ chainId: PEERGOLD_CHAIN_ID });
+        setWalletChangeMessage(`Switched to ${PEERGOLD_NETWORK_LABEL}. Tap Verify & Complete again to sign and finish.`);
+        return;
       }
       const challenge = await apiRequest(
         `/support/tickets/${walletChangeTicket.id}/wallet-challenge`,
@@ -1598,7 +1609,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
 
   useEffect(() => {
     let active = true;
-    if (!isWalletConnected || !connectedWalletAddress || !publicClient) {
+    if (!isWalletConnected || !connectedWalletAddress) {
       setMockUsdtBalance("0.000000");
       return () => { active = false; };
     }
@@ -1608,10 +1619,10 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
       functionName: "balanceOf",
       args: [connectedWalletAddress]
     })
-      .then((balance) => { if (active) setMockUsdtBalance((Number(balance) / 1_000_000).toFixed(6)); })
+      .then((balance) => { if (active) setMockUsdtBalance(formatTokenUnits(balance, 6)); })
       .catch(() => { if (active) setMockUsdtBalance("0.000000"); });
     return () => { active = false; };
-  }, [isWalletConnected, connectedWalletAddress, publicClient]);
+  }, [isWalletConnected, connectedWalletAddress, pinConfirmOpen, showStreakRestoreModal]);
 
   useEffect(() => {
     let active = true;
@@ -2198,8 +2209,11 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
   const submitPinOrderPayment = async (order) => {
     if (!(await ensureWalletReadyForAction())) return;
     if (chainId !== PEERGOLD_CHAIN_ID) {
-      try { await switchChainAsync({ chainId: PEERGOLD_CHAIN_ID }); }
-      catch (error) { throw new Error(error.shortMessage || error.message || "Switch to BNB Smart Chain to continue."); }
+      try {
+        await switchChainAsync({ chainId: PEERGOLD_CHAIN_ID });
+        setPinMessage(`Switched to ${PEERGOLD_NETWORK_LABEL}. Click Confirm Purchase again to continue.`);
+        return;
+      } catch (error) { throw new Error(error.shortMessage || error.message || `Switch to ${PEERGOLD_NETWORK_LABEL} to continue.`); }
     }
     if (!walletClient || !publicClient || !connectedWalletAddress) throw new Error("Wallet provider is still loading. Please try again.");
 
@@ -2240,17 +2254,19 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
     }
     if (!txHash) {
       if (!order.tokenAddress || String(order.tokenAddress).toLowerCase() !== PEERGOLD_TOKEN_ADDRESS.toLowerCase()) {
-        throw new Error("This unpaid PIN order uses an older token contract. Do not pay it; close this order and start a fresh PIN purchase with the current MockUSDT token.");
+        throw new Error(`This unpaid PIN order uses an older token contract. Do not pay it; close this order and start a fresh PIN purchase with the current ${PEERGOLD_TOKEN_LABEL} token.`);
       }
-      // MockUSDT decimals is fixed at 6 (verified server-side on confirmation).
-      const decimals = 6;
-      const amount = parseUnits(String(order.totalAmount), decimals);
+      const onChainDecimals = Number(await peergoldReadClient.readContract({ address: order.tokenAddress, abi: TOKEN_ABI, functionName: "decimals" }));
+      if (onChainDecimals !== PEERGOLD_TOKEN_DECIMALS) {
+        throw new Error(`${PEERGOLD_TOKEN_LABEL} returned ${onChainDecimals} decimals; PEERORBIT expects ${PEERGOLD_TOKEN_DECIMALS}. No payment was sent.`);
+      }
+      const amount = parseUnits(String(order.totalAmount), onChainDecimals);
       // Fast balance check: reuse loaded balance if sufficient; only query RPC if
       // balance looks unknown/low so the wallet popup opens without extra delay.
       const cachedBalance = Number(mockUsdtBalance || 0);
       if (!Number.isFinite(cachedBalance) || cachedBalance <= 0 || cachedBalance < Number(order.totalAmount)) {
         const balance = await peergoldReadClient.readContract({ address: order.tokenAddress, abi: TOKEN_ABI, functionName: "balanceOf", args: [connectedWalletAddress] });
-        setMockUsdtBalance((Number(balance) / 1_000_000).toFixed(6));
+        setMockUsdtBalance(formatTokenUnits(balance, 6));
         if (balance < amount) throw new Error(`Your wallet does not have enough BEP-20 USDT. Required: ${Number(order.totalAmount).toFixed(2)} USDT.`);
       }
       setPinVerifyStep(1);
@@ -2640,7 +2656,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
       // Skip redundant receipt & submit-tx round trips when called right after waitForTransactionReceipt succeeded.
       if (!options.skipReceiptCheck) {
         try {
-          const receipt = await publicClient.getTransactionReceipt({ hash: pending.txHash });
+          const receipt = await peergoldReadClient.getTransactionReceipt({ hash: pending.txHash });
           if (receipt.status === "reverted") {
             await apiRequest("/member/ph-requests/batch/fail-tx", {
               method: "POST",
@@ -2771,7 +2787,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
       const sameAddress = (a, b) => Boolean(a && b && String(a).toLowerCase() === String(b).toLowerCase());
       if (Number(runtime.chainId) !== PEERGOLD_CHAIN_ID) throw new Error(`Backend network mismatch: expected chain ${PEERGOLD_CHAIN_ID}, received ${runtime.chainId || "unknown"}. No approval or PH payment was sent.`);
       if (!sameAddress(runtime.factoryAddress, PEERGOLD_FACTORY_ADDRESS)) throw new Error(`Factory mismatch: frontend ${PEERGOLD_FACTORY_ADDRESS}; backend ${runtime.factoryAddress || "not configured"}. Update backend/.env and frontend deployment variables. No approval or PH payment was sent.`);
-      if (!sameAddress(runtime.tokenAddress, PEERGOLD_TOKEN_ADDRESS)) throw new Error(`MockUSDT mismatch: frontend ${PEERGOLD_TOKEN_ADDRESS}; backend ${runtime.tokenAddress || "not configured"}. Update backend/.env and frontend deployment variables. No approval or PH payment was sent.`);
+      if (!sameAddress(runtime.tokenAddress, PEERGOLD_TOKEN_ADDRESS)) throw new Error(`${PEERGOLD_TOKEN_LABEL} mismatch: frontend ${PEERGOLD_TOKEN_ADDRESS}; backend ${runtime.tokenAddress || "not configured"}. Update backend/.env and frontend deployment variables. No approval or PH payment was sent.`);
       const rpcChainId = Number(rpcChainIdRaw);
       if (rpcChainId !== PEERGOLD_CHAIN_ID) throw new Error(`Public RPC is connected to chain ${rpcChainId}; expected BNB Smart Chain ${PEERGOLD_CHAIN_ID}. No approval or PH payment was sent.`);
       if (!sameAddress(factoryToken, PEERGOLD_TOKEN_ADDRESS)) throw new Error(`On-chain Factory token mismatch: Factory uses ${factoryToken}, but the app expects ${PEERGOLD_TOKEN_ADDRESS}. No approval or PH payment was sent.`);
@@ -2805,19 +2821,19 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
         peergoldReadClient.getBalance({ address: connectedWalletAddress }).catch(() => null)
       ]);
       if (!sameAddress(accountOwner, connectedWalletAddress)) throw new Error(`Individual account owner mismatch: on-chain owner ${accountOwner} is not the connected wallet. No approval or PH payment was sent.`);
-      if (!sameAddress(accountToken, PEERGOLD_TOKEN_ADDRESS)) throw new Error(`Individual account token mismatch: account uses ${accountToken}, not the configured MockUSDT ${PEERGOLD_TOKEN_ADDRESS}. No approval or PH payment was sent.`);
-      if (gasBalance === 0n) throw new Error("Your wallet has 0 BNB for gas fees on BNB Smart Chain. Add a small amount of BNB and try again.");
+      if (!sameAddress(accountToken, PEERGOLD_TOKEN_ADDRESS)) throw new Error(`Individual account token mismatch: account uses ${accountToken}, not the configured ${PEERGOLD_TOKEN_LABEL} ${PEERGOLD_TOKEN_ADDRESS}. No approval or PH payment was sent.`);
+      if (gasBalance === 0n) throw new Error(`Your wallet has 0 BNB for gas fees on ${PEERGOLD_NETWORK_LABEL}. Add a small amount of BNB and try again.`);
       setSmartAccountAddress(activeAccountAddress);
 
       const totalUnits = BigInt(phRequestIds.length) * PEERGOLD_PH_TOTAL_UNITS;
       const decimals = Number(decimalsRaw);
-      if (decimals !== 6) throw new Error(`MockUSDT returned ${decimals} decimals; PEERORBIT requires 6. No PH payment was sent.`);
-      if (balance < totalUnits) throw new Error(`Your wallet needs ${(Number(totalUnits) / 1_000_000).toFixed(2)} USDT for this batch.`);
+      if (decimals !== PEERGOLD_TOKEN_DECIMALS) throw new Error(`${PEERGOLD_TOKEN_LABEL} returned ${decimals} decimals; PEERORBIT requires ${PEERGOLD_TOKEN_DECIMALS}. No PH payment was sent.`);
+      if (balance < totalUnits) throw new Error(`Your wallet needs ${formatTokenUnits(totalUnits, 2)} USDT for this batch.`);
       if (allowance < totalUnits) {
-        setPhMessage(`Approve ${(Number(totalUnits) / 1_000_000).toFixed(2)} USDT for your verified individual PEERORBIT account…`);
+        setPhMessage(`Approve ${formatTokenUnits(totalUnits, 2)} USDT for your verified individual PEERORBIT account…`);
         const approvalHash = await walletClient.writeContract({ account: connectedWalletAddress, address: PEERGOLD_TOKEN_ADDRESS, abi: TOKEN_ABI, functionName: "approve", args: [activeAccountAddress, totalUnits] });
         const approvalReceipt = await peergoldReadClient.waitForTransactionReceipt({ hash: approvalHash });
-        if (approvalReceipt.status !== "success") throw new Error("MockUSDT approval transaction reverted. No PH batch was sent.");
+        if (approvalReceipt.status !== "success") throw new Error(`${PEERGOLD_TOKEN_LABEL} approval transaction reverted. No PH batch was sent.`);
         approvalConfirmed = true;
       }
 
@@ -2847,7 +2863,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
         await new Promise((resolve) => setTimeout(resolve, 3500));
       }
       setPhVerifyStep(2);
-      setPhMessage(`Confirm transfer in your connected wallet: ${prepared.phCount} PH · ${(Number(totalUnits) / 1_000_000).toFixed(2)} USDT`);
+      setPhMessage(`Confirm transfer in your connected wallet: ${prepared.phCount} PH · ${formatTokenUnits(totalUnits, 2)} USDT`);
       const batchWriteParams = {
         account: connectedWalletAddress,
         address: activeAccountAddress,
@@ -2989,7 +3005,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
           args: [activeAccountAddress, PEERGOLD_PH_TOTAL_UNITS]
         });
         const approvalReceipt = await peergoldReadClient.waitForTransactionReceipt({ hash: approvalHash });
-        if (approvalReceipt.status !== "success") throw new Error("MockUSDT approval transaction reverted.");
+        if (approvalReceipt.status !== "success") throw new Error(`${PEERGOLD_TOKEN_LABEL} approval transaction reverted.`);
         singleApprovalConfirmed = true;
       }
       const prepared = await apiRequest(`/member/ph-requests/${encodeURIComponent(phSendRequest.id)}/prepare-payment`, {
@@ -3042,9 +3058,13 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
         setPhMessage(`Transaction submitted, but the server has not recorded its hash yet: ${singleSubmitOutcome.error?.message || "retrying"}. Keep this transaction hash and do not send again.`);
       }
       if (phReceipt.status !== "success") {
+        await apiRequest(`/member/ph-requests/${encodeURIComponent(phSendRequest.id)}/fail-tx`, {
+          method: "POST",
+          body: JSON.stringify({ txHash })
+        }).catch(() => {});
         setPendingPhConfirmation(null);
         setPhVerifyStep(0);
-        throw new Error("The PH transaction reverted on BNB Smart Chain. No PH payment was recorded.");
+        throw new Error(`The PH transaction reverted on ${PEERGOLD_NETWORK_LABEL}. No PH payment was recorded.`);
       }
       await verifyPendingPhPayment({ id: phSendRequest.id, txHash }, { skipSubmit: submittedHashRecorded });
     } catch (error) {
@@ -3393,16 +3413,18 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
                 )}
                 {walletChangeMessage && <p className="pg-wallet-change-message" role="alert">{walletChangeMessage}</p>}
                 <div className="pg-wallet-change-actions">
-                  <button type="button" className="btn-outline" onClick={connectApprovedReplacementWallet} disabled={walletChangeBusy}>
-                    {isWalletConnected ? "Switch Wallet" : "Connect New Wallet"}
+                  <button type="button" className="btn-indigo pg-wallet-change-connect-btn" onClick={connectApprovedReplacementWallet} disabled={walletChangeBusy}>
+                    <Icon name="wallet" size={16} />
+                    <span>{isWalletConnected ? "Switch Wallet" : "Connect New Wallet"}</span>
                   </button>
                   <button
                     type="button"
-                    className="pg-gold-button"
+                    className="pg-gold-button pg-wallet-change-verify-btn"
                     onClick={verifyApprovedReplacementWallet}
                     disabled={walletChangeBusy || !isWalletConnected || String(connectedWalletAddress || "").toLowerCase() !== String(walletChangeTicket.proposedWallet).toLowerCase()}
                   >
-                    {walletChangeBusy ? "Verifying..." : "Verify & Complete"}
+                    <Icon name="shield" size={16} />
+                    <span>{walletChangeBusy ? "Verifying..." : "Verify & Complete"}</span>
                   </button>
                 </div>
                 <p className="pg-wallet-change-footnote">Only the exact approved wallet can complete this request. No funds are transferred by signing.</p>
@@ -6849,8 +6871,8 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
                                 href={`${PEERGOLD_EXPLORER_URL}/tx/${rcptTx}`}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                title="View on BSC Testnet Explorer"
-                                aria-label="View on BSC Testnet Explorer"
+                                title={`View on ${PEERGOLD_IS_MAINNET ? "BscScan" : "BSC Testnet Explorer"}`}
+                                aria-label={`View on ${PEERGOLD_IS_MAINNET ? "BscScan" : "BSC Testnet Explorer"}`}
                               >
                                 <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
                                   <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
@@ -7455,8 +7477,8 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
                             href={`${PEERGOLD_EXPLORER_URL}/tx/${sentTx}`}
                             target="_blank"
                             rel="noopener noreferrer"
-                            title="View on BSC Testnet Explorer"
-                            aria-label="View on BSC Testnet Explorer"
+                            title={`View on ${PEERGOLD_IS_MAINNET ? "BscScan" : "BSC Testnet Explorer"}`}
+                            aria-label={`View on ${PEERGOLD_IS_MAINNET ? "BscScan" : "BSC Testnet Explorer"}`}
                           >
                             <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
                               <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />

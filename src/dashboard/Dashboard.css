@@ -2843,13 +2843,13 @@ body {
 .pg-wallet-change-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 12000;
+  z-index: 1500; /* Stay below Reown AppKit wallet selector (z-index: 9999) */
   display: grid;
   place-items: center;
   padding: 20px;
-  background: rgba(7, 5, 20, 0.64);
-  -webkit-backdrop-filter: blur(15px);
-  backdrop-filter: blur(15px);
+  background: rgba(7, 5, 20, 0.72);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
 }
 .pg-wallet-change-dialog {
   width: min(100%, 510px);
@@ -2970,17 +2970,52 @@ body {
 .pg-wallet-change-actions {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 10px;
-  margin-top: 18px;
+  gap: 12px;
+  margin-top: 20px;
 }
-.pg-wallet-change-actions > button,
-.pg-wallet-change-primary {
-  min-height: 46px;
+.pg-shell .pg-wallet-change-actions > button,
+.pg-shell .pg-wallet-change-primary {
+  min-height: 48px !important;
+  height: 48px !important;
   width: 100%;
+  padding: 0 18px !important;
+  border-radius: 13px !important;
+  font-size: 0.86rem !important;
+  font-weight: 800 !important;
+  letter-spacing: 0.01em;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 8px !important;
+  cursor: pointer;
+  transition: transform 0.16s ease, box-shadow 0.2s ease, filter 0.2s ease, opacity 0.2s ease !important;
 }
-.pg-wallet-change-actions > button:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
+.pg-shell .pg-wallet-change-connect-btn {
+  color: #FFFFFF !important;
+  border: 1.5px solid rgba(196, 181, 253, 0.65) !important;
+  background: linear-gradient(135deg, #8B6CFF 0%, #6D4AFF 48%, #43228F 100%) !important;
+  box-shadow: 0 8px 24px rgba(109, 74, 255, 0.42),
+              inset 0 1px 0 rgba(255, 255, 255, 0.35) !important;
+}
+.pg-shell .pg-wallet-change-connect-btn:hover:not(:disabled) {
+  transform: translateY(-1.5px);
+  filter: brightness(1.08);
+  box-shadow: 0 12px 30px rgba(124, 91, 255, 0.58),
+              inset 0 1px 0 rgba(255, 255, 255, 0.5) !important;
+}
+.pg-shell .pg-wallet-change-verify-btn {
+  color: #160D2A !important;
+  border: 1.5px solid rgba(255, 240, 190, 0.9) !important;
+  background: linear-gradient(135deg, #FFE49E 0%, #FFBA2B 38%, #E07A00 100%) !important;
+  box-shadow: 0 8px 24px rgba(245, 158, 11, 0.38),
+              inset 0 1px 0 rgba(255, 255, 255, 0.78) !important;
+}
+.pg-shell .pg-wallet-change-actions > button:disabled {
+  opacity: 0.45 !important;
+  filter: saturate(0.45);
+  box-shadow: none !important;
+  transform: none !important;
+  cursor: not-allowed !important;
 }
 .pg-wallet-change-footnote {
   margin: 13px 0 0;
