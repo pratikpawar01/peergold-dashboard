@@ -1,0 +1,21 @@
+{
+  "name": "PeerOrbit",
+  "short_name": "PeerOrbit",
+  "description": "PeerOrbit decentralized P2P platform on BNB Smart Chain.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#140d21",
+  "theme_color": "#24102f",
+  "icons": [
+    {
+      "src": "/favicon.png",
+      "sizes": "128x128",
+      "type": "image/png"
+    },
+    {
+      "src": "/apple-touch-icon.png",
+      "sizes": "128x128",
+      "type": "image/png"
+    }
+  ]
+}

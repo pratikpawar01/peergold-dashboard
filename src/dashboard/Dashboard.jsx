@@ -12,6 +12,7 @@ import SupportCenter from "../support/SupportCenter";
 import { LegalDocumentPage } from "../legal/LegalDocument";
 import PeerOrbitIcon from "../components/PeerOrbitIcon";
 import PeerOrbitWordmark from "../components/PeerOrbitWordmark";
+import StreakCompletedPopup from "./StreakCompletedPopup";
 import { peergoldReadClient } from "../lib/walletKit";
 
 /* ============================================================================
@@ -3232,6 +3233,33 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
     (phStreakData.todayCycle?.status === "COMPLETED" || phStreakData.todayStreakCompleted) &&
     !isGraceActive
   );
+  const [streakCelebrateOpen, setStreakCelebrateOpen] = useState(false);
+  const [streakCelebrateDay, setStreakCelebrateDay] = useState(0);
+  const platformStreakCount = Number(phStreakData?.streak?.successful_streak_count || 0);
+  const todayStreakCelebrateKey =
+    !isGuestPreview && isTodayStreakDone && platformStreakCount >= 1
+      ? `pg-streak-celebrate-seen:${user?.userId || user?.id || user?.email || "session"}:${
+          phStreakData?.todayCycle?.cycle_date ||
+          phStreakData?.todayCycle?.id ||
+          new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" })
+        }:${platformStreakCount}`
+      : "";
+
+  useEffect(() => {
+    if (!todayStreakCelebrateKey || showStreakRestoreModal) return;
+    try {
+      if (localStorage.getItem(todayStreakCelebrateKey) === "1") return;
+    } catch { /* Storage may be unavailable in private browsing. */ }
+    setStreakCelebrateDay(platformStreakCount);
+    setStreakCelebrateOpen(true);
+  }, [todayStreakCelebrateKey, platformStreakCount, showStreakRestoreModal]);
+
+  const dismissStreakCelebrate = useCallback(() => {
+    setStreakCelebrateOpen(false);
+    if (todayStreakCelebrateKey) {
+      try { localStorage.setItem(todayStreakCelebrateKey, "1"); } catch { /* Storage may be unavailable. */ }
+    }
+  }, [todayStreakCelebrateKey]);
   const todayPhAlreadyRequested = Boolean(
     phStreakData.todayPhAlreadyRequested ||
     phStreakData.todayStreakCompleted ||
@@ -7707,6 +7735,14 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
           onDismiss={() => setTelegramBubbleVisible(false)}
         />
       )}
+
+      {/* DAILY PLATFORM STREAK CELEBRATION POPUP */}
+      <StreakCompletedPopup
+        open={streakCelebrateOpen}
+        streakDay={streakCelebrateDay || platformStreakCount}
+        onClose={dismissStreakCelebrate}
+        onToast={(msg) => showToast(msg)}
+      />
 
       {/* TOAST FEEDBACK */}
       {toast && (

@@ -311,7 +311,7 @@ admin.post('/tickets/:id/messages',async(req,res,next)=>{
 admin.patch('/tickets/:id/status',async(req,res,next)=>{
   try {
     const status=String(req.body?.status||'').toUpperCase();if(!['OPEN','IN_PROGRESS','CLOSED'].includes(status))throw fail('Invalid ticket status.');
-    const q=await pool.query(`UPDATE support_tickets SET status=$1,closed_at=CASE WHEN $1='CLOSED' THEN COALESCE(closed_at,NOW()) ELSE NULL END,updated_at=NOW(),closed_by=CASE WHEN $1='CLOSED' THEN $2 ELSE NULL END WHERE id=$3::uuid AND status<>'PENDING_WALLET_VERIFICATION' RETURNING id,ticket_code,status,closed_at`,[status,req.auth.email,req.params.id]);
+    const q=await pool.query(`UPDATE support_tickets SET status=$1::varchar,closed_at=CASE WHEN $1::text='CLOSED' THEN COALESCE(closed_at,NOW()) ELSE NULL END,updated_at=NOW(),closed_by=CASE WHEN $1::text='CLOSED' THEN $2 ELSE NULL END WHERE id=$3::uuid AND status<>'PENDING_WALLET_VERIFICATION' RETURNING id,ticket_code,status,closed_at`,[status,req.auth.email,req.params.id]);
     if(!q.rowCount)throw fail('Ticket not found or wallet ownership verification is still pending.',409);
     await pool.query(`INSERT INTO admin_audit_log(actor_email,action,details) VALUES($1,'SUPPORT_TICKET_STATUS_CHANGED',$2::jsonb)`,[req.auth.email,JSON.stringify({ticketId:req.params.id,status})]);
     res.json({success:true,ticket:q.rows[0]});
