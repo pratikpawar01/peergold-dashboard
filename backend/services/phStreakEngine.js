@@ -323,6 +323,25 @@ async function recordVerifiedPH(client, { ph, memberId, transactionHash, verifie
   await client.query(`UPDATE ph_streak_daily_cycles SET successful_cycle_number=$2 WHERE id=$1::uuid`,[cycleId,overallNext]);
   await client.query(`UPDATE ph_streak_event_history SET streak_number=$2
     WHERE cycle_id=$1::uuid AND event_type IN ('PH_REQUESTED','PH_COMPLETED')`,[cycleId,overallNext]);
+  // Enqueue the 1st Telegram notification (Platform Streak WITH HD banner photo)
+  // strictly BEFORE the group-wise STREAK_UPDATED alerts (2nd notification, text only).
+  await client.query(
+    `INSERT INTO telegram_notification_queue(event_key,member_id,event_type,payload)
+     SELECT $1,m.id,'PLATFORM_STREAK_COMPLETED',$3::jsonb
+     FROM members m
+     WHERE m.id=$2::uuid AND m.status='active'
+     ON CONFLICT(event_key) DO NOTHING`,
+    [
+      `platform-streak-completed:${cycleId}`,
+      memberId,
+      JSON.stringify({
+        streakCount: overallNext,
+        cycleId,
+        cycleDate: targetLastDate,
+        completedPhCount: completed
+      })
+    ]
+  );
   const defaultMaxDays = await getMaxGroupStreakDays(client);
   const groups = await client.query(
     `SELECT g.id,g.group_number,g.ph_quantity,g.successful_streak_count,g.max_streak_days

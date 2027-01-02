@@ -1,4 +1,6 @@
 
+const fs = require('fs');
+const path = require('path');
 const crypto = require('crypto');
 const { pool } = require('../../db');
 
@@ -83,6 +85,33 @@ async function sendPhoto(chatId, photo, caption = '', options = {}) {
   });
 }
 
+async function sendPhotoBuffer(chatId, buffer, filename = 'PeerOrbit-Streak.jpg', mime = 'image/jpeg', caption = '', options = {}) {
+  const token = String(process.env.TELEGRAM_BOT_TOKEN || '').trim();
+  if (!token) throw Object.assign(new Error('Telegram bot token is not configured on the server.'), { code: 'TELEGRAM_NOT_CONFIGURED' });
+  const form = new FormData();
+  form.append('chat_id', String(chatId));
+  form.append('photo', new Blob([buffer], { type: mime }), filename);
+  if (caption) {
+    form.append('caption', String(caption).slice(0, 1024));
+    form.append('parse_mode', 'HTML');
+  }
+  if (options.disable_notification) form.append('disable_notification', 'true');
+  const response = await fetch(`https://api.telegram.org/bot${token}/sendPhoto`, {
+    method: 'POST',
+    body: form,
+    signal: AbortSignal.timeout(25000)
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || data.ok !== true) {
+    const error = new Error(data.description || `Telegram sendPhoto failed (${response.status}).`);
+    error.code = 'TELEGRAM_API_ERROR';
+    error.status = response.status;
+    error.retryAfter = Number(data?.parameters?.retry_after || 0);
+    throw error;
+  }
+  return data.result;
+}
+
 function buildBroadcastText({ kind = 'NOTICE', title = '', message = '' } = {}) {
   const normalizedKind = String(kind || 'NOTICE').toUpperCase();
   const badges = {
@@ -116,6 +145,7 @@ function buildNotificationText(eventType, member, payload = {}) {
     ? `💰 <b>${isWorkingGh ? 'Working GH' : 'GH'} payment ${partNumber}/${totalParts} received${partNumber >= totalParts ? ' (Completed)' : ''}</b>\nYou have received <b>${amountText || '10.00 USDT'}</b> (Part <b>${partNumber}/${totalParts}</b> of your ${isWorkingGh ? 'Working Income GH' : 'GH payout'}).\nGH reference: <code>${escapeHtml(payload.masterGhId || payload.ghId || '')}</code>`
     : `💰 <b>GH successfully received</b>\nYour GH${amountText ? ` of <b>${amountText}</b>` : ''} receipt has been confirmed.\nGH reference: <code>${escapeHtml(payload.ghId || '')}</code>`;
   const messages = {
+    PLATFORM_STREAK_COMPLETED: `🔥 <b>Platform Streak — Day ${streak} Completed!</b>\nYou've successfully completed today's PH streak! Your overall Platform Streak is now <b>Day ${streak}</b>.`,
     STREAK_CYCLE_STARTED: `🌅 <b>New PH streak cycle started</b>\nYour current streak: <b>${streak} day${streak === 1 ? '' : 's'}</b>.\nPlease complete your PH commitment within today's cycle.`,
     STREAK_UPDATED: streakUpdatedText,
     PH_PENDING: `⏳ <b>PH is pending</b>\nYour PH commitment has been recorded.\nCurrent streak: <b>${streak} day${streak === 1 ? '' : 's'}</b>.`,
@@ -193,39 +223,91 @@ async function processNotificationQueue({
   const sentLogs = [];    // { id, memberId, chatId, eventType, messageId }
   const failedRows = [];  // { id, memberId, eventType, nextStatus, errMsg, delaySec }
 
+  // Group jobs by member_id so each member receives notifications strictly in
+  // queue order (1st: Platform Streak WITH banner, 2nd: Group-wise text only),
+  // while still processing multiple members in parallel.
+  const memberJobGroups = [];
+  const memberBucketMap = new Map();
+  for (const job of jobs) {
+    const key = String(job.member_id);
+    if (!memberBucketMap.has(key)) {
+      const bucket = [];
+      memberBucketMap.set(key, bucket);
+      memberJobGroups.push(bucket);
+    }
+    memberBucketMap.get(key).push(job);
+  }
+  for (const bucket of memberJobGroups) {
+    bucket.sort((a, b) => Number(a.id) - Number(b.id));
+  }
+
   let cursor = 0;
   const runWorker = async () => {
     while (true) {
       const idx = cursor++;
-      if (idx >= jobs.length) return;
-      const job = jobs[idx];
-      const member = memberMap.get(String(job.member_id));
-      if (!member || !member.chat_id || !member.notifications_enabled) {
-        const reason = !member?.chat_id ? 'No linked Telegram chat.' : 'Notifications disabled by member.';
-        skippedRows.push({ id: job.id, memberId: job.member_id, chatId: member?.chat_id || null, eventType: job.event_type, reason });
-        result.skipped++;
-        continue;
-      }
-      try {
-        const text = buildNotificationText(job.event_type, member, job.payload || {});
-        const sent = await sender(member.chat_id, text);
-        sentIds.push(job.id);
-        sentLogs.push({ id: job.id, memberId: job.member_id, chatId: member.chat_id, eventType: job.event_type, messageId: sent?.message_id || null });
-        result.sent++;
-      } catch (error) {
-        const retryAfterSec = Number(error?.retryAfter || 0);
-        const delaySec = retryAfterSec > 0
-          ? Math.min(300, retryAfterSec + 1)
-          : Math.min(3600, Math.pow(2, Math.min(Number(job.attempts || 1), 5)) * 60);
-        const nextStatus = Number(job.attempts) >= 6 ? 'FAILED' : 'PENDING';
-        const errMsg = String(error?.message || 'Telegram delivery failed').slice(0, 500);
-        failedRows.push({ id: job.id, memberId: job.member_id, eventType: job.event_type, nextStatus, errMsg, delaySec });
-        result.failed++;
+      if (idx >= memberJobGroups.length) return;
+      const memberJobs = memberJobGroups[idx];
+      for (const job of memberJobs) {
+        const member = memberMap.get(String(job.member_id));
+        if (!member || !member.chat_id || !member.notifications_enabled) {
+          const reason = !member?.chat_id ? 'No linked Telegram chat.' : 'Notifications disabled by member.';
+          skippedRows.push({ id: job.id, memberId: job.member_id, chatId: member?.chat_id || null, eventType: job.event_type, reason });
+          result.skipped++;
+          continue;
+        }
+        try {
+          const text = buildNotificationText(job.event_type, member, job.payload || {});
+          let sent = null;
+          if (job.event_type === 'PLATFORM_STREAK_COMPLETED' && typeof sendFn !== 'function') {
+            const day = Math.max(1, Math.min(9999, Math.floor(Number(job.payload?.streakCount || 1))));
+            try {
+              const { generateStreakCardBuffer } = require('../streakCardGenerator');
+              const jpgBuf = await generateStreakCardBuffer(day, { format: 'jpeg' });
+              sent = await sendPhotoBuffer(
+                member.chat_id,
+                jpgBuf,
+                `PeerOrbit-Day-${day}-Streak.jpg`,
+                'image/jpeg',
+                text
+              );
+            } catch (renderErr) {
+              console.error('[TELEGRAM STREAK BANNER] HD render failed, falling back to base banner:', renderErr?.message || renderErr);
+              try {
+                const { getBaseBannerPath } = require('../streakCardGenerator');
+                const fallbackBuf = fs.readFileSync(getBaseBannerPath());
+                sent = await sendPhotoBuffer(
+                  member.chat_id,
+                  fallbackBuf,
+                  `PeerOrbit-Day-${day}-Streak.jpg`,
+                  'image/jpeg',
+                  text
+                );
+              } catch (fallbackErr) {
+                console.error('[TELEGRAM STREAK BANNER] Base banner fallback failed, sending text:', fallbackErr?.message || fallbackErr);
+                sent = await sender(member.chat_id, text);
+              }
+            }
+          } else {
+            sent = await sender(member.chat_id, text);
+          }
+          sentIds.push(job.id);
+          sentLogs.push({ id: job.id, memberId: job.member_id, chatId: member.chat_id, eventType: job.event_type, messageId: sent?.message_id || null });
+          result.sent++;
+        } catch (error) {
+          const retryAfterSec = Number(error?.retryAfter || 0);
+          const delaySec = retryAfterSec > 0
+            ? Math.min(300, retryAfterSec + 1)
+            : Math.min(3600, Math.pow(2, Math.min(Number(job.attempts || 1), 5)) * 60);
+          const nextStatus = Number(job.attempts) >= 6 ? 'FAILED' : 'PENDING';
+          const errMsg = String(error?.message || 'Telegram delivery failed').slice(0, 500);
+          failedRows.push({ id: job.id, memberId: job.member_id, eventType: job.event_type, nextStatus, errMsg, delaySec });
+          result.failed++;
+        }
       }
     }
   };
 
-  await Promise.all(Array.from({ length: Math.min(safeConcurrency, jobs.length) }, () => runWorker()));
+  await Promise.all(Array.from({ length: Math.min(safeConcurrency, memberJobGroups.length) }, () => runWorker()));
 
   // Batched DB writes (1 query per outcome group instead of 2 × N round-trips)
   const dbWrites = [];
@@ -367,7 +449,7 @@ function maybePulseTelegramQueue() {
 // Best-effort instant delivery right after a DB commit so Vercel serverless
 // sends Telegram alerts immediately without waiting for an external cron.
 // Never throws and never blocks longer than timeoutMs.
-async function flushQueueSafely({ limit = 40, concurrency = 15, timeoutMs = 5500 } = {}) {
+async function flushQueueSafely({ limit = 40, concurrency = 15, timeoutMs = 9500 } = {}) {
   try {
     if (!String(process.env.TELEGRAM_BOT_TOKEN || '').trim()) return { skipped: true, reason: 'NOT_CONFIGURED' };
     let timer = null;
@@ -394,6 +476,7 @@ module.exports = {
   telegramApi,
   sendMessage,
   sendPhoto,
+  sendPhotoBuffer,
   buildNotificationText,
   buildBroadcastText,
   processNotificationQueue,

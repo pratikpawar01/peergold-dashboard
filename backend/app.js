@@ -60,6 +60,34 @@ app.get("/api/health", async (_req, res) => {
     res.status(503).json({ success: false, status: "Degraded", database: "Disconnected", message: "Database connection failed." });
   }
 });
+
+// Public stateless HD streak card download/preview endpoint so mobile wallet
+// WebViews (TokenPocket/Trust/MetaMask) can download via real HTTPS URLs.
+app.get("/api/streak-card/:dayParam", async (req, res) => {
+  try {
+    const raw = String(req.params.dayParam || "").trim();
+    const match = raw.match(/^(\d{1,4})(?:\.png)?$/i);
+    if (!match) {
+      return res.status(400).json({ success: false, message: "Invalid streak day." });
+    }
+    const day = Number(match[1]);
+    if (!Number.isInteger(day) || day < 1 || day > 9999) {
+      return res.status(400).json({ success: false, message: "Streak day must be between 1 and 9999." });
+    }
+    const { generateStreakCardBuffer } = require("./services/streakCardGenerator");
+    const pngBuffer = await generateStreakCardBuffer(day, { format: "png" });
+    const disposition = req.query.download === "1" ? "attachment" : "inline";
+    res.setHeader("Content-Type", "image/png");
+    res.setHeader("Content-Disposition", `${disposition}; filename="PeerOrbit-Day-${day}-Streak.png"`);
+    res.setHeader("Cache-Control", "public, max-age=86400");
+    res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
+    res.setHeader("Content-Length", String(pngBuffer.length));
+    return res.status(200).send(pngBuffer);
+  } catch (error) {
+    console.error("[STREAK CARD] Render failed:", error?.message || error);
+    return res.status(error?.status || 500).json({ success: false, message: "Could not render streak card." });
+  }
+});
 // Vercel Cron invokes this protected Express route. Keep the expiry logic in
 // the existing service and centralized API gateway; no separate Vercel function.
 app.get("/api/cron/link-swap-expiry", async (req, res) => {
