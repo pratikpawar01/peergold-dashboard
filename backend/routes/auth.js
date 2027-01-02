@@ -464,6 +464,15 @@ router.post("/register", registrationOtpLimiter, async (req, res, next) => {
         message: "Member registration is currently disabled."
       });
     }
+    const { checkActionMaintenance } = require("../services/systemPersonalisation");
+    const regGate = await checkActionMaintenance("registration");
+    if (regGate.blocked) {
+      return res.status(503).json({
+        success: false,
+        code: "MAINTENANCE_MODE",
+        message: regGate.message
+      });
+    }
 
     
 

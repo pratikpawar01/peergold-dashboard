@@ -1,13 +1,14 @@
 import { API } from "../lib/api";
 const EXPLORER_BASE_URL = Number(import.meta.env.VITE_PEERGOLD_CHAIN_ID || 97) === 56 ? "https://bscscan.com" : "https://testnet.bscscan.com";
 import React, { useEffect, useMemo, useState } from "react";
-import { Activity, ArrowDownRight, ArrowUpRight, Bell, CheckCircle2, ChevronDown, CircleDollarSign, Clock3, LayoutDashboard, LogOut, Menu, Search, ShieldCheck, Users, Wallet, X, Ban, UserCheck, Landmark, Settings, UserPlus, Download, CalendarDays, TrendingUp, ArrowLeftRight } from "lucide-react";
+import { Activity, ArrowDownRight, ArrowUpRight, Bell, CheckCircle2, ChevronDown, CircleDollarSign, Clock3, LayoutDashboard, LogOut, Menu, Search, ShieldCheck, Users, Wallet, X, Ban, UserCheck, Landmark, Settings, UserPlus, Download, CalendarDays, TrendingUp, ArrowLeftRight, SlidersHorizontal } from "lucide-react";
 import "./AdminPanel.css";
 import "./AdminPanel.system-tools.css";
 import LinkSwapWorkspace from "./LinkSwapWorkspace";
 import SupportWorkspace from "./SupportWorkspace";
 import UserWalletChangeWorkspace from "./UserWalletChangeWorkspace";
 import TelegramBotWorkspace from "./TelegramBotWorkspace";
+import SystemPersonalisationWorkspace from "./SystemPersonalisationWorkspace";
 import DataResetCard from "./DataResetCard";
 import { AdminPagination, ADMIN_PAGE_SIZE, usePagination } from "./AdminPagination";
 
@@ -48,7 +49,7 @@ export default function AdminPanel() {
       "PIN Management": "pin_management", "Pin Wallet Management": "pin_management",
       "System ID & Wallet": "system_wallet", "PH History": "ph_requests",
       "Link Swap Management": "link_swap", "User Wallet Change System": "support", "Treasury": "treasury", "GH Management": "treasury",
-      "Admin Roles Workspace": "admin_roles", "System Settings": "system_settings", "Support Center": "support", "Telegram Bot Management": "telegram_management"
+      "Admin Roles Workspace": "admin_roles", "System Settings": "system_settings", "Support Center": "support", "Telegram Bot Management": "telegram_management", "System Personalisation": "system_settings"
     };
     return Boolean(access[candidate] && (master || currentAdmin.departments?.includes(access[candidate])));
   };
@@ -401,7 +402,8 @@ export default function AdminPanel() {
     { name: "GH Management", icon: ArrowLeftRight, department: "treasury" },
     { name: "Admin Roles Workspace", icon: UserPlus, department: "admin_roles", masterOnly: true },
     { name: "System Settings", icon: Settings, department: "system_settings" },
-    { name: "Telegram Bot Management", icon: Bell, department: "telegram_management" }
+    { name: "Telegram Bot Management", icon: Bell, department: "telegram_management" },
+    { name: "System Personalisation", icon: SlidersHorizontal, department: "system_settings" }
   ];
   const isMaster = admin.role === "master_admin" || admin.role === "admin";
   const navItems = allNavItems.filter(item => item.masterOnly ? isMaster : (isMaster || admin.departments?.includes(item.department)));
@@ -470,6 +472,7 @@ export default function AdminPanel() {
         {page === "Admin Roles Workspace" && <AdminRolesWorkspace/>}
         {page === "System Settings" && <><PlatformSettingsWorkspace/><CompensationSettingsWorkspace/>{isMaster && <DataResetCard/>}</>}
         {page === "Telegram Bot Management" && <TelegramBotWorkspace/>}
+        {page === "System Personalisation" && <SystemPersonalisationWorkspace/>}
         <footer className="pg-admin-footer">PEERORBIT Admin Console <span>Control Centre</span></footer>
       </main>
     </div>

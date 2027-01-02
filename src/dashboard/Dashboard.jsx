@@ -12,6 +12,7 @@ import SupportCenter from "../support/SupportCenter";
 import { LegalDocumentPage } from "../legal/LegalDocument";
 import PeerOrbitIcon from "../components/PeerOrbitIcon";
 import PeerOrbitWordmark from "../components/PeerOrbitWordmark";
+import MaintenanceTabCard from "../components/MaintenanceTabCard";
 import StreakCompletedPopup from "./StreakCompletedPopup";
 import { peergoldReadClient } from "../lib/walletKit";
 
@@ -1125,7 +1126,28 @@ function TelegramFloatingBubble({ isConnected = false, notificationsEnabled = fa
   );
 }
 
-export default function Dashboard({ user, onLogout, isGuestPreview = false, onOpenAuth }) {
+export default function Dashboard({ user, onLogout, isGuestPreview = false, onOpenAuth, systemPersonalisation = null }) {
+  const [localPersonalisation, setLocalPersonalisation] = useState(null);
+  useEffect(() => {
+    if (systemPersonalisation) return undefined;
+    let active = true;
+    apiRequest("/system-personalisation")
+      .then((data) => {
+        if (active && data?.personalisation) setLocalPersonalisation(data.personalisation);
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [systemPersonalisation]);
+  const activePersonalisation = systemPersonalisation || localPersonalisation;
+  const tabMaintMap = {
+    "PIN Shop": { key: "pinShop", label: "PIN Shop" },
+    "Pin Wallet": { key: "pinWallet", label: "Pin Wallet" },
+    "GH Activity": { key: "ghActivity", label: "GH Activity" },
+    "My Team": { key: "myTeam", label: "My Team" },
+    "Help & Support": { key: "helpSupport", label: "Help & Support" },
+    "Profile": { key: "profileSettings", label: "Profile & Settings" },
+    "Settings": { key: "profileSettings", label: "Profile & Settings" }
+  };
   const { open: openWalletModal } = useAppKit();
   const { address: connectedWalletAddress, isConnected: isWalletConnected } = useAccount();
   const { disconnectAsync } = useDisconnect();
@@ -3245,14 +3267,15 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
         }:${platformStreakCount}`
       : "";
 
+  const streakPopupEnabled = activePersonalisation?.uiToggles?.streakCelebrationPopup !== false;
   useEffect(() => {
-    if (!todayStreakCelebrateKey || showStreakRestoreModal) return;
+    if (!streakPopupEnabled || !todayStreakCelebrateKey || showStreakRestoreModal) return;
     try {
       if (localStorage.getItem(todayStreakCelebrateKey) === "1") return;
     } catch { /* Storage may be unavailable in private browsing. */ }
     setStreakCelebrateDay(platformStreakCount);
     setStreakCelebrateOpen(true);
-  }, [todayStreakCelebrateKey, platformStreakCount, showStreakRestoreModal]);
+  }, [streakPopupEnabled, todayStreakCelebrateKey, platformStreakCount, showStreakRestoreModal]);
 
   const dismissStreakCelebrate = useCallback(() => {
     setStreakCelebrateOpen(false);
@@ -3557,6 +3580,50 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
 
       {/* MAIN WORKSPACE */}
       <main className="pg-main">
+        {activePersonalisation?.announcement?.enabled && activePersonalisation.announcement.text && (() => {
+          const ann = activePersonalisation.announcement;
+          const themeMap = {
+            gold: { bg: "linear-gradient(90deg, rgba(161, 98, 7, 0.45), rgba(88, 28, 135, 0.45))", border: "rgba(250, 204, 21, 0.5)", color: "#fef3c7" },
+            cyan: { bg: "linear-gradient(90deg, rgba(12, 74, 110, 0.55), rgba(30, 27, 75, 0.55))", border: "rgba(56, 189, 248, 0.5)", color: "#e0f2fe" },
+            amber: { bg: "linear-gradient(90deg, rgba(146, 64, 14, 0.55), rgba(69, 26, 3, 0.55))", border: "rgba(251, 191, 36, 0.55)", color: "#ffedd5" },
+            red: { bg: "linear-gradient(90deg, rgba(127, 29, 29, 0.62), rgba(76, 5, 25, 0.55))", border: "rgba(248, 113, 113, 0.58)", color: "#fee2e2" }
+          };
+          const st = themeMap[ann.theme] || themeMap.gold;
+          return (
+            <div
+              role="status"
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: "10px",
+                padding: "11px 16px",
+                borderRadius: "14px",
+                marginBottom: "14px",
+                background: st.bg,
+                border: `1px solid ${st.border}`,
+                color: st.color,
+                fontSize: "0.84rem",
+                fontWeight: 600,
+                lineHeight: 1.4
+              }}
+            >
+              <span>{ann.text}</span>
+              {ann.linkLabel && ann.linkUrl && (
+                <a
+                  href={ann.linkUrl}
+                  target={ann.linkUrl.startsWith("https://") ? "_blank" : undefined}
+                  rel={ann.linkUrl.startsWith("https://") ? "noopener noreferrer" : undefined}
+                  style={{ color: "#ffffff", fontWeight: 800, textDecoration: "underline", whiteSpace: "nowrap" }}
+                >
+                  {ann.linkLabel} &rarr;
+                </a>
+              )}
+            </div>
+          );
+        })()}
+
         {page !== "Home" && (
           <div className="pg-welcome-row">
             <div>
@@ -3565,6 +3632,16 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
               {page !== "Profile" && <p className="pg-subheading">Manage your PEERORBIT account.</p>}
             </div>
           </div>
+        )}
+
+        {Boolean(tabMaintMap[page] && activePersonalisation?.pages?.[tabMaintMap[page].key]?.enabled) && (
+          <MaintenanceTabCard
+            pageLabel={tabMaintMap[page].label}
+            title={activePersonalisation.pages[tabMaintMap[page].key].title}
+            message={activePersonalisation.pages[tabMaintMap[page].key].message}
+            eta={activePersonalisation.pages[tabMaintMap[page].key].eta}
+            onBackHome={() => changePage("Home")}
+          />
         )}
 
         {/* HOME PAGE */}
@@ -5631,7 +5708,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
         )}
 
         {/* GH ACTIVITY PAGE */}
-        {page === "GH Activity" && (
+        {page === "GH Activity" && !activePersonalisation?.pages?.ghActivity?.enabled && (
           <HaloShell halo="imperial-dual" className="pg-gh-activity-page" innerClassName="pg-rn-stack pg-rn-stack-lg" sweep aria-labelledby="pg-gh-activity-title">
             <div className="between">
               <div className="row" style={{ gap: 12 }}>
@@ -5860,7 +5937,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
         )}
 
         {/* MY TEAM PAGE */}
-        {page === "My Team" && (
+        {page === "My Team" && !activePersonalisation?.pages?.myTeam?.enabled && (
           <div className="pg-team-page">
             {teamError && <p className="pg-wallet-message" role="alert">{teamError}</p>}
 
@@ -6320,7 +6397,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
         )}
 
         {/* PIN SHOP PAGE */}
-        {page === "PIN Shop" && (
+        {page === "PIN Shop" && !activePersonalisation?.pages?.pinShop?.enabled && (
           <>
             <HaloShell halo="saffron-indigo" className="pg-pin-shop pg-pin-shop-master pg-pin-shop-buy-master" innerClassName="pg-rn-stack pg-rn-stack-lg" sweep>
             <div className="between">
@@ -6936,7 +7013,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
         )}
 
         {/* SETTINGS PAGE */}
-        {page === "Settings" && (
+        {page === "Settings" && !activePersonalisation?.pages?.profileSettings?.enabled && (
           <HaloShell halo="indigo-saffron" className="pg-settings-card" innerClassName="pg-rn-stack pg-rn-stack-lg">
             <div className="between" style={{ gap: 12 }}>
               <div className="row" style={{ gap: 12, flexWrap: "nowrap" }}>
@@ -7079,7 +7156,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
         )}
 
         {/* SUPPORT CENTER */}
-        {page === "Help & Support" && (
+        {page === "Help & Support" && !activePersonalisation?.pages?.helpSupport?.enabled && (
           isGuestPreview ? (
             <HaloShell halo="indigo-dominant" innerClassName="pg-rn-stack pg-rn-stack-lg">
               <div style={{ textAlign: "center", padding: "24px 12px" }}>
@@ -7103,7 +7180,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
         {page === "Terms & Conditions" && <LegalDocumentPage type="terms" />}
 
         {/* PROFILE PAGE */}
-        {page === "Profile" && (
+        {page === "Profile" && !activePersonalisation?.pages?.profileSettings?.enabled && (
           <HaloShell halo="indigo-dominant" innerClassName="pg-rn-stack pg-rn-stack-lg">
             <div className="row" style={{ gap: 16 }}>
               <CrownBadge sizeClass="crown-badge-xl">
@@ -7157,7 +7234,7 @@ export default function Dashboard({ user, onLogout, isGuestPreview = false, onOp
         )}
 
         {/* PIN WALLET PAGE */}
-        {page === "Pin Wallet" && (
+        {page === "Pin Wallet" && !activePersonalisation?.pages?.pinWallet?.enabled && (
           <HaloShell halo="saffron-indigo" className="pg-pin-wallet-page" innerClassName="pg-rn-stack pg-rn-stack-lg">
             <div className="between">
               <div>

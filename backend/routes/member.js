@@ -9,6 +9,7 @@ const blockchain = require('../services/peergoldBlockchain');
 const { getActivePinWallet } = require('../services/pinWalletRotation');
 const { expireUnrequestedPostCompletionUpgrades } = require('../services/phStreakUpgradeExpiry');
 const { isZeroStreakFreezeWindow, getNextIstMidnightMs } = require('../services/phStreakDeadlines');
+const { checkActionMaintenance } = require('../services/systemPersonalisation');
 const router = express.Router();
 
 router.use(requireAuth);
@@ -722,6 +723,8 @@ router.get('/ph-streak', async (req,res,next) => {
 });
 
 router.post('/ph-streak/commit', async (req,res,next) => {
+  const phGate = await checkActionMaintenance('phRequests');
+  if (phGate.blocked) return res.status(503).json({ success: false, code: 'MAINTENANCE_MODE', message: phGate.message });
   const requested=Number(req.body?.dailyPhCommitment);
   if(!Number.isInteger(requested)||requested<1||requested>10)
     return res.status(400).json({success:false,message:'Choose a daily PH commitment between 1 and 10.'});
@@ -1985,6 +1988,8 @@ router.get('/pins/pending', async (req,res,next) => {
 // Prepare one real BNB Testnet USDT PIN purchase. Serialize by member and reuse
 // any active checkout rather than creating a second payable order.
 router.post('/pins/prepare', async (req,res,next) => {
+  const pinGate = await checkActionMaintenance('pinPurchase');
+  if (pinGate.blocked) return res.status(503).json({ success: false, code: 'MAINTENANCE_MODE', message: pinGate.message });
   const quantity=Number(req.body?.quantity);
   if(!Number.isSafeInteger(quantity)||quantity<1||quantity>5000)
     return res.status(400).json({success:false,message:'Enter a quantity between 1 and 5,000 PINs.'});
@@ -2352,6 +2357,8 @@ router.post('/wallet', async (_req,res)=>res.status(410).json({success:false,mes
 // Request multiple PIN-backed PH records in one action. The daily quota is
 // 10 PH requests per Asia/Kolkata calendar day; PIN purchases are unlimited.
 router.post('/ph-requests/request-batch', async (req,res,next)=>{
+  const phGate = await checkActionMaintenance('phRequests');
+  if (phGate.blocked) return res.status(503).json({ success: false, code: 'MAINTENANCE_MODE', message: phGate.message });
   const quantity=Number(req.body?.quantity);
   if(!Number.isSafeInteger(quantity)||quantity<1||quantity>10) return res.status(400).json({success:false,message:'Choose a valid remaining PH request quantity.'});
   await expireUnrequestedPostCompletionUpgrades({ memberId: req.auth.sub });
@@ -3115,6 +3122,8 @@ router.get('/pins/recipient/:userId', async(req,res,next)=>{
 
 // Transfer one or more unused PINs to another registered member by User ID.
 router.post('/pins/transfer', async(req,res,next)=>{
+  const transferGate = await checkActionMaintenance('pinTransfer');
+  if (transferGate.blocked) return res.status(503).json({ success: false, code: 'MAINTENANCE_MODE', message: transferGate.message });
   const recipientCode=String(req.body?.recipientUserId||'').trim();
   const quantity=Number(req.body?.quantity);
   const idempotencyKey=String(req.body?.idempotencyKey||'').trim();
@@ -3165,7 +3174,8 @@ router.post('/pins/transfer', async(req,res,next)=>{
 });
 
 router.post('/gh-requests', async (req,res,next) => {
-  
+  const ghGate = await checkActionMaintenance('workingGhWithdraw');
+  if (ghGate.blocked) return res.status(503).json({ success: false, code: 'MAINTENANCE_MODE', message: ghGate.message });
   const client=await pool.connect();
   try { await client.query('BEGIN');
     const quantity=Number(req.body?.quantity ?? 1);

@@ -92,6 +92,11 @@ member.post('/tickets', ticketLimiter, async(req,res,next)=>{
   try {
     const subject=String(req.body?.subject||'').trim(), description=String(req.body?.description||'').trim();
     const category=req.body?.category==='WALLET_CHANGE'?'WALLET_CHANGE':'GENERAL';
+    const { checkActionMaintenance } = require('../services/systemPersonalisation');
+    const gate = await checkActionMaintenance(category === 'WALLET_CHANGE' ? 'walletChangeRequests' : 'supportTickets');
+    if (gate.blocked) {
+      return res.status(503).json({ success: false, code: 'MAINTENANCE_MODE', message: gate.message });
+    }
     const changeType=String(req.body?.walletChangeType||'NORMAL').toUpperCase()==='COMPROMISED'?'COMPROMISED':'NORMAL';
     const ids=Array.isArray(req.body?.uploadIds)?[...new Set(req.body.uploadIds.map(String))]:[];
     if(ids.some(id=>!UUID_RE.test(id)))throw fail('Invalid attachment upload reference.');

@@ -779,6 +779,47 @@ router.put('/platform-settings', requireDepartment('system_settings'), async(req
   } catch(e){next(e);}
 });
 
+// SYSTEM PERSONALISATION — Site Gate, Per-Page Maintenance, Action Safety Switches & UI Toggles.
+router.get('/system-personalisation', requireDepartment('system_settings'), async(_req,res,next)=>{
+  try {
+    const sp = require('../services/systemPersonalisation');
+    const personalisation = await sp.getSystemPersonalisation({ forceRefresh: true });
+    res.json({
+      success: true,
+      personalisation,
+      summary: sp.summarizePersonalisation(personalisation)
+    });
+  } catch(e){ next(e); }
+});
+
+router.put('/system-personalisation', requireDepartment('system_settings'), async(req,res,next)=>{
+  try {
+    const sp = require('../services/systemPersonalisation');
+    const actorEmail = req.auth?.email || 'admin';
+    const personalisation = await sp.saveSystemPersonalisation(req.body || {}, actorEmail);
+    const summary = sp.summarizePersonalisation(personalisation);
+    await audit(actorEmail, 'UPDATE_SYSTEM_PERSONALISATION', null, {
+      siteMode: summary.siteMode,
+      pausedPages: summary.pausedPages,
+      pausedActions: summary.pausedActions,
+      announcementEnabled: summary.announcementEnabled,
+      streakCelebrationPopup: summary.streakCelebrationPopup
+    });
+    res.json({ success: true, personalisation, summary });
+  } catch(e){ next(e); }
+});
+
+router.post('/system-personalisation/resume-all', requireDepartment('system_settings'), async(req,res,next)=>{
+  try {
+    const sp = require('../services/systemPersonalisation');
+    const actorEmail = req.auth?.email || 'admin';
+    const personalisation = await sp.resumeAllSystemPersonalisation(actorEmail);
+    const summary = sp.summarizePersonalisation(personalisation);
+    await audit(actorEmail, 'RESUME_ALL_SYSTEM_PERSONALISATION', null, { summary });
+    res.json({ success: true, personalisation, summary });
+  } catch(e){ next(e); }
+});
+
 router.get('/compensation-settings', requireDepartment('system_settings'), async(_req,res,next)=>{
   try{
     const r=await pool.query("SELECT value FROM app_settings WHERE key='compensation'");

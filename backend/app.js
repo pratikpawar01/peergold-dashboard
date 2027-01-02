@@ -88,6 +88,51 @@ app.get("/api/streak-card/:dayParam", async (req, res) => {
     return res.status(error?.status || 500).json({ success: false, message: "Could not render streak card." });
   }
 });
+
+// Public site/tab personalisation & maintenance config (never leaks bypass UIDs).
+app.get("/api/system-personalisation", async (req, res) => {
+  try {
+    const sp = require("./services/systemPersonalisation");
+    const cfg = await sp.getSystemPersonalisation();
+    let memberCodes = [];
+    const authHeader = String(req.headers.authorization || "");
+    if (authHeader.startsWith("Bearer ")) {
+      const token = authHeader.slice(7).trim();
+      if (token) {
+        try {
+          const jwt = require("jsonwebtoken");
+          const decoded = jwt.verify(token, process.env.JWT_SECRET, {
+            issuer: "peergold-api",
+            audience: "peergold-app"
+          });
+          if (decoded?.sub) {
+            const mr = await pool.query(
+              "SELECT user_code, referral_code FROM members WHERE id=$1::uuid LIMIT 1",
+              [decoded.sub]
+            );
+            if (mr.rowCount) {
+              memberCodes = [mr.rows[0].user_code, mr.rows[0].referral_code].filter(Boolean);
+            }
+          }
+        } catch {
+          // Optional token check: invalid/expired tokens simply see public visitor view.
+        }
+      }
+    }
+    res.setHeader("Cache-Control", "no-store");
+    return res.json({
+      success: true,
+      personalisation: sp.buildPublicPersonalisation(cfg, memberCodes)
+    });
+  } catch (error) {
+    console.error("[SYSTEM PERSONALISATION] Public endpoint failed:", error?.message || error);
+    const sp = require("./services/systemPersonalisation");
+    return res.json({
+      success: true,
+      personalisation: sp.buildPublicPersonalisation(sp.buildDefaultPersonalisation(), [])
+    });
+  }
+});
 // Vercel Cron invokes this protected Express route. Keep the expiry logic in
 // the existing service and centralized API gateway; no separate Vercel function.
 app.get("/api/cron/link-swap-expiry", async (req, res) => {

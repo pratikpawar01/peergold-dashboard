@@ -5,6 +5,7 @@ import EmailOtpVerification from "./auth/EmailOtpVerification";
 import { LegalDocumentModal } from "./legal/LegalDocument";
 import PeerOrbitIcon from "./components/PeerOrbitIcon";
 import PeerOrbitWordmark from "./components/PeerOrbitWordmark";
+import SiteGateScreen from "./components/SiteGateScreen";
 import { API, readMemberSession, saveMemberSession, clearMemberSession } from "./lib/api";
 import "./App.royal-neon.css";
 import {
@@ -122,6 +123,30 @@ export default function App() {
   const [forgotMessage, setForgotMessage] = useState("");
   const [forgotMessageType, setForgotMessageType] = useState("error");
   const isLoggedIn = Boolean(session?.token && session?.user);
+  const [sitePersonalisation, setSitePersonalisation] = useState(null);
+  const [showGateLogin, setShowGateLogin] = useState(false);
+
+  const loadSitePersonalisation = useCallback(() => {
+    const token = session?.token;
+    const headers = token ? { Authorization: `Bearer ${token}` } : {};
+    fetch(`${API}/system-personalisation`, { headers, cache: "no-store" })
+      .then(async (res) => {
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data?.success && data.personalisation) {
+          setSitePersonalisation(data.personalisation);
+        }
+      })
+      .catch(() => { /* Keep last known state during transient network errors. */ });
+  }, [session?.token]);
+
+  useEffect(() => {
+    if (window.location.pathname.startsWith("/admin")) return undefined;
+    loadSitePersonalisation();
+    const onFocus = () => loadSitePersonalisation();
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [loadSitePersonalisation]);
+
   const handleWalletVerified = useCallback((nextSession) => { saveMemberSession(nextSession); setSession(nextSession); }, []);
 
   // Keep cached localStorage user profile in sync AND detect expired/replaced
@@ -556,17 +581,33 @@ export default function App() {
     setShowAuthScreen(true);
   }
 
-  // Admin route
+  // Admin route (ALWAYS unlocked regardless of Site Gate / Maintenance mode)
   if (window.location.pathname.startsWith("/admin")) {
     return <React.Suspense fallback={<div style={{ padding: 24, textAlign: "center" }}>Loading admin panel…</div>}><AdminPanel /></React.Suspense>;
   }
 
-  if (isLoggedIn) {
+  const gateMode = String(sitePersonalisation?.siteMode?.mode || "LIVE").toUpperCase();
+  const isGateBlocking = (gateMode === "OPENING_SOON" || gateMode === "MAINTENANCE") && !sitePersonalisation?.siteMode?.bypassed;
+  if (isGateBlocking && !showGateLogin && !otpChallenge) {
+    return (
+      <SiteGateScreen
+        siteMode={sitePersonalisation.siteMode}
+        onRefresh={loadSitePersonalisation}
+        onOpenTesterLogin={() => {
+          setMode("signin");
+          setShowAuthScreen(true);
+          setShowGateLogin(true);
+        }}
+      />
+    );
+  }
+
+  if (isLoggedIn && !isGateBlocking) {
     // Wallet linking is optional at sign-in. Transaction APIs enforce the
     // permanently linked wallet separately; dashboard reads remain available.
     return (
       <React.Suspense fallback={<div style={{ minHeight: "100vh", background: "#070b1a" }} />}>
-        <Dashboard user={session.user} onLogout={handleLogout} />
+        <Dashboard user={session.user} onLogout={handleLogout} systemPersonalisation={sitePersonalisation} />
       </React.Suspense>
     );
   }
@@ -577,6 +618,7 @@ export default function App() {
         <Dashboard
           user={{ fullName: "Guest Preview", userId: "PREVIEW", email: "" }}
           isGuestPreview
+          systemPersonalisation={sitePersonalisation}
           onOpenAuth={(authMode) => {
             setMode(authMode || "signup");
             setShowAuthScreen(true);
