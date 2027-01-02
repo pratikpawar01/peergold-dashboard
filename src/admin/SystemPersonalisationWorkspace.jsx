@@ -16,16 +16,8 @@ import {
 import { API } from "../lib/api";
 import SiteGateScreen from "../components/SiteGateScreen";
 import MaintenanceTabCard from "../components/MaintenanceTabCard";
+import { getAdminAuthHeaders as adminHeaders } from "./adminSession";
 import "./SystemPersonalisation.css";
-
-function adminHeaders() {
-  try {
-    const saved = JSON.parse(sessionStorage.getItem("pg-admin-session") || "null");
-    return saved?.token ? { Authorization: `Bearer ${saved.token}` } : {};
-  } catch {
-    return {};
-  }
-}
 
 const PAGE_META = [
   {

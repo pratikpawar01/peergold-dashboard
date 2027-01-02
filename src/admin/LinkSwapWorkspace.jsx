@@ -16,16 +16,8 @@ import {
   Link2
 } from "lucide-react";
 import { AdminPagination, ADMIN_PAGE_SIZE, usePagination } from "./AdminPagination";
+import { getAdminAuthHeaders as headers } from "./adminSession";
 import "./LinkSwapWorkspace.css";
-
-const headers = () => {
-  try {
-    const s = JSON.parse(sessionStorage.getItem("pg-admin-session") || "null");
-    return s?.token ? { Authorization: `Bearer ${s.token}` } : {};
-  } catch {
-    return {};
-  }
-};
 
 const money = n => `${Number(n || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })} USDT`;
 const date = v => (v ? new Date(v).toLocaleString() : "—");

@@ -2,14 +2,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { API } from '../lib/api';
 import { AdminPagination, ADMIN_PAGE_SIZE, usePagination } from './AdminPagination';
+import { getAdminAuthHeaders as adminHeaders } from './adminSession';
 import './TelegramBotWorkspace.css';
-
-const adminHeaders = () => {
-  try {
-    const saved = JSON.parse(sessionStorage.getItem('pg-admin-session') || 'null');
-    return saved?.token ? { Authorization: `Bearer ${saved.token}` } : {};
-  } catch { return {}; }
-};
 
 async function request(path, options = {}) {
   const response = await fetch(`${API}/admin/telegram${path}`, {

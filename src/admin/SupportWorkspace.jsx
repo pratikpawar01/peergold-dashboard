@@ -1,8 +1,7 @@
 import React,{useEffect,useState} from 'react';
 import {API} from '../lib/api';
 import {AdminPagination,ADMIN_PAGE_SIZE,usePagination} from './AdminPagination';
-
-const headers=()=>{try{const s=JSON.parse(sessionStorage.getItem('pg-admin-session')||'null');return s?.token?{Authorization:`Bearer ${s.token}`}:{}}catch{return {}}};
+import {getAdminAuthHeaders as headers} from './adminSession';
 const fmt=v=>v?new Date(v).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'}):'—';
 async function request(path,options={}){const r=await fetch(`${API}${path}`,{...options,headers:{...headers(),...(options.headers||{})}});const d=await r.json().catch(()=>({}));if(!r.ok||!d.success)throw new Error(d.message||`Request failed (${r.status}).`);return d;}
 export default function SupportWorkspace(){

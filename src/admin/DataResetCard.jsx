@@ -1,15 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { ShieldAlert, Lock, Unlock, KeyRound, Copy, CheckCircle2, RefreshCw } from "lucide-react";
 import { API } from "../lib/api";
-
-const adminHeaders = () => {
-  try {
-    const saved = JSON.parse(sessionStorage.getItem("pg-admin-session") || "null");
-    return saved?.token ? { Authorization: `Bearer ${saved.token}` } : {};
-  } catch {
-    return {};
-  }
-};
+import { getAdminAuthHeaders as adminHeaders } from "./adminSession";
 
 const SCOPES = [
   {

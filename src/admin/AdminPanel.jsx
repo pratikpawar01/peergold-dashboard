@@ -11,24 +11,17 @@ import TelegramBotWorkspace from "./TelegramBotWorkspace";
 import SystemPersonalisationWorkspace from "./SystemPersonalisationWorkspace";
 import DataResetCard from "./DataResetCard";
 import { AdminPagination, ADMIN_PAGE_SIZE, usePagination } from "./AdminPagination";
+import { readAdminSession, saveAdminSession, clearAdminSession, getAdminAuthHeaders as adminHeaders } from "./adminSession";
 
 const IS_DEV = import.meta.env.DEV;
 const DEMO_EMAIL = "admin@peergold.test";
 const DEMO_PASSWORD = "admin123";
-const adminHeaders = () => {
-  try {
-    const saved = JSON.parse(sessionStorage.getItem("pg-admin-session") || "null");
-    return saved?.token ? { Authorization: `Bearer ${saved.token}` } : {};
-  } catch { return {}; }
-};
 
 export default function AdminPanel() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
-    try { return sessionStorage.getItem("pg-admin-sidebar-collapsed") === "true"; } catch { return false; }
+    try { return localStorage.getItem("pg-admin-sidebar-collapsed") === "true"; } catch { return false; }
   });
-  const [admin, setAdmin] = useState(() => {
-    try { const saved = JSON.parse(sessionStorage.getItem("pg-admin-session") || "null"); return saved?.token ? saved : null; } catch { return null; }
-  });
+  const [admin, setAdmin] = useState(() => readAdminSession());
   const [email, setEmail] = useState(IS_DEV ? DEMO_EMAIL : "");
   const [password, setPassword] = useState(IS_DEV ? DEMO_PASSWORD : "");
   const [error, setError] = useState("");
@@ -55,13 +48,13 @@ export default function AdminPanel() {
   };
   const [page, setPage] = useState(() => {
     try {
-      const savedPage = sessionStorage.getItem(adminPageStorageKey);
+      const savedPage = localStorage.getItem(adminPageStorageKey) || sessionStorage.getItem(adminPageStorageKey);
       return adminPageAllowed(savedPage, admin) ? savedPage : "Overview";
     } catch { return "Overview"; }
   });
   const changePage = (nextPage) => {
     if (!adminPageAllowed(nextPage, admin)) return;
-    try { sessionStorage.setItem(adminPageStorageKey, nextPage); } catch { /* Storage may be unavailable. */ }
+    try { localStorage.setItem(adminPageStorageKey, nextPage); } catch { /* Storage may be unavailable. */ }
     setPage(nextPage);
   };
   const [stats, setStats] = useState(null);
@@ -83,6 +76,11 @@ export default function AdminPanel() {
       const results = await Promise.all(tasks.map(async ([key, url]) => {
         const response = await fetch(url, { headers: adminHeaders() });
         const data = await response.json().catch(() => ({}));
+        if (response.status === 401) {
+          clearAdminSession();
+          setAdmin(null);
+          throw new Error(data.message || "Admin session expired. Please sign in again.");
+        }
         if (!response.ok || !data.success) throw new Error(data.message || `Admin API request failed (${response.status}).`);
         return [key, data];
       }));
@@ -109,7 +107,7 @@ export default function AdminPanel() {
       ];
       const first = order.find(([key]) => admin.departments?.includes(key));
       const nextPage = (admin.role === "master_admin" || admin.role === "admin") ? "Overview" : (first?.[1] || "Overview");
-      try { sessionStorage.setItem(adminPageStorageKey, nextPage); } catch { /* Ignore unavailable storage. */ }
+      try { localStorage.setItem(adminPageStorageKey, nextPage); } catch { /* Ignore unavailable storage. */ }
       setPage(nextPage);
     }
   }, [admin]);
@@ -134,8 +132,7 @@ export default function AdminPanel() {
   }, [admin]);
 
   function finishAdminLogin(adminData, token) {
-    const adminSession = { ...adminData, token };
-    sessionStorage.setItem("pg-admin-session", JSON.stringify(adminSession));
+    const adminSession = saveAdminSession({ ...adminData, token }) || { ...adminData, token };
     setTwoFaStage(null);
     setTwoFaData(null);
     setTwoFaCode("");
@@ -266,8 +263,9 @@ export default function AdminPanel() {
   }
 
   function logout() {
-    sessionStorage.removeItem("pg-admin-session");
-    sessionStorage.removeItem(adminPageStorageKey);
+    clearAdminSession();
+    try { localStorage.removeItem(adminPageStorageKey); } catch { /* ignore */ }
+    try { sessionStorage.removeItem(adminPageStorageKey); } catch { /* ignore */ }
     setAdmin(null);
     setPassword(IS_DEV ? DEMO_PASSWORD : "");
     setError("");
@@ -426,7 +424,7 @@ export default function AdminPanel() {
             <button type="button" className="pg-admin-sidebar-toggle" aria-label={sidebarCollapsed ? "Expand workspace sidebar" : "Minimize workspace sidebar"} aria-expanded={!sidebarCollapsed}
               onClick={() => setSidebarCollapsed(current => {
                 const next=!current;
-                try { sessionStorage.setItem("pg-admin-sidebar-collapsed",String(next)); } catch { /* Storage is optional. */ }
+                try { localStorage.setItem("pg-admin-sidebar-collapsed",String(next)); } catch { /* Storage is optional. */ }
                 return next;
               })}><Menu size={20}/></button>
             <div><span className="pg-admin-mobile-brand">PEERORBIT / </span><b>{page}</b><small>Manage your platform operations</small></div>

@@ -1,8 +1,8 @@
 import React,{useEffect,useMemo,useState} from "react";
 import {API} from "../lib/api";
 import {AdminPagination,ADMIN_PAGE_SIZE,usePagination} from "./AdminPagination";
+import {getAdminAuthHeaders as headers} from "./adminSession";
 import "./UserWalletChangeWorkspace.css";
-const headers=()=>{try{const s=JSON.parse(sessionStorage.getItem("pg-admin-session")||"null");return s?.token?{Authorization:`Bearer ${s.token}`}:{}}catch{return {}}};
 const fmt=v=>v?new Date(v).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"}):"—";
 async function call(path,options={}){const r=await fetch(`${API}${path}`,{...options,headers:{...headers(),...(options.headers||{})}});const d=await r.json().catch(()=>({}));if(!r.ok||!d.success)throw new Error(d.message||`Request failed (${r.status}).`);return d;}
 const steps=[["REQUEST_SUBMITTED","Request submitted"],["IDENTITY_REVIEW_STARTED","Identity & security review"],["ADMIN_APPROVED","Admin approval"],["OLD_WALLET_RESTRICTED","Old wallet restricted"],["MEMBER_NOTIFIED","Member notified"],["NEW_WALLET_CONNECTED","New wallet connected"],["CHALLENGE_SIGNED","Ownership challenge signed"],["NEW_WALLET_VERIFIED","New wallet verified"],["COMPLETED","Migration completed"]];
