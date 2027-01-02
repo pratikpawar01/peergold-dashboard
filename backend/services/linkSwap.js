@@ -523,7 +523,7 @@ async function sweepExpiredLinks({ limit = 100, adminEmail = 'system' } = {}) {
           await client.query(
             `UPDATE ph_streak_daily_cycles
              SET status='MISSED'
-             WHERE id=$1::uuid AND member_id=$2::uuid AND status='PENDING' AND completed_quantity=0`,
+             WHERE id=$1::uuid AND member_id=$2::uuid AND status='PENDING' AND completed_quantity < commitment_total`,
             [ph.metadata.streakCycleId, ph.member_id]
           );
         }
@@ -674,7 +674,7 @@ async function sweepExpiredLinks({ limit = 100, adminEmail = 'system' } = {}) {
         await client.query(
           `UPDATE ph_streak_daily_cycles
            SET status='MISSED'
-           WHERE id=$1::uuid AND member_id=$2::uuid AND status='PENDING' AND completed_quantity=0`,
+           WHERE id=$1::uuid AND member_id=$2::uuid AND status='PENDING' AND completed_quantity < commitment_total`,
           [ph.metadata.streakCycleId, ph.member_id]
         );
       }

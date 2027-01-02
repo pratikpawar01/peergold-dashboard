@@ -297,10 +297,7 @@ router.get('/ph-streak', async (req,res,next) => {
         FROM target_missed tm
         WHERE tm.missed_date < (NOW() AT TIME ZONE 'Asia/Kolkata')::date
           AND EXISTS(SELECT 1 FROM ph_streak_commitment_groups WHERE member_id=$1 AND status='ACTIVE' AND created_at < ((tm.missed_date + 1)::timestamp AT TIME ZONE 'Asia/Kolkata'))
-          AND (
-            COALESCE((SELECT overall_successful_streak_count FROM ph_streak_member_state WHERE member_id=$1), 0) > 0
-            OR EXISTS(SELECT 1 FROM ph_requests p2 WHERE p2.member_id=$1 AND p2.payment_sent_at IS NOT NULL)
-          )
+          AND COALESCE((SELECT overall_successful_streak_count FROM ph_streak_member_state WHERE member_id=$1), 0) > 0
           AND NOT EXISTS(SELECT 1 FROM ph_streak_daily_cycles WHERE member_id=$1 AND cycle_date=tm.missed_date)
           AND NOT EXISTS(
             SELECT 1 FROM ph_streak_daily_cycles c2
@@ -328,9 +325,11 @@ router.get('/ph-streak', async (req,res,next) => {
         break_total_ph_value=CASE WHEN break_total_ph_value=0 THEN COALESCE((SELECT SUM(amount) FROM ph_requests WHERE member_id=$1 AND payment_sent_at IS NOT NULL),0) ELSE break_total_ph_value END
         WHERE member_id=$1 AND status='PENDING' AND cycle_date < (NOW() AT TIME ZONE 'Asia/Kolkata')::date
           AND ((cycle_date + 2)::timestamp AT TIME ZONE 'Asia/Kolkata') <= NOW()
-          AND (
-            COALESCE((SELECT overall_successful_streak_count FROM ph_streak_member_state WHERE member_id=$1), 0) > 0
-            OR EXISTS(SELECT 1 FROM ph_requests p2 WHERE p2.member_id=$1 AND p2.payment_sent_at IS NOT NULL)
+          AND COALESCE((SELECT overall_successful_streak_count FROM ph_streak_member_state WHERE member_id=$1), 0) > 0
+          AND NOT EXISTS(
+            SELECT 1 FROM ph_requests p0
+            WHERE p0.metadata->>'streakCycleId'=ph_streak_daily_cycles.id::text
+              AND p0.metadata->>'zeroStreakNoGrace'='true'
           )
           AND NOT EXISTS(
             SELECT 1 FROM ph_streak_daily_cycles c2
@@ -550,10 +549,7 @@ router.get('/ph-streak', async (req,res,next) => {
            AND p.metadata->>'memberSubmitted'='true' AND p.metadata->>'streakCycleStart' IS NOT NULL
            AND COALESCE(p.metadata->>'zeroStreakNoGrace','false') <> 'true'
            AND (p.metadata->>'streakCycleStart')::timestamptz + INTERVAL '48 hours' > NOW()
-           AND (
-             COALESCE((SELECT overall_successful_streak_count FROM ph_streak_member_state WHERE member_id=$1::uuid), 0) > 0
-             OR EXISTS(SELECT 1 FROM ph_requests p2 WHERE p2.member_id=$1::uuid AND p2.payment_sent_at IS NOT NULL)
-           )),
+           AND COALESCE((SELECT overall_successful_streak_count FROM ph_streak_member_state WHERE member_id=$1::uuid), 0) > 0),
         (SELECT MIN(((c.cycle_date + 1)::timestamp) AT TIME ZONE 'Asia/Kolkata')
          FROM ph_streak_daily_cycles c WHERE c.member_id=$1::uuid AND c.status='PENDING'
            AND c.cycle_date < (NOW() AT TIME ZONE 'Asia/Kolkata')::date
@@ -571,10 +567,7 @@ router.get('/ph-streak', async (req,res,next) => {
              SELECT 1 FROM ph_requests p0
              WHERE p0.metadata->>'streakCycleId'=c.id::text AND p0.metadata->>'zeroStreakNoGrace'='true'
            )
-           AND (
-             COALESCE((SELECT overall_successful_streak_count FROM ph_streak_member_state WHERE member_id=$1::uuid), 0) > 0
-             OR EXISTS(SELECT 1 FROM ph_requests p2 WHERE p2.member_id=$1::uuid AND p2.payment_sent_at IS NOT NULL)
-           ))
+           AND COALESCE((SELECT overall_successful_streak_count FROM ph_streak_member_state WHERE member_id=$1::uuid), 0) > 0)
       ) AS grace_started_at,
       COALESCE(
         (SELECT MIN((p.metadata->>'streakCycleStart')::timestamptz + INTERVAL '48 hours')
@@ -583,10 +576,7 @@ router.get('/ph-streak', async (req,res,next) => {
            AND p.metadata->>'memberSubmitted'='true' AND p.metadata->>'streakCycleStart' IS NOT NULL
            AND COALESCE(p.metadata->>'zeroStreakNoGrace','false') <> 'true'
            AND (p.metadata->>'streakCycleStart')::timestamptz + INTERVAL '48 hours' > NOW()
-           AND (
-             COALESCE((SELECT overall_successful_streak_count FROM ph_streak_member_state WHERE member_id=$1::uuid), 0) > 0
-             OR EXISTS(SELECT 1 FROM ph_requests p2 WHERE p2.member_id=$1::uuid AND p2.payment_sent_at IS NOT NULL)
-           )),
+           AND COALESCE((SELECT overall_successful_streak_count FROM ph_streak_member_state WHERE member_id=$1::uuid), 0) > 0),
         (SELECT MIN(((c.cycle_date + 2)::timestamp) AT TIME ZONE 'Asia/Kolkata')
          FROM ph_streak_daily_cycles c WHERE c.member_id=$1::uuid AND c.status='PENDING'
            AND c.cycle_date < (NOW() AT TIME ZONE 'Asia/Kolkata')::date
@@ -604,10 +594,7 @@ router.get('/ph-streak', async (req,res,next) => {
              SELECT 1 FROM ph_requests p0
              WHERE p0.metadata->>'streakCycleId'=c.id::text AND p0.metadata->>'zeroStreakNoGrace'='true'
            )
-           AND (
-             COALESCE((SELECT overall_successful_streak_count FROM ph_streak_member_state WHERE member_id=$1::uuid), 0) > 0
-             OR EXISTS(SELECT 1 FROM ph_requests p2 WHERE p2.member_id=$1::uuid AND p2.payment_sent_at IS NOT NULL)
-           ))
+           AND COALESCE((SELECT overall_successful_streak_count FROM ph_streak_member_state WHERE member_id=$1::uuid), 0) > 0)
       ) AS grace_deadline_at`,[req.auth.sub]),
       pool.query(`SELECT COUNT(*)::int AS total_ph,COALESCE(SUM(amount),0)::numeric AS total_ph_value FROM ph_requests WHERE member_id=$1 AND payment_sent_at IS NOT NULL`,[req.auth.sub]),
       pool.query(`SELECT EXISTS(
@@ -636,11 +623,10 @@ router.get('/ph-streak', async (req,res,next) => {
       serverNowMs >= new Date(timerRow.grace_started_at).getTime() &&
       serverNowMs < new Date(timerRow.grace_deadline_at).getTime()
     );
-    // A user who already punched Streak #1 (completed >= 1 PH) is NOT a
-    // zero-streak tester: they keep the 24h Grace Period and Restore window.
+    // Strict zero-streak rule: remains zero-streak (12:00 AM IST cutoff, no grace)
+    // until Streak Day 1 is actually completed (overall_successful_streak_count >= 1).
     const isZeroStreakMember =
-      Number(memberState.rows[0]?.overall_successful_streak_count || 0) === 0 &&
-      Number(totals.rows[0]?.total_ph || 0) === 0;
+      Number(memberState.rows[0]?.overall_successful_streak_count || 0) === 0;
     const graceCycleResult = !isZeroStreakMember
       ? await pool.query(`SELECT c.id, c.cycle_date::text AS cycle_date, c.commitment_total, c.completed_quantity,
           ((c.cycle_date + 2)::timestamp AT TIME ZONE 'Asia/Kolkata') AS grace_deadline_at,
@@ -2399,11 +2385,10 @@ router.post('/ph-requests/request-batch', async (req,res,next)=>{
        LIMIT 1`,
       [req.auth.sub]
     );
-    // True zero-streak tester only: 0 streaks, 0 completed PH payments, and not
-    // reverted by a same-day post-completion upgrade.
+    // Strict zero-streak rule: remains zero-streak (12:00 AM IST cutoff, no grace)
+    // until Streak Day 1 is actually completed (overall_successful_streak_count >= 1).
     const isZeroStreakUser =
       Number(streakState.rows[0]?.overall_successful_streak_count || 0) === 0 &&
-      Number(completedPhRow.rows[0]?.total || 0) === 0 &&
       !upgradeRevertCheck.rowCount;
     if(isZeroStreakUser && isZeroStreakFreezeWindow(Date.now())) {
       throw Object.assign(new Error('Zero-streak PH requests are paused from 11:00 PM to 12:00 AM IST. Requests reopen at 12:00 AM IST.'), { status: 403, code: 'ZERO_STREAK_FREEZE_WINDOW' });
